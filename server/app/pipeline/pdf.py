@@ -1,0 +1,580 @@
+"""PDF → pages, sections and chunks (docs/design.md §7).
+
+Pure functions over a pymupdf document; no database, no network. The rules:
+1. the body text style is the (size, font family) carrying the most characters;
+2. lines repeated on many pages (running headers, footers, copyright notices)
+   and bare page numbers are removed;
+3. table-of-contents pages are excluded;
+4. headings are short lines larger than the body text, or in a different font
+   at least as large, or numbered and bold; levels come from the numbering
+   (4.2.1 → 3) when present, else from the heading size (at most 3 levels);
+5. sections are packed into chunks of about `target_tokens`, never cutting a
+   paragraph, never merging across top-level sections.
+"""
+
+import collections
+import re
+from dataclasses import asdict, dataclass, field
+
+import pymupdf
+
+CHARS_PER_TOKEN = 4  # rough estimate, good enough for sizing chunks
+REPEAT_MIN_PAGES = 3
+REPEAT_RATIO = 0.4
+MAX_REPEATED_CHARS = 120
+MAX_HEADING_CHARS = 120
+MAX_LEVEL = 3
+NEEDS_OCR_MAX_CHARS = 20
+TOP_BAND = 0.08
+MARGIN_BAND = 0.10
+PAGE_TITLE_RATIO = 0.4
+
+NUMBERED = re.compile(r"^((?:\d+\.)*\d+)\.?\s+\S")
+PAGE_NUMBER = re.compile(r"^(?:page\s*)?\d{1,4}(?:\s*(?:/|of|sur)\s*\d{1,4})?$", re.IGNORECASE)
+TOC_KEYWORD = re.compile(r"^(?:table\s+of\s+contents|contents|sommaire|table\s+des\s+mati[eè]res)\s*:?$", re.I)
+TOC_LINE = re.compile(r"(?:\.{2,}|\s{2,}|\t|\|)\s*\d{1,4}\s*$|^page\s+\d{1,4}\s*:", re.IGNORECASE)
+
+
+class ExtractionError(Exception):
+    pass
+
+
+@dataclass
+class Line:
+    page: int  # 1-based
+    block: int
+    text: str
+    size: float
+    family: str
+    bold: bool
+    x0: float = 0.0
+    y0: float = 0.0
+    y1: float = 0.0
+    top: bool = False  # in the top band of the page (slide titles)
+    margin: bool = False  # in the top or bottom margin (running headers, footers)
+
+
+@dataclass
+class PageInfo:
+    page_no: int
+    char_count: int
+    image_count: int
+    needs_ocr: bool = False
+    excluded: str | None = None  # "toc" | "blank"
+
+
+@dataclass
+class Heading:
+    page: int
+    level: int
+    text: str
+
+
+@dataclass
+class Chunk:
+    idx: int
+    page_start: int
+    page_end: int
+    heading_path: str
+    text: str
+
+    @property
+    def tokens(self) -> int:
+        return estimate_tokens(self.text)
+
+
+@dataclass
+class Extraction:
+    title: str
+    page_count: int
+    pages: list[PageInfo]
+    chunks: list[Chunk]
+    headings: list[Heading] = field(default_factory=list)
+    removed_lines: list[str] = field(default_factory=list)
+    body_style: str = ""
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+def estimate_tokens(text: str) -> int:
+    return max(1, len(text) // CHARS_PER_TOKEN)
+
+
+def font_family(font: str) -> str:
+    family = re.split(r"[-,+]", font.split("+")[-1])[0]
+    return re.sub(r"(?:PSMT|PS|MT)$", "", family) or font
+
+
+def _normalize(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"\d+", "#", text.lower())).strip()
+
+
+# --- reading --------------------------------------------------------------------
+
+
+def read_lines(page: pymupdf.Page, page_no: int) -> list[Line]:
+    """Visible text lines in content-stream order (keeps slide text boxes and columns together)."""
+    lines = []
+    data = page.get_text("dict", clip=page.rect, flags=pymupdf.TEXT_PRESERVE_WHITESPACE)
+    for b_idx, block in enumerate(data["blocks"]):
+        for line in block.get("lines", []):
+            spans = [s for s in line["spans"] if s["text"].strip()]
+            if not spans:
+                continue
+            text = re.sub(r"\s+", " ", "".join(s["text"] for s in line["spans"])).strip()
+            main = max(spans, key=lambda s: len(s["text"].strip()))
+            x0, y0, _, y1 = line["bbox"]
+            lines.append(
+                Line(
+                    page=page_no,
+                    block=b_idx,
+                    text=text,
+                    size=round(main["size"] * 2) / 2,
+                    family=font_family(main["font"]),
+                    bold=bool(main["flags"] & 16) or "bold" in main["font"].lower(),
+                    x0=x0,
+                    y0=y0,
+                    y1=y1,
+                    top=y0 < TOP_BAND * page.rect.height,
+                    margin=y0 < MARGIN_BAND * page.rect.height or y1 > (1 - MARGIN_BAND) * page.rect.height,
+                )
+            )
+    return merge_fragments(lines)
+
+
+NUMBER_ONLY = re.compile(r"^(?:\d+\.)*\d+\.?$")
+BULLET_ONLY = re.compile(r"^[·•●▪◦‣■□➢➤\-–*]$")
+
+
+def merge_fragments(lines: list[Line]) -> list[Line]:
+    """Rejoin what PDF writers split: "1." + "General Procedures", "•" + item, table cells of one row."""
+    out: list[Line] = []
+    for line in lines:
+        prev = out[-1] if out else None
+        if prev is not None and prev.page == line.page:
+            if NUMBER_ONLY.match(prev.text) and line.size == prev.size and not PAGE_NUMBER.match(line.text):
+                prev.text = f"{prev.text} {line.text}"
+                prev.family, prev.bold, prev.y1 = line.family, line.bold or prev.bold, line.y1
+                continue
+            if BULLET_ONLY.match(prev.text):
+                prev.text = f"• {line.text}"
+                prev.size, prev.family, prev.bold, prev.y1 = line.size, line.family, line.bold, line.y1
+                continue
+            same_row = (
+                prev.block == line.block
+                and abs(prev.y0 - line.y0) < 1.5
+                and line.x0 > prev.x0
+                and line.size == prev.size
+            )
+            if same_row:
+                prev.text = f"{prev.text} | {line.text}"
+                continue
+        out.append(line)
+    return out
+
+
+def body_style(lines: list[Line]) -> tuple[float, str]:
+    weight: collections.Counter = collections.Counter()
+    for line in lines:
+        weight[(line.size, line.family)] += len(line.text)
+    if not weight:
+        return 0.0, ""
+    return weight.most_common(1)[0][0]
+
+
+@dataclass(frozen=True)
+class Repeated:
+    """Running headers, footers and notices found on many pages.
+
+    exact: identical text, removed wherever it sits (a notice printed along the edge);
+    margin: text that only varies by its digits ("Page 3 of 10"), removed only in the
+    top or bottom margin and when not larger than the body text, so that headings
+    such as "1. Chapter 1", "2. Chapter 2"… survive.
+    """
+
+    exact: frozenset[str] = frozenset()
+    margin: frozenset[str] = frozenset()
+    max_margin_size: float = 0.0
+
+    def __contains__(self, line: Line) -> bool:
+        key = line.text.strip()
+        if key in self.exact:
+            return True
+        return line.margin and line.size <= self.max_margin_size and _normalize(key) in self.margin
+
+
+def repeated_lines(pages: dict[int, list[Line]]) -> Repeated:
+    if len(pages) < REPEAT_MIN_PAGES:
+        return Repeated()
+    body_size = body_style([line for lines in pages.values() for line in lines])[0]
+    max_size = body_size * 1.1
+    exact: collections.Counter = collections.Counter()
+    margin: collections.Counter = collections.Counter()
+    for lines in pages.values():
+        exact.update({line.text.strip() for line in lines})
+        margin.update({_normalize(line.text) for line in lines if line.margin and line.size <= max_size})
+    threshold = max(REPEAT_MIN_PAGES, REPEAT_RATIO * len(pages))
+
+    # Only short lines: headers, footers and notices are short; body sentences are not.
+    def frequent(counter):
+        return frozenset(t for t, n in counter.items() if n >= threshold and 0 < len(t) <= MAX_REPEATED_CHARS)
+
+    return Repeated(frequent(exact), frequent(margin), max_size)
+
+
+def is_toc_page(lines: list[Line]) -> bool:
+    """Lines ending with a page number, or bare page numbers (often separate lines), dominate."""
+    if not lines:
+        return False
+    toc_like = sum(1 for line in lines if TOC_LINE.search(line.text) or re.fullmatch(r"\d{1,4}", line.text))
+    keyword = any(TOC_KEYWORD.match(line.text) for line in lines)
+    return (keyword and toc_like >= 3) or (len(lines) >= 8 and toc_like / len(lines) >= 0.4)
+
+
+# --- headings ---------------------------------------------------------------------
+
+
+def _numbering_depth(text: str) -> int | None:
+    m = NUMBERED.match(text)
+    return len(m[1].split(".")) if m else None
+
+
+def is_heading_candidate(line: Line, body: tuple[float, str], block_size: int) -> bool:
+    body_size, body_family = body
+    text = line.text
+    if len(text) > MAX_HEADING_CHARS or not re.search(r"[^\W\d_]", text) or PAGE_NUMBER.match(text):
+        return False
+    if text.endswith((".", ",", ";")) and not NUMBERED.match(text):
+        return False
+    if " | " in text or re.search(r"https?://|www\.", text):  # table rows, links
+        return False
+    if line.size >= body_size * 1.15:
+        return True
+    return line.bold and block_size <= 2 and _numbering_depth(text) is not None and line.size >= body_size
+
+
+def page_title_style(candidates: list[Line], page_count: int) -> tuple[float, str] | None:
+    """Style of headings found at the top of many pages: slide titles (exported decks)."""
+    per_style: dict[tuple[float, str], set[int]] = collections.defaultdict(set)
+    for line in candidates:
+        if line.top:
+            per_style[(line.size, line.family)].add(line.page)
+    if not per_style:
+        return None
+    style, pages = max(per_style.items(), key=lambda kv: len(kv[1]))
+    return style if page_count >= REPEAT_MIN_PAGES and len(pages) >= PAGE_TITLE_RATIO * page_count else None
+
+
+def assign_levels(candidates: list[Line], page_count: int) -> dict[int, int]:
+    """Heading level per candidate index: numbering depth first, then slide titles, then size rank."""
+    title_style = page_title_style(candidates, page_count)
+    offset = 1 if title_style else 0
+    sizes = sorted({line.size for line in candidates}, reverse=True)
+    rank = {size: min(MAX_LEVEL, i + 1 + offset) for i, size in enumerate(sizes)}
+    levels = {}
+    for i, line in enumerate(candidates):
+        depth = _numbering_depth(line.text)
+        if depth:
+            levels[i] = min(MAX_LEVEL, depth)
+        elif title_style and line.top and (line.size, line.family) == title_style:
+            levels[i] = 1
+        else:
+            levels[i] = rank[line.size]
+    return levels
+
+
+# --- sections and chunks --------------------------------------------------------------
+
+
+@dataclass
+class Section:
+    path: list[str]
+    level: int
+    paragraphs: list[tuple[int, str]]  # (page, text)
+
+    def text(self) -> str:
+        parts = []
+        if self.path:
+            parts.append("#" * self.level + " " + self.path[-1])
+        parts += [p for _, p in self.paragraphs]
+        return "\n\n".join(parts)
+
+    @property
+    def pages(self) -> list[int]:
+        return [p for p, _ in self.paragraphs]
+
+
+def _join(lines: list[Line]) -> str:
+    out = ""
+    for line in lines:
+        if out.endswith("-") and line.text[:1].islower():
+            out = out[:-1] + line.text
+        elif " | " in line.text or line.text.startswith("• "):
+            out = f"{out}\n{line.text}" if out else line.text  # table rows, list items: one per line
+        else:
+            out = f"{out} {line.text}" if out else line.text
+    return out
+
+
+def _starts_paragraph(prev: Line, line: Line) -> bool:
+    """Lines are often one block each: paragraphs are rebuilt from geometry and style."""
+    if prev.page != line.page or abs(prev.size - line.size) > 0.5 or prev.family != line.family:
+        return True
+    gap = line.y0 - prev.y1
+    jumped_up = line.y0 < prev.y0 - 2  # next column or text box
+    return gap > max(2.0, 0.6 * line.size) or jumped_up
+
+
+def build_sections(
+    lines: list[Line], body: tuple[float, str], page_count: int
+) -> tuple[list[Section], list[Heading]]:
+    block_sizes = collections.Counter((line.page, line.block) for line in lines)
+    flags = [is_heading_candidate(line, body, block_sizes[(line.page, line.block)]) for line in lines]
+    candidates = [line for line, f in zip(lines, flags) if f]
+    levels_by_cand = assign_levels(candidates, page_count)
+
+    sections = [Section([], 0, [])]
+    headings: list[Heading] = []
+    stack: list[tuple[int, str]] = []
+    pending: list[Line] = []
+    cand_i = 0
+
+    def flush_paragraph():
+        if pending:
+            sections[-1].paragraphs.append((pending[0].page, _join(pending)))
+            pending.clear()
+
+    def open_section(level: int, text: str, page: int):
+        while stack and stack[-1][0] >= level:
+            stack.pop()
+        stack.append((level, text))
+        sections.append(Section([t for _, t in stack], level, []))
+        headings.append(Heading(page, level, text))
+
+    prev: Line | None = None
+    prev_was_heading = False
+    for line, is_head in zip(lines, flags):
+        if is_head:
+            level = levels_by_cand[cand_i]
+            cand_i += 1
+            flush_paragraph()
+            current = sections[-1]
+            empty = not current.paragraphs and current.path
+            if empty and _normalize(current.path[-1]) == _normalize(line.text):
+                # Same title twice (slide breadcrumb + slide title): keep one, at the higher level.
+                if level < current.level:
+                    sections.pop()
+                    headings.pop()
+                    stack.pop()
+                    open_section(level, line.text, line.page)
+            elif (
+                empty
+                and prev_was_heading
+                and prev is not None
+                and prev.page == line.page
+                and prev.size == line.size
+                and prev.family == line.family
+                and line.y0 - prev.y1 < line.size
+            ):
+                # A heading wrapped on two lines.
+                merged = f"{current.path[-1]} {line.text}"
+                current.path[-1] = merged
+                stack[-1] = (stack[-1][0], merged)
+                headings[-1].text = merged
+            else:
+                open_section(level, line.text, line.page)
+            prev_was_heading = True
+        else:
+            if prev is not None and (prev_was_heading or _starts_paragraph(prev, line) or line.text.startswith("• ")):
+                flush_paragraph()
+            pending.append(line)
+            prev_was_heading = False
+        prev = line
+    flush_paragraph()
+    return [s for s in sections if s.paragraphs or s.path], headings
+
+
+def _split_long(paragraph: str, max_chars: int) -> list[str]:
+    if len(paragraph) <= max_chars:
+        return [paragraph]
+    parts, current = [], ""
+    for sentence in re.split(r"(?<=[.!?])\s+", paragraph):
+        while len(sentence) > max_chars:  # no sentence boundary: hard split
+            parts.append(sentence[:max_chars])
+            sentence = sentence[max_chars:]
+        if current and len(current) + 1 + len(sentence) > max_chars:
+            parts.append(current)
+            current = sentence
+        else:
+            current = f"{current} {sentence}" if current else sentence
+    if current:
+        parts.append(current)
+    return parts
+
+
+def _units(section: Section, max_chars: int) -> list[Section]:
+    """A section, split into several units when it is too long on its own."""
+    if len(section.text()) <= max_chars:
+        return [section]
+    units, current = [], Section(section.path, section.level, [])
+    for page, paragraph in section.paragraphs:
+        for piece in _split_long(paragraph, max_chars):
+            if current.paragraphs and len(current.text()) + len(piece) + 2 > max_chars:
+                units.append(current)
+                current = Section(section.path, section.level, [])
+            current.paragraphs.append((page, piece))
+    if current.paragraphs:
+        units.append(current)
+    return units
+
+
+def _common_path(paths: list[list[str]]) -> list[str]:
+    common = paths[0]
+    for path in paths[1:]:
+        n = 0
+        while n < min(len(common), len(path)) and common[n] == path[n]:
+            n += 1
+        common = common[:n]
+    return common
+
+
+def _size(group: list[Section]) -> int:
+    return sum(len(u.text()) + 2 for u in group)
+
+
+def _merge_small(groups: list[list[Section]], min_chars: int, max_chars: int) -> list[list[Section]]:
+    """Fold tiny groups (a divider slide, a short preface) into their neighbour."""
+    out: list[list[Section]] = []
+    carry: list[Section] = []
+    for group in groups:
+        group = carry + group
+        carry = []
+        if _size(group) < min_chars:
+            carry = group
+            continue
+        out.append(group)
+    if carry:
+        if out and _size(out[-1]) + _size(carry) <= max_chars:
+            out[-1] = out[-1] + carry
+        else:
+            out.append(carry)
+    return out
+
+
+def _chunk_path(group: list[Section]) -> str:
+    common = _common_path([u.path for u in group])
+    if common:
+        return " › ".join(common)
+    tops = list(dict.fromkeys(u.path[0] for u in group if u.path))
+    return " ; ".join(tops)[:300]
+
+
+def build_chunks(sections: list[Section], target_tokens: int) -> list[Chunk]:
+    target = target_tokens * CHARS_PER_TOKEN
+    max_chars = int(target * 1.5)
+    units = [u for s in sections for u in _units(s, max_chars)]
+
+    groups: list[list[Section]] = []
+    for unit in units:
+        if groups:
+            group = groups[-1]
+            size = sum(len(u.text()) + 2 for u in group)
+            same_top = (group[0].path[:1] == unit.path[:1]) or not group[0].path
+            continuation = unit.path == group[-1].path  # pieces of one long section stay apart
+            if same_top and not continuation and size + len(unit.text()) <= target:
+                group.append(unit)
+                continue
+        groups.append([unit])
+    groups = _merge_small(groups, min_chars=target // 4, max_chars=max_chars)
+
+    chunks = []
+    for group in groups:
+        pages = [p for u in group for p in u.pages] or [0]
+        text = "\n\n".join(u.text() for u in group).strip()
+        if text:
+            chunks.append(Chunk(len(chunks), min(pages), max(pages), _chunk_path(group), text))
+    return chunks
+
+
+# --- entry point --------------------------------------------------------------------------
+
+
+def guess_title(doc: pymupdf.Document, first_page_lines: list[Line], fallback: str) -> str:
+    meta = (doc.metadata or {}).get("title", "").strip()
+    if meta and not re.match(r"(?i)^(untitled|microsoft|document\d*)", meta) and len(meta) > 3:
+        return meta
+    if first_page_lines:
+        biggest = max(first_page_lines, key=lambda line: line.size)
+        if len(biggest.text) > 3:
+            return biggest.text
+    return fallback
+
+
+def extract(doc: pymupdf.Document, *, target_tokens: int, fallback_title: str = "Document") -> Extraction:
+    if doc.needs_pass:
+        raise ExtractionError("PDF protégé par mot de passe")
+    if not doc.is_pdf:
+        raise ExtractionError("ce fichier n'est pas un PDF")
+
+    raw: dict[int, list[Line]] = {}
+    infos: dict[int, PageInfo] = {}
+    for page in doc:
+        n = page.number + 1
+        raw[n] = read_lines(page, n)
+        infos[n] = PageInfo(n, 0, len(page.get_images(full=False)))
+
+    repeated = repeated_lines(raw)
+    removed: collections.Counter = collections.Counter()
+    kept: list[Line] = []
+    for n, lines in raw.items():
+        not_repeated = []
+        for line in lines:
+            # Page numbers normalize to "#" and look repeated: they are counted apart, below.
+            if line in repeated and not PAGE_NUMBER.match(line.text):
+                removed[line.text] += 1
+            else:
+                not_repeated.append(line)
+        page_lines = []
+        for line in not_repeated:
+            if PAGE_NUMBER.match(line.text):
+                removed["(numéros de page)"] += 1
+            else:
+                page_lines.append(line)
+        info = infos[n]
+        info.char_count = sum(len(line.text) for line in page_lines)
+        if is_toc_page(not_repeated):  # bare page numbers are what gives a TOC away
+            info.excluded = "toc"
+        elif info.char_count < NEEDS_OCR_MAX_CHARS:
+            if info.image_count:
+                info.needs_ocr = True
+            elif not page_lines:
+                info.excluded = "blank"
+        if not info.excluded and not info.needs_ocr:
+            kept.extend(page_lines)
+
+    body = body_style(kept)
+    sections, headings = build_sections(kept, body, doc.page_count)
+    chunks = build_chunks(sections, target_tokens)
+    return Extraction(
+        title=guess_title(doc, raw.get(1, []), fallback_title),
+        page_count=doc.page_count,
+        pages=list(infos.values()),
+        chunks=chunks,
+        headings=headings,
+        removed_lines=[f"{text} (×{n})" for text, n in removed.most_common(20)],
+        body_style=f"{body[1]} {body[0]} pt",
+    )
+
+
+def extract_file(path: str, *, target_tokens: int, max_pages: int, fallback_title: str = "Document") -> Extraction:
+    try:
+        doc = pymupdf.open(path, filetype="pdf")
+    except Exception as exc:  # pymupdf raises several exception types on broken files
+        raise ExtractionError(f"PDF illisible : {exc}") from None
+    with doc:
+        if doc.page_count > max_pages:
+            raise ExtractionError(f"trop de pages ({doc.page_count} > {max_pages})")
+        if doc.page_count == 0:
+            raise ExtractionError("PDF vide")
+        return extract(doc, target_tokens=target_tokens, fallback_title=fallback_title)

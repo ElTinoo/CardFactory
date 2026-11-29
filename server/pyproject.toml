@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cardfactory-server"
+version = "0.1.0.dev0"
+description = "CardFactory : documents → cartes Anki générées par un LLM local"
+license = "AGPL-3.0-only"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "pydantic-settings>=2.4",
+    # Pinned exactly: chunking depends on its text extraction.
+    "pymupdf==2.2",
+    "python-multipart>=0.0.20",
+    # Pinned exactly: the sync server runs the same version (one image, two services).
+    "anki==26.9.4",
+    "PyYAML>=6",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "httpx>=0.27",
+    # UI tests in a real browser; then: python -m playwright install chromium
+    "playwright>=1.48",
+]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.setuptools.package-data]
+"app.db" = ["migrations/*.sql"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Tests against the real Ollama and end-to-end tests are opt-in: pytest -m ollama, pytest -m e2e
+addopts = "-m 'not e2e and not ollama'"
+markers = [
+    "ollama: needs the local Ollama with the test model (skipped otherwise)",
+    "e2e: real server + real worker + real Ollama (opt-in, skipped when unavailable)",
+    "eval: chunking checks on the PDFs of eval/local/ (skipped when absent)",
+    "ui: the PWA in a real browser (Playwright; skipped when Chromium is not installed)",
+]

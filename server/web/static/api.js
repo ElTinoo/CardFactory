@@ -1,0 +1,69 @@
+// JSON API client: same-origin session cookie; 401 sends to the login page.
+
+export class ApiError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export const offline = { value: false, listeners: [] };
+
+function setOffline(value) {
+  if (offline.value !== value) {
+    offline.value = value;
+    offline.listeners.forEach((fn) => fn(value));
+  }
+}
+
+export async function api(method, path, body) {
+  let response;
+  try {
+    response = await fetch(`/api${path}`, {
+      method,
+      credentials: "same-origin",
+      headers: body === undefined ? {} : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (e) {
+    setOffline(true);
+    throw new ApiError(0, "Serveur injoignable");
+  }
+  setOffline(false);
+  if (response.status === 401) {
+    location.href = "/login";
+    throw new ApiError(401, "Session expirée");
+  }
+  const text = await response.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!response.ok) {
+    const detail = data && (typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail));
+    throw new ApiError(response.status, detail || `Erreur ${response.status}`);
+  }
+  return data;
+}
+
+export const get = (path) => api("GET", path);
+export const post = (path, body = {}) => api("POST", path, body);
+export const patch = (path, body) => api("PATCH", path, body);
+export const del = (path) => api("DELETE", path);
+
+/** Upload with progress (fetch cannot report upload progress). */
+export function upload(file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/documents");
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    xhr.onload = () => {
+      let data = null;
+      try { data = JSON.parse(xhr.responseText); } catch (e) { /* not JSON */ }
+      if (xhr.status === 401) { location.href = "/login"; return; }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+      else reject(new ApiError(xhr.status, (data && data.detail) || `Erreur ${xhr.status}`));
+    };
+    xhr.onerror = () => reject(new ApiError(0, "Serveur injoignable"));
+    const form = new FormData();
+    form.append("file", file);
+    xhr.send(form);
+  });
+}

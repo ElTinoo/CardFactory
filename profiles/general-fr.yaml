@@ -1,0 +1,26 @@
+# Profil général : cartes en français, quelle que soit la langue du document.
+name: general-fr
+description: Cartes en français pour un cours ou un manuel
+deck: CardFactory
+language: fr
+goal: >-
+  Un étudiant qui veut retenir durablement les notions essentielles du document :
+  définitions, faits clés, chiffres importants, étapes de procédures et relations de cause à effet.
+strategy: two_pass
+note_types: [Basic, Cloze]
+tags: [cardfactory]
+min_importance: 3
+max_cards_per_chunk: 25
+temperature: 0.3
+instructions: ""
+examples:
+  - note_type: Basic
+    importance: 4
+    fields:
+      Front: "Quelle est la fonction principale de la mitochondrie ?"
+      Back: "Produire l'essentiel de l'ATP de la cellule (phosphorylation oxydative)."
+  - note_type: Cloze
+    importance: 4
+    fields:
+      Text: "Les replis de la membrane interne de la mitochondrie s'appellent les {{c1::crêtes}}."
+      Back Extra: ""

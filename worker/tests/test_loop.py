@@ -1,0 +1,191 @@
+"""Worker loop against fake server and engine objects."""
+
+import threading
+
+import pytest
+
+from cardfactory_worker import main
+from cardfactory_worker.config import Config
+from cardfactory_worker.engine import RequestRejected
+from cardfactory_worker.gpu import GpuState
+from cardfactory_worker.http import Response, TransportError
+from cardfactory_worker.main import Worker
+from cardfactory_worker.server_api import ServerError
+
+CONFIG = Config(server_url="https://s", token="t", worker_id="gpu-box", poll_interval=30)
+REQUEST = {"method": "POST", "path": "/api/chat", "body": {"model": "m:1"}}
+
+
+def job(job_id=1):
+    return {"id": job_id, "kind": "generate", "model": "m:1", "attempt": 1, "lease_until": 0, "request": REQUEST}
+
+
+class FakeServer:
+    def __init__(self, jobs=(), down=False, result_errors=()):
+        self.jobs = list(jobs)
+        self.down = down
+        self.result_errors = list(result_errors)
+        self.heartbeats, self.leases, self.results, self.fails = [], [], [], []
+
+    def _check(self):
+        if self.down:
+            raise TransportError("server down")
+
+    def heartbeat(self, *, version, gpu_free, models):
+        self._check()
+        self.heartbeats.append((gpu_free, models))
+
+    def lease(self, models):
+        self._check()
+        self.leases.append(models)
+        jobs, self.jobs = self.jobs, []
+        return jobs
+
+    def result(self, job_id, raw):
+        if self.result_errors:
+            raise self.result_errors.pop(0)
+        self.results.append((job_id, raw))
+        return {"accepted": True, "status": "done"}
+
+    def fail(self, job_id, error, *, retryable):
+        self.fails.append((job_id, error, retryable))
+        return {"accepted": True, "status": "pending"}
+
+
+class FakeEngine:
+    def __init__(self, models=("m:1",), response=None, error=None, down=False):
+        self._models = list(models)
+        self.response = response or Response(200, {"message": {"content": "{}"}})
+        self.error = error
+        self.down = down
+        self.relayed = []
+
+    def models(self):
+        if self.down:
+            raise TransportError("ollama down")
+        return self._models
+
+    def loaded_vram_bytes(self):
+        return 0
+
+    def relay(self, request):
+        self.relayed.append(request)
+        if self.error:
+            raise self.error
+        return self.response
+
+
+FREE = lambda vram: GpuState(True, "free")  # noqa: E731
+BUSY = lambda vram: GpuState(False, "GPU utilisé par : game")  # noqa: E731
+
+
+class NoWaitEvent(threading.Event):
+    """stop.wait() returns at once, so retry delays do not slow the tests."""
+
+    def __init__(self):
+        super().__init__()
+        self.waits = []
+
+    def wait(self, timeout=None):
+        self.waits.append(timeout)
+        return self.is_set()
+
+
+def worker(server, engine, gpu=FREE):
+    return Worker(CONFIG, server, engine, gpu, stop=NoWaitEvent())
+
+
+def test_job_is_relayed_and_result_reported():
+    server, engine = FakeServer(jobs=[job()]), FakeEngine()
+    w = worker(server, engine)
+    assert w.run_once() == 0.0  # work done: poll again at once
+    assert engine.relayed == [REQUEST]
+    assert server.results == [(1, {"message": {"content": "{}"}})]
+    assert server.heartbeats == [(True, ["m:1"])]
+    assert server.leases == [["m:1"]]
+    assert w.run_once() == 30  # nothing left: wait
+
+
+def test_busy_gpu_means_no_lease():
+    server = FakeServer(jobs=[job()])
+    assert worker(server, FakeEngine(), gpu=BUSY).run_once() == 30
+    assert server.heartbeats == [(False, ["m:1"])]
+    assert server.leases == []
+
+
+def test_engine_down_means_no_lease():
+    server = FakeServer(jobs=[job()])
+    assert worker(server, FakeEngine(down=True)).run_once() == 30
+    assert server.heartbeats == [(False, [])]
+    assert server.leases == []
+
+
+def test_no_models_means_no_lease():
+    server = FakeServer(jobs=[job()])
+    worker(server, FakeEngine(models=())).run_once()
+    assert server.leases == []
+
+
+@pytest.mark.parametrize(
+    "engine,retryable",
+    [
+        (FakeEngine(response=Response(400, {"error": "invalid format"})), False),
+        (FakeEngine(response=Response(404, {"error": "model not found"})), False),
+        (FakeEngine(response=Response(500, {"error": "out of memory"})), True),
+        (FakeEngine(response=Response(200, "not json")), True),
+        (FakeEngine(error=TransportError("timed out")), True),
+        (FakeEngine(error=RequestRejected("endpoint not allowed")), False),
+    ],
+)
+def test_engine_failures_are_reported(engine, retryable):
+    server = FakeServer(jobs=[job()])
+    worker(server, engine).run_once()
+    assert server.results == []
+    [(job_id, error, got_retryable)] = server.fails
+    assert (job_id, got_retryable) == (1, retryable)
+
+
+def test_result_report_is_retried_when_server_flaps():
+    server = FakeServer(jobs=[job()], result_errors=[TransportError("down"), TransportError("down")])
+    w = worker(server, FakeEngine())
+    w.run_once()
+    assert server.results == [(1, {"message": {"content": "{}"}})]
+    assert w.stop.waits[:2] == list(main.REPORT_DELAYS[:2])
+
+
+def test_result_report_gives_up_on_client_error():
+    server = FakeServer(jobs=[job()], result_errors=[ServerError(Response(404, {"detail": "job not found"}))])
+    w = worker(server, FakeEngine())
+    w.run_once()
+    assert server.results == []
+    assert w.stop.waits == []
+
+
+def test_run_backs_off_while_server_is_down():
+    server = FakeServer(down=True)
+    stop = NoWaitEvent()
+    w = Worker(CONFIG, server, FakeEngine(), FREE, stop=stop)
+
+    original_wait = stop.wait
+
+    def wait(timeout=None):
+        if len(stop.waits) >= 5:
+            stop.set()
+        return original_wait(timeout)
+
+    stop.wait = wait
+    w.run()
+    assert stop.waits == [30, 60, 120, 240, 300, 300]  # doubles, capped at MAX_BACKOFF
+
+
+def test_stop_between_jobs_of_a_batch():
+    server, engine = FakeServer(jobs=[job(1), job(2)]), FakeEngine()
+    w = worker(server, engine)
+
+    def relay(request):
+        w.stop.set()
+        return Response(200, {"message": {"content": "{}"}})
+
+    engine.relay = relay
+    w.run_once()
+    assert [r[0] for r in server.results] == [1]

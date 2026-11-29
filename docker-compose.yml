@@ -1,0 +1,87 @@
+# CardFactory: the web app (`app`) and the Anki sync server (`sync`), one image.
+#   cp .env.example .env   (then fill in the secrets, see docs/deployment.md)
+#   docker compose build && docker compose up -d        → http://127.0.0.1:8000
+#   docker compose --profile backup run --rm backup     (with `sync` stopped, see deploy/backup.sh)
+# Behind a reverse proxy, see deploy/compose.proxy.example.yml.
+name: cardfactory
+
+x-common: &common
+  image: cardfactory:${CARDFACTORY_IMAGE_TAG:-0.1.0}
+  # Owner of ${CARDFACTORY_DATA} on the host (id -u / id -g).
+  user: "${APP_UID:-1000}:${APP_GID:-1000}"
+  read_only: true
+  security_opt:
+    - no-new-privileges:true
+  tmpfs:
+    - /tmp:size=64m,mode=1777
+  env_file: .env
+  restart: unless-stopped
+
+services:
+  app:
+    <<: *common
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+      target: runtime
+      args:
+        GIT_REVISION: ${GIT_REVISION:-unknown}
+    mem_limit: 512m
+    environment:
+      # Uploads are buffered on disk, not in the in-memory /tmp.
+      TMPDIR: /data/tmp
+    volumes:
+      - ${CARDFACTORY_DATA:-./data}/app:/data/app
+      - ${CARDFACTORY_DATA:-./data}/files:/data/files
+      - ${CARDFACTORY_DATA:-./data}/tmp:/data/tmp
+    ports:
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8000}:8000"
+    networks: [default, internal]
+    depends_on:
+      - sync
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  sync:
+    <<: *common
+    command: ["python", "-m", "anki.syncserver"]
+    mem_limit: 256m
+    environment:
+      SYNC_HOST: 0.0.0.0
+      SYNC_PORT: "8080"
+      SYNC_BASE: /data/sync
+    volumes:
+      - ${CARDFACTORY_DATA:-./data}/sync:/data/sync
+    # Anki clients (desktop, mobile) connect here; the app uses the internal network.
+    ports:
+      - "${SYNC_BIND:-127.0.0.1}:${SYNC_PORT_PUBLISHED:-8080}:8080"
+    networks: [default, internal]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8080), 5).close()"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+  # Hot backup, never started by `up`. anki.syncserver keeps its collections exclusively
+  # locked: stop `sync` meanwhile (deploy/backup.sh does it and always restarts it).
+  backup:
+    <<: *common
+    profiles: [backup]
+    restart: "no"
+    command: ["python", "-m", "app.cli", "backup", "/data/backups", "--keep", "7"]
+    mem_limit: 256m
+    network_mode: none
+    volumes:
+      - ${CARDFACTORY_DATA:-./data}/app:/data/app
+      - ${CARDFACTORY_DATA:-./data}/sync:/data/sync
+      - ${CARDFACTORY_DATA:-./data}/backups:/data/backups
+
+networks:
+  default:
+  internal:
+    internal: true

@@ -1,0 +1,92 @@
+"""Profiles, card generation and drafts (session required)."""
+
+import json
+import sqlite3
+from typing import Annotated
+
+from fastapi import Depends, HTTPException, Request
+from pydantic import BaseModel
+
+from app import documents, profiles
+from app.api import protected
+from app.config import Settings
+from app.deps import Clock, db_conn, get_app_settings, get_clock
+from app.pipeline import generation
+
+Conn = Annotated[sqlite3.Connection, Depends(db_conn)]
+AppSettings = Annotated[Settings, Depends(get_app_settings)]
+Now = Annotated[Clock, Depends(get_clock)]
+
+
+class GenerateBody(BaseModel):
+    profile_id: int
+
+
+def _note_types(request: Request):
+    available = request.app.state.anki.snapshot().notetypes
+    if not available:
+        raise HTTPException(409, "aucune copie de la collection Anki : lancez d'abord une synchro")
+    return available
+
+
+@protected.get("/profiles", tags=["generation"])
+def list_profiles(conn: Conn) -> list[dict]:
+    return [{"id": pid, **spec.model_dump()} for pid, spec in profiles.list_all(conn)]
+
+
+@protected.post("/documents/{doc_id}/generate", tags=["generation"])
+def generate(doc_id: int, body: GenerateBody, request: Request, conn: Conn, settings: AppSettings, clock: Now) -> dict:
+    if documents.get(conn, doc_id) is None:
+        raise HTTPException(404, "document not found")
+    try:
+        jobs = generation.start_generation(conn, doc_id, body.profile_id, _note_types(request), settings, clock())
+    except generation.GenerationError as exc:
+        raise HTTPException(409, str(exc)) from None
+    return {"jobs": jobs, **generation.progress(conn, doc_id)}
+
+
+@protected.post("/documents/{doc_id}/retry-failed", tags=["generation"])
+def retry_failed(doc_id: int, request: Request, conn: Conn, settings: AppSettings, clock: Now) -> dict:
+    if documents.get(conn, doc_id) is None:
+        raise HTTPException(404, "document not found")
+    try:
+        jobs = generation.retry_failed(conn, doc_id, _note_types(request), settings, clock())
+    except generation.GenerationError as exc:
+        raise HTTPException(409, str(exc)) from None
+    return {"jobs": jobs, **generation.progress(conn, doc_id)}
+
+
+@protected.get("/documents/{doc_id}/generation", tags=["generation"])
+def generation_progress(doc_id: int, conn: Conn) -> dict:
+    doc = documents.get(conn, doc_id)
+    if doc is None:
+        raise HTTPException(404, "document not found")
+    generation.refresh_document_status(conn, doc_id)  # covers jobs failed by lease expiry
+    return {"status": documents.get(conn, doc_id)["status"], **generation.progress(conn, doc_id)}
+
+
+@protected.get("/documents/{doc_id}/drafts", tags=["generation"])
+def drafts(doc_id: int, conn: Conn) -> list[dict]:
+    if documents.get(conn, doc_id) is None:
+        raise HTTPException(404, "document not found")
+    rows = conn.execute(
+        "SELECT d.*, c.idx AS chunk_idx, c.page_start, c.page_end, c.heading_path"
+        " FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id WHERE c.document_id = ? ORDER BY c.idx, d.id",
+        (doc_id,),
+    ).fetchall()
+    return [
+        {
+            "id": r["id"],
+            "chunk_idx": r["chunk_idx"],
+            "pages": [r["page_start"], r["page_end"]],
+            "heading_path": r["heading_path"],
+            "note_type": r["note_type"],
+            "fields": json.loads(r["fields_json"]),
+            "tags": r["tags"],
+            "importance": r["importance"],
+            "source_excerpt": r["source_excerpt"],
+            "excerpt_found": None if r["excerpt_found"] is None else bool(r["excerpt_found"]),
+            "status": r["status"],
+        }
+        for r in rows
+    ]

@@ -1,0 +1,16 @@
+# Profil général : cartes dans la langue du document.
+name: general-source
+description: Cartes dans la langue du document, pour un cours ou un manuel
+deck: CardFactory
+language: source
+goal: >-
+  A learner who wants to durably remember the essential content of the document:
+  definitions, key facts, important numbers, procedure steps and cause-and-effect relations.
+strategy: two_pass
+note_types: [Basic, Cloze]
+tags: [cardfactory]
+min_importance: 3
+max_cards_per_chunk: 25
+temperature: 0.3
+instructions: ""
+examples: []

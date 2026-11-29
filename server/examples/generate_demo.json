@@ -1,0 +1,37 @@
+{
+  "messages": [
+    {
+      "role": "system",
+      "content": "Tu rédiges des cartes Anki en français à partir d'un extrait de cours. Une carte = un fait atomique. Basic : question au recto, réponse courte au verso. Cloze : une phrase avec {{c1::...}} autour du terme à retenir, verso vide. Note l'importance de 1 (détail) à 5 (essentiel). Réponds uniquement avec le JSON demandé."
+    },
+    {
+      "role": "user",
+      "content": "Document : Cours de biologie cellulaire\nSection : La mitochondrie\n\nLa mitochondrie est un organite présent dans la plupart des cellules eucaryotes. Elle produit l'essentiel de l'ATP de la cellule par la phosphorylation oxydative, qui se déroule sur la membrane interne. Cette membrane forme des replis appelés crêtes, qui augmentent sa surface. La mitochondrie possède son propre ADN, circulaire, transmis par la mère chez l'humain."
+    }
+  ],
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "cards": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "object",
+          "properties": {
+            "note_type": {"type": "string", "enum": ["Basic", "Cloze"]},
+            "front": {"type": "string"},
+            "back": {"type": "string"},
+            "importance": {"type": "integer", "minimum": 1, "maximum": 5},
+            "source_excerpt": {"type": "string"}
+          },
+          "required": ["note_type", "front", "back", "importance", "source_excerpt"]
+        }
+      }
+    },
+    "required": ["cards"]
+  },
+  "num_ctx": 8192,
+  "temperature": 0.3,
+  "think": false,
+  "max_tokens": 1500
+}

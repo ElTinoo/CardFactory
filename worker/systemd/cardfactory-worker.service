@@ -1,0 +1,22 @@
+# Example systemd *user* unit for the CardFactory worker.
+# Install: see worker/README.md.
+#   systemctl --user enable --now cardfactory-worker
+
+[Unit]
+Description=CardFactory worker (relay to the local LLM)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Mode 600: holds WORKER_TOKEN.
+EnvironmentFile=%h/.config/cardfactory/worker.env
+ExecStart=%h/.local/share/cardfactory-worker/venv/bin/cardfactory-worker
+Restart=on-failure
+RestartSec=30
+# A generation may be in progress: give it a moment, then its lease expires server-side.
+TimeoutStopSec=30
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

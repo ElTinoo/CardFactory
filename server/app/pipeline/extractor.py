@@ -1,0 +1,130 @@
+"""Background extraction: one PDF at a time, each in a child process.
+
+No task queue library: a single thread takes `uploaded` documents from the
+database, runs app.pipeline.extract_child, and stores the result.
+"""
+
+import json
+import logging
+import subprocess
+import sys
+import threading
+from pathlib import Path
+from typing import Any
+
+from app import documents
+from app.config import Settings
+from app.db.connection import connect
+from app.pipeline.pdf import ExtractionError
+
+log = logging.getLogger("cardfactory.extractor")
+
+SERVER_DIR = Path(__file__).resolve().parents[2]
+POLL_SECONDS = 5.0
+
+
+def file_path(settings: Settings, sha256: str) -> Path:
+    return settings.files_dir / f"{sha256}.pdf"
+
+
+def run_extraction(path: Path, *, target_tokens: int, settings: Settings, title: str = "Document") -> dict[str, Any]:
+    """Run the extraction in a child process; any failure becomes an ExtractionError."""
+    cmd = [
+        sys.executable,
+        "-m",
+        "app.pipeline.extract_child",
+        str(path),
+        "--target-tokens",
+        str(target_tokens),
+        "--max-pages",
+        str(settings.max_pages),
+        "--max-memory-mb",
+        str(settings.extract_max_memory_mb),
+        "--title",
+        title,
+    ]
+    try:
+        proc = subprocess.run(
+            cmd, cwd=SERVER_DIR, capture_output=True, text=True, timeout=settings.extract_timeout, check=False
+        )
+    except subprocess.TimeoutExpired:
+        raise ExtractionError(f"extraction trop longue (plus de {settings.extract_timeout} s)") from None
+    if proc.returncode != 0:
+        detail = proc.stderr.strip().splitlines()[-1:] or [f"code {proc.returncode}"]
+        if proc.returncode < 0:
+            detail = [f"signal {-proc.returncode}"]
+        raise ExtractionError(f"le processus d'extraction a échoué ({detail[0][:300]})")
+    try:
+        out = json.loads(proc.stdout)
+    except ValueError:
+        raise ExtractionError("réponse illisible du processus d'extraction") from None
+    if not out.get("ok"):
+        raise ExtractionError(out.get("error") or "erreur inconnue")
+    return out["result"]
+
+
+class Extractor:
+    def __init__(self, settings: Settings):
+        self.settings = settings
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._lock = threading.Lock()  # one extraction at a time, thread or direct call
+
+    def _conn(self):
+        return connect(self.settings.app_db_path, self.settings.app_db_journal_mode)
+
+    def process_next(self) -> int | None:
+        """Extract the oldest uploaded document; return its id, or None if there was nothing to do."""
+        with self._lock:
+            conn = self._conn()
+            try:
+                doc = documents.claim_next(conn)
+                if doc is None:
+                    return None
+                target = doc["chunk_target_tokens"] or self.settings.chunk_target_tokens
+                try:
+                    result = run_extraction(
+                        file_path(self.settings, doc["sha256"]),
+                        target_tokens=target,
+                        settings=self.settings,
+                        title=Path(doc["filename"]).stem,
+                    )
+                except ExtractionError as exc:
+                    documents.mark_error(conn, doc["id"], str(exc))
+                    log.warning("document %d: extraction failed: %s", doc["id"], exc)
+                else:
+                    documents.store_extraction(conn, doc["id"], result)
+                    log.info("document %d: %d pages, %d chunks", doc["id"], result["page_count"], len(result["chunks"]))
+                return doc["id"]
+            finally:
+                conn.close()
+
+    def wake(self) -> None:
+        self._wake.set()
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                while self.process_next() is not None and not self._stop.is_set():
+                    pass
+            except Exception:
+                log.exception("extractor loop error")
+            self._wake.wait(POLL_SECONDS)
+            self._wake.clear()
+
+    def start(self) -> None:
+        conn = self._conn()
+        try:
+            if n := documents.reset_stale(conn):
+                log.info("%d interrupted extraction(s) back in the queue", n)
+        finally:
+            conn.close()
+        self._thread = threading.Thread(target=self._run, name="extractor", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._wake.set()
+        if self._thread:
+            self._thread.join(timeout=10)

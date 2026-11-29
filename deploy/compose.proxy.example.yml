@@ -1,0 +1,14 @@
+# Example override: behind a reverse proxy running in Docker on an external network,
+# with no published ports.   docker compose -f docker-compose.yml -f compose.proxy.yml up -d
+# The proxy then reaches cardfactory-app-1:8000 (web app) and cardfactory-sync-1:8080 (Anki clients).
+services:
+  app:
+    ports: !reset []
+    networks: [proxy, internal]
+  sync:
+    ports: !reset []
+    networks: [proxy, internal]
+
+networks:
+  proxy:
+    external: true

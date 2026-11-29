@@ -1,0 +1,36 @@
+# Example of a domain profile: procedures of a virtual squadron in DCS World.
+name: exemple-dcs-en
+description: Procédures d'escadron virtuel DCS (cartes en anglais)
+deck: "DCS::Procedures"
+language: en
+goal: >-
+  A pilot of a virtual carrier air wing in DCS World who must fly by the squadron's standard
+  operating procedures: rules and their order of precedence, radio calls and their exact wording,
+  procedures and their sequence, altitudes, speeds, distances and other numbers, and who does what
+  (flight lead, wingman, controllers). Background, motivation and history are not worth a card.
+strategy: two_pass
+note_types: [Basic, Cloze]
+tags: [dcs]
+min_importance: 3
+max_cards_per_chunk: 25
+temperature: 0.3
+instructions: >-
+  Keep NATOPS and brevity terms in English exactly as written (Case I, bolter, wave-off, MODEX).
+  Radio calls must be quoted verbatim.
+# Examples show the expected form only; they must not come from the documents being evaluated.
+examples:
+  - note_type: Basic
+    importance: 4
+    fields:
+      Front: "In brevity code, what does a pilot mean by the call \"Clean\"?"
+      Back: "No radar contacts (and no RWR indication) on the briefed target."
+  - note_type: Cloze
+    importance: 4
+    fields:
+      Text: "The brevity call {{c1::Winchester}} means no ordnance remaining."
+      Back Extra: ""
+  - note_type: Basic
+    importance: 4
+    fields:
+      Front: "Which fuel-state brevity calls are used? (2)"
+      Back: "- Joker: fuel state at which separation or bugout should begin\n- Bingo: fuel state needed to return to base"

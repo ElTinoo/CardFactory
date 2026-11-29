@@ -1,0 +1,16 @@
+# Example: nightly backup of CardFactory. Adapt User=, the paths and OnFailure= to your host,
+# then: sudo install -m 644 cardfactory-backup.{service,timer} /etc/systemd/system/
+[Unit]
+Description=CardFactory backup (app database and Anki collections)
+# OnFailure=your-alert@%n.service
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+User=cardfactory
+Environment=STACK=/opt/cardfactory
+# Optional, root-only (600) file with HC_URL=… (monitoring ping URL, never printed).
+EnvironmentFile=-/etc/cardfactory/backup.env
+ExecStart=/opt/cardfactory/deploy/backup.sh
+TimeoutStartSec=30min

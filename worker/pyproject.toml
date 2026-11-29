@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cardfactory-worker"
+version = "0.1.0.dev0"
+description = "CardFactory worker : relaie vers le LLM local les requêtes préparées par le serveur"
+license = "AGPL-3.0-only"
+requires-python = ">=3.12"
+# Standard library only: nothing to install on the GPU machine.
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+cardfactory-worker = "cardfactory_worker.main:main"
+
+[tool.setuptools.packages.find]
+include = ["cardfactory_worker*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

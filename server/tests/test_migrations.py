@@ -1,0 +1,115 @@
+import sqlite3
+
+import pytest
+
+from app.db.connection import connect
+from app.db.migrate import Migration, available_migrations, current_version, migrate
+
+TABLES = {"documents", "chunks", "jobs", "card_drafts", "profiles", "worker_status"}
+
+
+def tables(conn):
+    rows = conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
+    return {r[0] for r in rows}
+
+
+def test_fresh_database_gets_all_tables(tmp_path):
+    conn = connect(tmp_path / "app.db")
+    assert current_version(conn) == 0
+    version = migrate(conn)
+    assert version == len(available_migrations())
+    assert TABLES <= tables(conn)
+
+
+def test_migrate_is_idempotent(tmp_path):
+    conn = connect(tmp_path / "app.db")
+    v1 = migrate(conn)
+    v2 = migrate(conn)
+    assert v1 == v2
+    assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == v1
+
+
+def test_failed_migration_is_rolled_back(tmp_path):
+    conn = connect(tmp_path / "app.db")
+    broken = [
+        Migration(1, "0001_ok.sql", "CREATE TABLE a (x INTEGER) STRICT;"),
+        Migration(2, "0002_broken.sql", "CREATE TABLE b (x INTEGER) STRICT; SELECT * FROM nope;"),
+    ]
+    with pytest.raises(sqlite3.OperationalError):
+        migrate(conn, broken)
+    assert current_version(conn) == 1
+    assert "a" in tables(conn)
+    assert "b" not in tables(conn)
+    assert not conn.in_transaction
+
+
+def test_refuses_database_newer_than_code(tmp_path):
+    conn = connect(tmp_path / "app.db")
+    migrate(conn)
+    conn.execute("INSERT INTO schema_version VALUES (999, '0999_future.sql', 0)")
+    with pytest.raises(RuntimeError, match="newer"):
+        migrate(conn)
+
+
+def test_pragmas(db):
+    assert db.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    assert db.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+
+
+def insert_job(db, **overrides):
+    values = {"kind": "generate", "model": "qwen3.8:latest", "payload_json": "{}", "created_at": 0}
+    values.update(overrides)
+    cols = ", ".join(values)
+    marks = ", ".join("?" for _ in values)
+    db.execute(f"INSERT INTO jobs ({cols}) VALUES ({marks})", list(values.values()))
+
+
+def test_job_defaults(db):
+    insert_job(db)
+    row = db.execute("SELECT status, attempts, lease_until FROM jobs").fetchone()
+    assert tuple(row) == ("pending", 0, None)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"kind": "translate"},
+        {"status": "running"},
+        {"payload_json": "not json"},
+        {"status": "leased"},  # leased without lease_until
+        {"lease_until": 123},  # pending with lease_until
+        {"attempts": -1},
+    ],
+)
+def test_job_constraints(db, overrides):
+    with pytest.raises(sqlite3.IntegrityError):
+        insert_job(db, **overrides)
+
+
+def test_card_draft_constraints(db):
+    db.execute("INSERT INTO documents (filename, sha256, created_at) VALUES ('a.pdf', 'h', 0)")
+    db.execute("INSERT INTO chunks (document_id, idx, text) VALUES (1, 0, 't')")
+    db.execute("INSERT INTO card_drafts (chunk_id, note_type, fields_json) VALUES (1, 'Basic', '{}')")
+    row = db.execute("SELECT status, anki_state FROM card_drafts").fetchone()
+    assert tuple(row) == ("to_review", "none")
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute(
+            "INSERT INTO card_drafts (chunk_id, note_type, fields_json, status)"
+            " VALUES (1, 'Basic', '{}', 'maybe')"
+        )
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute(
+            "INSERT INTO card_drafts (chunk_id, note_type, fields_json, anki_state)"
+            " VALUES (1, 'Basic', '{}', 'uploaded')"
+        )
+
+
+def test_foreign_keys_enforced(db):
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute("INSERT INTO chunks (document_id, idx, text) VALUES (42, 0, 't')")
+
+
+def test_document_sha256_unique(db):
+    db.execute("INSERT INTO documents (filename, sha256, created_at) VALUES ('a.pdf', 'h', 0)")
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute("INSERT INTO documents (filename, sha256, created_at) VALUES ('b.pdf', 'h', 0)")

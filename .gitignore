@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Secrets
+.env
+*.env
+!.env.example
+
+# Local data
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.anki2
+collection/
+
+# Editors and tools
+.idea/
+.vscode/
+*.swp
+.claude/settings.local.json
+CLAUDE.local.md
+
+# Test documents: often copyrighted, never versioned
+eval/**/*.pdf
+eval/local/
+

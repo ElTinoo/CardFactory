@@ -1,0 +1,170 @@
+"""Worker API (docs/design.md §6), mounted on /api/worker."""
+
+import json
+import logging
+import secrets
+import sqlite3
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from app import llm, queue
+from app.pipeline import generation
+from app.config import Settings
+from app.deps import Clock, db_conn, get_app_settings, get_clock
+
+log = logging.getLogger("cardfactory.worker_api")
+
+
+def require_worker_token(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    authorization: Annotated[str | None, Header()] = None,
+) -> None:
+    expected = settings.worker_token_value()
+    if not expected:
+        raise HTTPException(503, "worker API disabled: WORKER_TOKEN is not configured")
+    scheme, _, token = (authorization or "").partition(" ")
+    if scheme.lower() != "bearer" or not secrets.compare_digest(token.encode(), expected.encode()):
+        raise HTTPException(401, "invalid or missing worker token", headers={"WWW-Authenticate": "Bearer"})
+
+
+router = APIRouter(prefix="/api/worker", tags=["worker"], dependencies=[Depends(require_worker_token)])
+
+Conn = Annotated[sqlite3.Connection, Depends(db_conn)]
+AppSettings = Annotated[Settings, Depends(get_app_settings)]
+Now = Annotated[Clock, Depends(get_clock)]
+WorkerId = Annotated[str, Field(min_length=1, max_length=100)]
+
+
+class Heartbeat(BaseModel):
+    worker_id: WorkerId
+    version: str | None = Field(default=None, max_length=100)
+    gpu_free: bool | None = None
+    models: list[str] = []
+
+
+class LeaseBody(BaseModel):
+    worker_id: WorkerId
+    # Models available on the worker; None means "any model".
+    models: list[str] | None = None
+
+
+class LeasedJobOut(BaseModel):
+    id: int
+    kind: str
+    model: str
+    attempt: int
+    lease_until: int
+    # Final HTTP request for the worker's engine: {method, path, body}.
+    request: dict[str, Any]
+
+
+class LeaseOut(BaseModel):
+    jobs: list[LeasedJobOut]
+
+
+class FailBody(BaseModel):
+    error: str = Field(min_length=1)
+    retryable: bool = True
+
+
+class OutcomeOut(BaseModel):
+    accepted: bool
+    status: str
+
+
+@router.post("/heartbeat")
+def heartbeat(body: Heartbeat, conn: Conn, now: Now) -> dict[str, bool]:
+    conn.execute(
+        "INSERT INTO worker_status (worker_id, last_seen, version, gpu_free, models_json)"
+        " VALUES (?, ?, ?, ?, ?)"
+        " ON CONFLICT (worker_id) DO UPDATE SET last_seen = excluded.last_seen,"
+        " version = excluded.version, gpu_free = excluded.gpu_free, models_json = excluded.models_json",
+        (
+            body.worker_id,
+            now(),
+            body.version,
+            None if body.gpu_free is None else int(body.gpu_free),
+            json.dumps(body.models),
+        ),
+    )
+    return {"ok": True}
+
+
+@router.post("/lease")
+def lease(
+    body: LeaseBody,
+    conn: Conn,
+    settings: AppSettings,
+    now: Now,
+    max_jobs: Annotated[int, Query(alias="max", ge=1, le=50)] = 1,
+    kinds: Annotated[str, Query()] = ",".join(queue.KINDS),
+) -> LeaseOut:
+    kind_list = [k for k in (s.strip() for s in kinds.split(",")) if k]
+    unknown = set(kind_list) - set(queue.KINDS)
+    if unknown:
+        raise HTTPException(422, f"unknown job kinds: {', '.join(sorted(unknown))}")
+    jobs = queue.lease(
+        conn,
+        kinds=kind_list,
+        models=body.models,
+        max_jobs=max_jobs,
+        now=now(),
+        lease_seconds=settings.lease_seconds,
+        max_attempts=settings.max_attempts,
+    )
+    if jobs:
+        log.info("worker %s leased jobs %s", body.worker_id, [j.id for j in jobs])
+    return LeaseOut(
+        jobs=[
+            LeasedJobOut(
+                id=j.id,
+                kind=j.kind,
+                model=j.model,
+                attempt=j.attempt,
+                lease_until=j.lease_until,
+                request=llm.translate(settings.worker_engine, j.model, j.request),
+            )
+            for j in jobs
+        ]
+    )
+
+
+@router.post("/jobs/{job_id}/result")
+def result(
+    job_id: int, body: Annotated[dict[str, Any], Body()], conn: Conn, settings: AppSettings, now: Now
+) -> OutcomeOut:
+    try:
+        outcome = queue.complete(
+            conn, job_id, body, now(), hooks=generation.HOOKS, max_attempts=settings.max_attempts
+        )
+    except queue.JobNotFound:
+        raise HTTPException(404, "job not found") from None
+    if not outcome.accepted:
+        log.info("late result for job %d ignored (status %s)", job_id, outcome.status)
+    elif outcome.status != "done":
+        log.warning("job %d: unusable result, job now %s", job_id, outcome.status)
+        _refresh_document(conn, job_id)
+    return OutcomeOut(accepted=outcome.accepted, status=outcome.status)
+
+
+def _refresh_document(conn: sqlite3.Connection, job_id: int) -> None:
+    """A generation job that ends in failure may end its document's generation."""
+    doc_id = generation.document_id_of_job(conn, job_id)
+    if doc_id is not None:
+        generation.refresh_document_status(conn, doc_id)
+
+
+@router.post("/jobs/{job_id}/fail")
+def fail(job_id: int, body: FailBody, conn: Conn, settings: AppSettings, now: Now) -> OutcomeOut:
+    try:
+        outcome = queue.fail(
+            conn, job_id, body.error, retryable=body.retryable, now=now(), max_attempts=settings.max_attempts
+        )
+    except queue.JobNotFound:
+        raise HTTPException(404, "job not found") from None
+    log.info("job %d failure reported: accepted=%s status=%s", job_id, outcome.accepted, outcome.status)
+    if outcome.status == "failed":
+        _refresh_document(conn, job_id)
+    return OutcomeOut(accepted=outcome.accepted, status=outcome.status)

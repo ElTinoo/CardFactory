@@ -1,0 +1,11 @@
+# Example: every night at 03:15 local time (pick a time before your snapshots, if any).
+[Unit]
+Description=Nightly CardFactory backup
+
+[Timer]
+OnCalendar=*-*-* 03:15:00
+Persistent=false
+RandomizedDelaySec=0
+
+[Install]
+WantedBy=timers.target

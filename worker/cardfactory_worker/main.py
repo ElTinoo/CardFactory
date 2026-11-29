@@ -1,0 +1,171 @@
+"""Worker loop: heartbeat → GPU check → lease → relay to the engine → report.
+
+Logs carry job ids, durations and errors only: never the token, prompts or answers.
+"""
+
+import logging
+import signal
+import sys
+import threading
+import time
+from collections.abc import Callable
+from typing import Any
+
+from cardfactory_worker import __version__, gpu
+from cardfactory_worker.config import Config, ConfigError
+from cardfactory_worker.engine import Engine, EngineError, RequestRejected
+from cardfactory_worker.http import TransportError
+from cardfactory_worker.server_api import ServerAPI, ServerError
+
+log = logging.getLogger("cardfactory_worker")
+
+MAX_BACKOFF = 300.0
+# Delays between attempts to hand a finished result to the server.
+REPORT_DELAYS = (5, 15, 30, 60, 120)
+
+GpuCheck = Callable[[int], gpu.GpuState]
+
+
+class Worker:
+    def __init__(
+        self,
+        config: Config,
+        server: ServerAPI,
+        engine: Engine,
+        gpu_check: GpuCheck,
+        stop: threading.Event | None = None,
+    ):
+        self.config = config
+        self.server = server
+        self.engine = engine
+        self.gpu_check = gpu_check
+        self.stop = stop or threading.Event()
+        self._last_gpu_reason: str | None = None
+
+    # -- main loop ----------------------------------------------------------
+
+    def run(self) -> None:
+        log.info("worker %s started (v%s), server %s", self.config.worker_id, __version__, self.config.server_url)
+        backoff = 0.0
+        while not self.stop.is_set():
+            try:
+                delay = self.run_once()
+                backoff = 0.0
+            except (TransportError, ServerError) as exc:
+                backoff = min(MAX_BACKOFF, max(self.config.poll_interval, backoff * 2))
+                log.warning("server unavailable (%s), retrying in %.0f s", exc, backoff)
+                delay = backoff
+            self.stop.wait(delay)
+        log.info("worker stopped")
+
+    def run_once(self) -> float:
+        """One iteration; returns how long to wait before the next one."""
+        try:
+            models = self.engine.models()
+            engine_vram = self.engine.loaded_vram_bytes()
+        except (TransportError, EngineError) as exc:
+            self._note_gpu(f"moteur injoignable : {exc}")
+            self.server.heartbeat(version=__version__, gpu_free=False, models=[])
+            return self.config.poll_interval
+
+        state = self.gpu_check(engine_vram)
+        self._note_gpu(None if state.free else state.reason)
+        self.server.heartbeat(version=__version__, gpu_free=state.free, models=models)
+        if not state.free or not models or self.stop.is_set():
+            return self.config.poll_interval
+
+        jobs = self.server.lease(models)
+        if not jobs:
+            return self.config.poll_interval
+        for job in jobs:
+            if self.stop.is_set():
+                break  # remaining leases expire and are retried by the server
+            self.process(job)
+        return 0.0
+
+    # -- one job ------------------------------------------------------------
+
+    def process(self, job: dict[str, Any]) -> None:
+        job_id = job["id"]
+        log.info("job %d: %s on %s (attempt %d)", job_id, job["kind"], job["model"], job["attempt"])
+        started = time.monotonic()
+        try:
+            resp = self.engine.relay(job["request"])
+        except RequestRejected as exc:
+            self._report(job_id, "fail", str(exc), retryable=False)
+            return
+        except TransportError as exc:
+            self._report(job_id, "fail", f"moteur : {exc}", retryable=True)
+            return
+        elapsed = time.monotonic() - started
+
+        if resp.ok and isinstance(resp.body, dict):
+            log.info("job %d: answered in %.1f s", job_id, elapsed)
+            self._report(job_id, "result", resp.body)
+        elif 400 <= resp.status < 500:
+            self._report(job_id, "fail", f"moteur : {resp.error_text()}", retryable=False)
+        else:
+            self._report(job_id, "fail", f"moteur : {resp.error_text()}", retryable=True)
+
+    def _report(self, job_id: int, kind: str, payload: Any, *, retryable: bool = True) -> None:
+        """Hand the outcome to the server, retrying a few times: a result may cost minutes of GPU."""
+        if kind == "fail":
+            log.warning("job %d: failed (%s)", job_id, payload)
+        for delay in (*REPORT_DELAYS, None):
+            try:
+                if kind == "result":
+                    outcome = self.server.result(job_id, payload)
+                else:
+                    outcome = self.server.fail(job_id, payload, retryable=retryable)
+            except (TransportError, ServerError) as exc:
+                if isinstance(exc, ServerError) and exc.status < 500:
+                    log.error("job %d: server refused the %s: %s", job_id, kind, exc)
+                    return
+                if delay is None or self.stop.is_set():
+                    log.error("job %d: could not report the %s: %s", job_id, kind, exc)
+                    return
+                log.warning("job %d: report failed (%s), retrying in %d s", job_id, exc, delay)
+                self.stop.wait(delay)
+                continue
+            if not outcome.get("accepted", True):
+                log.info("job %d: %s ignored by the server (status %s)", job_id, kind, outcome.get("status"))
+            return
+
+    def _note_gpu(self, reason: str | None) -> None:
+        """Log GPU availability changes only, not every poll."""
+        if self.stop.is_set():
+            return  # the stop signal also reaches rocm-smi: not a real GPU state
+        if reason != self._last_gpu_reason:
+            if reason:
+                log.info("not leasing: %s", reason)
+            elif self._last_gpu_reason:
+                log.info("GPU available again")
+            self._last_gpu_reason = reason
+
+
+def build(config: Config, stop: threading.Event | None = None) -> Worker:
+    def gpu_check(engine_vram: int) -> gpu.GpuState:
+        if not config.gpu_check:
+            return gpu.GpuState(True, "contrôle GPU désactivé")
+        return gpu.check(
+            card_name=config.gpu_card,
+            min_free_vram_mb=config.min_free_vram_mb,
+            max_gpu_use=config.max_gpu_use,
+            engine_vram=engine_vram,
+        )
+
+    return Worker(config, ServerAPI(config), Engine(config.engine_url, config.engine_timeout), gpu_check, stop)
+
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stderr)
+    try:
+        config = Config.from_env()
+    except ConfigError as exc:
+        log.error("configuration: %s", exc)
+        return 2
+    stop = threading.Event()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda *_: stop.set())
+    build(config, stop).run()
+    return 0
