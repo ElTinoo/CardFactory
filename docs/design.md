@@ -247,7 +247,7 @@ Card type rules (v0.2): definition or list → Cloze; term ↔ meaning → Basic
 - The app **never creates or modifies** a note type. It reads the existing ones.
 - Traceability: a `src::<doc>` tag and a source field when the note type has one.
 
-**Implementation (`server/app/anki_bridge/`)** — `anki` 26.9.4 pinned, the same version as the `sync` service:
+**Implementation (`server/app/anki_bridge/`)** — `anki` 26.09.4 pinned (pip spells it `26.9.4`), the same version as the `sync` service:
 - **`AnkiBridge`**: the copy (`APP_COLLECTION_DIR/collection.anki2`) stays open, and every operation goes through **a lock**. The API answers 409 if an operation is running.
 - **Connection**: `ANKI_SYNC_ENDPOINT`, `ANKI_SYNC_USERNAME`, `ANKI_SYNC_PASSWORD` (the same account as `SYNC_USER1`). The session key (`hkey`) stays **in memory only**, with a re-login if it is refused.
 - **Sync**: `sync_collection(auth, sync_media=False)`. The `required` field of the response says what **remains** to do after the sync, not what was done:
@@ -333,7 +333,7 @@ License: **AGPL-3.0**, the same as Anki, whose library is used.
 1. Job queue, worker API, worker (Ollama), GPU check, end-to-end test
 2. UI authentication (§7 bis)
 3. PDF upload → pymupdf → chunking
-4. Anki bridge: reading and sync (`anki` 26.9.4 pinned)
+4. Anki bridge: reading and sync (`anki` 26.09.4 pinned)
 5. Basic and Cloze generation, in one or two passes, schema-constrained JSON built from the note types
 6. Review (PWA): keep, edit, reject, with the source excerpt
 7. Insertion through the `anki` library, then sync to the `sync` service
