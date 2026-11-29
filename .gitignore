@@ -32,6 +32,7 @@ collection/
 *.swp
 .claude/settings.local.json
 CLAUDE.local.md
+.obsidian/
 
 # Test documents: often copyrighted, never versioned
 eval/**/*.pdf

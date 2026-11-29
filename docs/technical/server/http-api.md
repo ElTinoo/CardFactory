@@ -1,0 +1,85 @@
+---
+title: HTTP API
+tags: [server, api]
+sources: [server/app/main.py, server/app/api/, server/app/worker_api/routes.py]
+updated: 2026-11-30
+---
+
+# HTTP API
+
+FastAPI also serves an OpenAPI description on `/docs` (Swagger UI), `/redoc` and `/openapi.json`.
+Error bodies are `{"detail": "…"}`; many messages are in French because the UI shows them as they are.
+
+## Guards
+- **User API** (`/api/*`): routes are declared on the router `app.api.protected` (prefix `/api`), whose dependency
+  `deps.require_session` checks the `cf_session` cookie and refreshes it. On top, a middleware refuses any
+  `/api/*` request without a valid session **before routing** unless `app.api.is_public()` allows it:
+  a route that forgets its guard stays closed. Without `APP_PASSWORD_HASH`: 503.
+- **Worker API** (`/api/worker/*`): `Authorization: Bearer <WORKER_TOKEN>` (constant-time comparison); 401 with
+  `WWW-Authenticate: Bearer`, or 503 when no token is configured.
+- **Writes** with an `Origin` header that does not match `Host` → 403 (see [Authentication](auth.md)).
+
+## Pages and public files
+| Method | Path | |
+|---|---|---|
+| GET | `/health` | `{"status","db","schema_version"}`; 503 on database error. No auth. |
+| GET | `/login` | login page |
+| GET | `/` | the PWA (`index.html`) with a valid session, else 303 → `/login` |
+| GET | `/sw.js`, `/manifest.webmanifest`, `/static/*` | PWA shell |
+
+## Auth — `api/auth.py`
+| Method | Path | Body | Result |
+|---|---|---|---|
+| POST | `/api/auth/login` | `{"password"}` | 204 + cookie; 401 wrong password; 429 + `Retry-After` when throttled |
+| POST | `/api/auth/logout` | | 204, session revoked, cookie deleted |
+| GET | `/api/auth/me` | | `{"authenticated", "expires_at"}` |
+
+## Documents — `api/documents.py`
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/api/documents` | multipart `file`. 413 too large, 415 not a PDF (`%PDF-`), 409 `{"detail","id"}` duplicate (sha256). 201 → `DocumentOut`; wakes the extractor |
+| GET | `/api/documents` | list, newest first, with `chunk_count`, `ocr_pages`, `drafts_total`, `drafts_to_review` |
+| GET | `/api/documents/{id}` | `DocumentDetail` (+ `page_info[]`) |
+| GET | `/api/documents/{id}/chunks` | chunks with an estimated `tokens` |
+| POST | `/api/documents/{id}/reextract` | `{"target_tokens"?}`; 409 while extracting, once purged, or once drafts exist |
+| DELETE | `/api/documents/{id}` | 204; 409 while extracting or once drafts exist; deletes the PDF file |
+
+`DocumentOut`: `id, filename, title, status, error, pages, size_bytes, chunk_target_tokens, created_at,
+chunk_count, ocr_pages, drafts_total, drafts_to_review, purge_after, purged_at`.
+
+## Generation — `api/generation.py`
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/profiles` | `[{id, …ProfileSpec}]` |
+| POST | `/api/documents/{id}/generate` | `{"profile_id"}` → `{"jobs", jobs_pending, jobs_done, jobs_failed, drafts}`; 409 if no collection copy, wrong status, already generated, unknown note type |
+| POST | `/api/documents/{id}/retry-failed` | relaunch failed chunks; same answer |
+| GET | `/api/documents/{id}/generation` | `{status, …progress}`; also refreshes the status (lease-expiry failures) |
+| GET | `/api/documents/{id}/drafts` | drafts of the document |
+
+## Review — `api/review.py`
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/drafts/{id}` | draft + `chunk_text` |
+| PATCH | `/api/drafts/{id}` | `{"action": accept|reject|edit|reset, "fields"?, "tags"?}`; 404, 409 (in Anki), 422 (invalid edit) |
+| POST | `/api/drafts/bulk` | `{"ids": [...≤1000], "action": accept|reject|reset}` → `{"updated"}` |
+| GET | `/api/documents/{id}/review` | `{document, counts, drafts}`; `?status=` filter |
+| GET | `/api/overview` | `{now, worker, jobs, documents, cards_to_review, anki}` (status banner) |
+
+## Anki — `api/anki.py`
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/anki/status` | `{configured, busy, last_sync_at, last_result, last_error, server_message}` |
+| POST | `/api/anki/sync` | `{"result": synced|full_download, "server_message"}`; 503 not configured, 409 busy, 502 sync error |
+| GET | `/api/anki/decks`, `/api/anki/notetypes` | snapshot of the last sync |
+| POST | `/api/documents/{id}/send-to-anki` | `{added, already_present, errors[], second_sync_error, status}`; 503/404/409/502 |
+
+## Worker API — `worker_api/routes.py`
+| Method | Path | Body | Result |
+|---|---|---|---|
+| POST | `/api/worker/heartbeat` | `{worker_id, version?, gpu_free?, models[]}` | `{"ok": true}` |
+| POST | `/api/worker/lease?max=1..50&kinds=generate,ocr` | `{worker_id, models?}` (`null` = any model) | `{"jobs": [{id, kind, model, attempt, lease_until, request: {method, path, body}}]}`; 422 unknown kind |
+| POST | `/api/worker/jobs/{id}/result` | raw engine JSON | `{accepted, status}`; 404 unknown job |
+| POST | `/api/worker/jobs/{id}/fail` | `{error, retryable=true}` | `{accepted, status}` |
+
+`accepted: false` means a late answer for a finished job (ignored). After a result that the hook rejected, or a
+final failure, the document status is refreshed. See [Job queue](job-queue.md).

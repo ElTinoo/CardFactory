@@ -320,7 +320,7 @@ CardFactory/
 ├─ profiles/          default YAML profiles
 ├─ eval/              local test PDFs (never versioned)
 ├─ deploy/            backup.sh, systemd/ examples, compose.proxy.example.yml, lock.sh, requirements.lock
-├─ docs/              design.md, deployment.md, restore.md
+├─ docs/              design.md, deployment.md, restore.md, technical/ (module-level docs, Obsidian vault)
 ├─ docker-compose.yml
 ├─ .env.example
 └─ README.md

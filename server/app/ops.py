@@ -1,4 +1,4 @@
-"""Operations: hot backup and environment self-check (docs/design.md §9, deploy/DEPLOY.md).
+"""Operations: hot backup and environment self-check (docs/design.md §9, docs/deployment.md).
 
 backup:    every SQLite file (app database, Anki collections, media databases) is copied with
            SQLite's online backup API, safe while the services write; media folders are copied
@@ -44,7 +44,7 @@ def _sqlite_copy(src: Path, dst: Path) -> None:
     source = sqlite3.connect(f"file:{src}?mode=rw", uri=True, timeout=LOCK_WAIT)
     try:
         # anki.syncserver keeps its collections open with an exclusive lock: nobody else can read
-        # them while it runs. The nightly dump stops the sync service first (deploy/dump-anki.service).
+        # them while it runs. The backup stops the sync service first (deploy/backup.sh).
         source.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
     except sqlite3.OperationalError as exc:
         source.close()
@@ -98,7 +98,7 @@ def _sha256(path: Path) -> str:
 
 
 def backup(settings: Settings, dest: Path, keep: int = 7, now: datetime.datetime | None = None) -> Path:
-    """Write dest/anki-YYYYmmdd-HHMMSS/ (app/app.db, sync/…); return its path."""
+    """Write dest/cardfactory-YYYYmmdd-HHMMSS/ (app/app.db, sync/…); return its path."""
     stamp = (now or datetime.datetime.now()).strftime("%Y%m%d-%H%M%S")
     final = dest / f"{BACKUP_PREFIX}{stamp}"
     work = dest / f".tmp-{BACKUP_PREFIX}{stamp}"

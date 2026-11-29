@@ -1,0 +1,67 @@
+---
+title: Upload, extraction and chunking
+tags: [server, pipeline, pdf]
+sources: [server/app/api/documents.py, server/app/documents.py, server/app/pipeline/extractor.py, server/app/pipeline/extract_child.py, server/app/pipeline/pdf.py]
+updated: 2026-11-30
+---
+
+# Upload, extraction and chunking
+
+## Upload — `api/documents.py`
+`POST /api/documents` streams the file by 1 MiB blocks to `FILES_DIR/.incoming/<random>.part`, counting bytes
+(413 beyond `MAX_UPLOAD_MB`, also checked early on `Content-Length`), hashing (SHA-256) and checking the `%PDF-`
+magic (415). A known hash → 409 with the existing `id`. Otherwise the file is renamed to `FILES_DIR/<sha256>.pdf`
+(`extractor.file_path`), the row created as `uploaded` (`documents.create`), and the extractor woken.
+The original file name is kept in the database only (`_safe_name`: base name, ≤ 200 chars).
+
+Starlette buffers uploads in `TMPDIR`: in the container it points to `/data/tmp` (disk), not the in-memory `/tmp`.
+
+## Background extractor — `pipeline/extractor.py`
+`Extractor` is one daemon thread (`extractor`), started by the lifespan:
+- at start, `documents.reset_stale` puts `extracting` documents back to `uploaded` (crash recovery);
+- loop: `process_next()` until nothing is left, then wait on an event (`wake()`) or 5 s;
+- `process_next()` takes the oldest `uploaded` document (`claim_next`, an atomic `UPDATE … RETURNING`), runs the child,
+  then `store_extraction` (replaces pages and chunks, sets `chunked`, `pages`, `title`) or `mark_error`.
+A lock makes direct calls (tests, CLI) and the thread exclusive.
+
+## Child process — `pipeline/extract_child.py`
+`run_extraction` launches `python -m app.pipeline.extract_child FILE --target-tokens N --max-pages M
+--max-memory-mb MB --title T` with `EXTRACT_TIMEOUT`. The child sets `RLIMIT_AS` (address space) if a limit is
+given, calls `pdf.extract_file`, and prints one JSON object: `{"ok": true, "result": …}` or
+`{"ok": false, "error": "…"}`. Timeout, non-zero exit (or signal), unreadable output → `ExtractionError` with a
+UI-ready message. A malformed PDF that crashes MuPDF only kills the child.
+
+## Chunking rules — `pipeline/pdf.py`
+Entry points: `extract_file(path, target_tokens, max_pages, fallback_title)` opens the file (unreadable, empty, more
+than `max_pages` pages → `ExtractionError`), then `extract(doc, …)` (password-protected → error) returns
+`Extraction(title, page_count, pages[PageInfo], chunks[Chunk], headings[Heading], removed_lines, body_style)`
+(`to_dict()` for JSON).
+
+Pipeline, page by page then document-wide:
+1. `read_lines` — pymupdf text dictionary → `Line(page, block, text, size, family, bold, x0, y0, y1, top, margin)`
+   (`top`: in the top band, for slide titles; `margin`: top or bottom margin); `merge_fragments` joins a lone "1."
+   or bullet to the next line. `_normalize` (lower case, digits → `#`, spaces) is the comparison key for repeats.
+2. `body_style` — the (size, font family) carrying the most characters is the body text.
+3. `repeated_lines` — short lines (≤ `MAX_REPEATED_CHARS`) on ≥ `REPEAT_RATIO` (40 %) of the pages (and ≥ 3 pages)
+   are removed: identical anywhere, or differing only by digits within the top/bottom `MARGIN_BAND` and not larger
+   than the body. Lines matching `PAGE_NUMBER` ("12", "Page 3 of 10", "3 / 10") are always removed.
+4. `is_toc_page` — the keyword (`TOC_KEYWORD`) with ≥ 3 TOC-like lines, or ≥ 8 lines of which ≥ 40 % end with a
+   page number (`TOC_LINE`) or are bare numbers → excluded `toc`. A page with < `NEEDS_OCR_MAX_CHARS` characters
+   is `needs_ocr` if it has images, else `blank`; excluded and OCR pages give no text.
+5. `is_heading_candidate` — short (≤ `MAX_HEADING_CHARS`), larger than the body ×1.15, or numbered and bold; never
+   table rows or links. `assign_levels`: numbering depth (`4.2.1` → 3), else a slide title repeated at the top of
+   pages (`page_title_style`, level 1), else size rank; at most `MAX_LEVEL` (3).
+6. `build_sections` — paragraphs rebuilt from vertical gaps (`_starts_paragraph`), table cells joined with " | ",
+   sections carrying their heading path.
+7. `build_chunks` — groups sections to about `target_tokens` (`CHARS_PER_TOKEN` = 4): never splits a paragraph,
+   never mixes two level-1 sections, splits a too-long section between sentences (`_split_long`), merges tiny
+   groups into a neighbour (`_merge_small`); `heading_path` = common path of the group (`_chunk_path`).
+8. `guess_title` — the PDF metadata title (unless "Untitled", "Microsoft…"), else the largest line of page 1, else
+   the file name.
+
+Images and diagrams are ignored in v0.1 (pages flagged `needs_ocr`
+await v0.2).
+
+## Calibrating
+`python -m app.cli extract file.pdf --target-tokens N` prints removed lines, excluded pages, headings and chunks
+([CLI](cli.md)). Unit tests build PDFs with `tests/pdf_factory.py`.

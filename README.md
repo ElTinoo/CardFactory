@@ -32,6 +32,7 @@ and Anki clients able to use a self-hosted sync server (Anki Desktop, AnkiDroid,
 ## Documentation
 
 - [`docs/design.md`](docs/design.md): design, decisions and measurements;
+- [`docs/technical/`](docs/technical/README.md): technical documentation, module by module (an Obsidian vault);
 - [`docs/deployment.md`](docs/deployment.md): installing the server, the reverse proxy, Anki and the worker;
 - [`docs/restore.md`](docs/restore.md): backups and restoring;
 - [`worker/README.md`](worker/README.md): the worker;

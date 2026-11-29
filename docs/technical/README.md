@@ -1,0 +1,47 @@
+---
+title: CardFactory technical documentation
+tags: [index]
+updated: 2026-11-30
+---
+
+# CardFactory technical documentation
+
+How the code works, module by module. This folder is an [Obsidian](https://obsidian.md) vault
+(open `docs/technical/` as a vault) and reads just as well on GitHub: links are plain relative Markdown links,
+diagrams are Mermaid.
+
+The *why* behind the choices lives in [`../design.md`](../design.md); this vault describes the *how*,
+and points to the source files. Keep it up to date with the code: see [Maintaining these docs](maintaining.md).
+
+## Overview
+- [Architecture](overview/architecture.md): components, processes, threads, data flow
+- [Life cycles](overview/lifecycles.md): document, job and card state machines
+- [Glossary](overview/glossary.md)
+
+## Server (`server/app/`)
+| Page | Covers |
+|---|---|
+| [Configuration](server/configuration.md) | `Settings`, every environment variable |
+| [Database](server/database.md) | schema, migrations, connections, transactions |
+| [HTTP API](server/http-api.md) | every route, guards, error codes |
+| [Authentication](server/auth.md) | password hash, sessions, throttling, CSRF, CSP |
+| [Job queue](server/job-queue.md) | enqueue, lease, complete, fail, result hooks |
+| [LLM requests](server/llm-requests.md) | neutral `LLMRequest`, Ollama adapter |
+| [Extraction and chunking](server/extraction.md) | upload, child process, PDF rules |
+| [Profiles](server/profiles.md) | YAML profiles, note type resolution |
+| [Generation](server/generation.md) | strategies, prompts, schemas, validation |
+| [Review](server/review.md) | review actions, document status |
+| [Anki bridge](server/anki-bridge.md) | collection copy, lock, sync rules and pitfalls |
+| [Anki export](server/anki-export.md) | GUIDs, sending cards, sync hooks |
+| [Web UI](server/web-ui.md) | the PWA: views, API client, service worker |
+| [Operations](server/operations.md) | backup, selfcheck, purge, logging |
+| [CLI](server/cli.md) | `python -m app.cli` commands |
+| [Evaluation](server/evaluation.md) | blind comparison of strategies |
+
+## Worker (`worker/cardfactory_worker/`)
+- [Worker](worker/worker.md): loop, server API, engine relay, configuration
+- [GPU check](worker/gpu-check.md): `rocm-smi` rules
+
+## Around the code
+- [Testing](testing.md): suites, markers, fixtures, fakes
+- [Image and Compose](deployment/image-and-compose.md): Dockerfile, lock file, services

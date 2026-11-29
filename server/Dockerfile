@@ -1,8 +1,8 @@
 # One image, two services (docs/design.md §3): `app` (FastAPI + PWA) and `sync`
 # (python -m anki.syncserver), always on the same `anki` version.
-# Build context: the repository root.   docker compose build   (see deploy/DEPLOY.md)
+# Build context: the repository root.   docker compose build   (see docs/deployment.md)
 
-# Base pinned by digest. Debian fixes are applied below: build with --no-cache (maj-anki does).
+# Base pinned by digest. Debian fixes are applied below: rebuild with --no-cache to pick them up.
 ARG BASE_IMAGE=docker.io/library/python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 FROM ${BASE_IMAGE} AS runtime

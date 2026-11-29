@@ -21,7 +21,8 @@ UI tests need `python -m playwright install chromium`. Tests against a real LLM 
 - Write tests with the code. A bug fix comes with a test that fails without it.
 - Database changes: a new migration in `server/app/db/migrations/`, never an edit of a released one.
 - After a dependency change: `deploy/lock.sh`, and check that the image's test stage passes.
-- Update `docs/design.md` when a design decision changes.
+- Update `docs/design.md` when a design decision changes, and the pages of [`docs/technical/`](docs/technical/README.md) that
+  describe the code you changed (same commit; see [`maintaining.md`](docs/technical/maintaining.md)).
 - Commits: one logical change each, with a clear message.
 
 ## Test documents

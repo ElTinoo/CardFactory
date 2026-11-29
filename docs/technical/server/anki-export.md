@@ -1,0 +1,46 @@
+---
+title: Anki export
+tags: [server, anki]
+sources: [server/app/anki_export.py, server/app/api/anki.py]
+updated: 2026-11-30
+---
+
+# Anki export
+
+`server/app/anki_export.py` turns kept drafts (`accepted`, `edited`) into notes of the [collection copy](anki-bridge.md).
+
+## Identity
+- `instance_id(conn)`: 8 hex chars created once in `app_meta` (`INSERT OR IGNORE`, so concurrent first calls agree).
+  A restored database keeps it.
+- `guid_for(instance, draft_id)` = **`cf-<instance>-<draft_id>`**: deterministic, so re-adding never duplicates, and
+  two installations (development, production) writing to one collection never collide.
+
+## Sending a document — `send_document(conn, bridge, doc_id, now)`
+`POST /api/documents/{id}/send-to-anki`. Inside `bridge.between_syncs` (sync → action → sync, one lock):
+for each draft with status `accepted`/`edited` and `anki_state = 'none'`:
+1. `_add_or_find`: `find_note_by_guid` first; if absent, `build_note` and `col.add_note(note, col.decks.id(deck))`
+   (the deck is created if missing; a deck is not a note type);
+2. **immediately** write `anki_state = 'added_local'`, `anki_guid`, `anki_note_id`, so a stop before the second sync
+   is harmless (the GUID check makes the next attempt safe).
+
+`ExportError` (note type or field missing from the collection) sets that card aside in `errors[]`; others go on.
+Returns `SendResult(added, already_present, errors, second_sync_error)`; then `refresh_status`.
+
+## Fields — `build_note`, `to_html`
+`col.models.by_name(draft.note_type)` → `col.new_note`; every stored field must exist in the note type. Values go
+through `to_html(text)`: consecutive `- ` lines → `<ul><li>…</li></ul>`, other lines joined with `<br>`, everything
+HTML-escaped (`quote=False`), Cloze markers `{{c1::…}}` left intact. Tags = `draft.tags.split()`.
+
+## Sync hooks — `install_hooks(bridge, settings, clock)`
+Each hook opens its own database connection:
+- **`after_sync` → `mark_synced`**: every `added_local` draft whose note is **pushed** becomes `synced`, then the
+  document status is refreshed. `pushed(col, guid)` = the note exists and its `usn >= 0` (Anki keeps `-1` until it
+  has sent it). Presence alone is not enough: see the same-second pitfall in [Anki bridge](anki-bridge.md).
+- **`after_full_download` → `readd_missing`**: the downloaded collection replaced the copy; drafts still
+  `added_local` (never pushed) are re-added with their GUID (`_add_or_find`), `anki_note_id` updated. Returns the
+  number added; the bridge then syncs again. `synced` drafts missing from the collection are **not** re-added: the
+  user deleted them in Anki.
+
+## Document status — `refresh_status(conn, doc_id, now)`
+`validated` → `in_anki` when the document has at least one kept card and all of them are `synced`;
+`purge_after = now + 30 days` (`PURGE_AFTER_DAYS`). See [Operations](operations.md) for the purge.

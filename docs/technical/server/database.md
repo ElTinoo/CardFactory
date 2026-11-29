@@ -1,0 +1,71 @@
+---
+title: Database
+tags: [server, database]
+sources: [server/app/db/connection.py, server/app/db/migrate.py, server/app/db/migrations/]
+updated: 2026-11-30
+---
+
+# Database
+
+One SQLite file (`APP_DB_PATH`). No ORM: plain SQL through `sqlite3`, rows as `sqlite3.Row`.
+
+## Connections — `db/connection.py`
+`connect(path, journal_mode)` creates the parent directory and opens the database with:
+- `isolation_level=None`: **autocommit**; every transaction is explicit (`BEGIN IMMEDIATE … COMMIT`);
+- `check_same_thread=False`, `row_factory = sqlite3.Row`;
+- `PRAGMA foreign_keys = ON`, `PRAGMA busy_timeout = 5000`, `PRAGMA journal_mode = WAL|DELETE`.
+
+Each HTTP request gets its own connection (`deps.db_conn`), closed afterwards; threads and sync hooks open theirs.
+Write transactions that must not interleave use `queue.immediate(conn)` (a context manager: `BEGIN IMMEDIATE`,
+`ROLLBACK` on any exception, `COMMIT`). It is used by the queue, document claims and extraction storage, and
+generation start.
+
+## Migrations — `db/migrate.py`
+- Files `db/migrations/NNNN_name.sql`, numbered 1..N **without gaps** (checked), read as package resources.
+- `migrate(conn)` creates `schema_version (version, name, applied_at)`, then runs each pending file with
+  `executescript("BEGIN IMMEDIATE; <sql>; INSERT INTO schema_version …; COMMIT;")`: one migration, one transaction.
+- A database newer than the code refuses to start (`RuntimeError`).
+- Run at every startup (lifespan) and by CLI commands that open the database.
+- **A released migration is never edited**: add a new file. Comments are free to change (no checksum).
+
+| Version | File | Content |
+|---|---|---|
+| 1 | `0001_init.sql` | `profiles`, `documents`, `chunks`, `jobs` (+ index `jobs_queue`), `card_drafts`, `worker_status` |
+| 2 | `0002_sessions.sql` | `sessions` |
+| 3 | `0003_documents.sql` | `documents.title/size_bytes/error/chunk_target_tokens`, `document_pages` |
+| 4 | `0004_generation.sql` | `jobs.chunk_id/context_json`, `profiles.settings_json`, `card_drafts.excerpt_found` |
+| 5 | `0005_review.sql` | `card_drafts.original_fields_json`, index `card_drafts_review` |
+| 6 | `0006_anki_export.sql` | `app_meta`, `card_drafts.anki_note_id`, index on `anki_state` |
+| 7 | `0007_purge.sql` | `documents.purged_at` |
+
+## Schema (current, v7)
+All tables are `STRICT`. Timestamps are integer Unix seconds (UTC). JSON columns are `TEXT` with `json_valid()` checks.
+
+```mermaid
+erDiagram
+  profiles ||--o{ documents : "profile_id"
+  documents ||--o{ document_pages : "ON DELETE CASCADE"
+  documents ||--o{ chunks : "ON DELETE CASCADE"
+  chunks ||--o{ jobs : "chunk_id"
+  chunks ||--o{ card_drafts : "chunk_id"
+  jobs ||--o{ card_drafts : "job_id"
+```
+
+| Table | Key columns | Notes |
+|---|---|---|
+| `documents` | `sha256` UNIQUE, `status`, `profile_id`, `deck`, `pages`, `title`, `error`, `chunk_target_tokens`, `purge_after`, `purged_at` | statuses: [Life cycles](../overview/lifecycles.md) |
+| `document_pages` | PK (`document_id`, `page_no`), `char_count`, `image_count`, `needs_ocr`, `excluded` (`toc`/`blank`) | rewritten at each extraction |
+| `chunks` | UNIQUE (`document_id`, `idx`), `page_start`, `page_end`, `heading_path`, `text` | rewritten at each extraction |
+| `jobs` | `kind` (`generate`/`ocr`/`embed`), `model`, `payload_json` (an `LLMRequest`), `status`, `lease_until`, `attempts`, `result_json`, `error`, `chunk_id`, `context_json` | `CHECK ((status='leased') = (lease_until IS NOT NULL))` |
+| `card_drafts` | `note_type`, `fields_json`, `original_fields_json`, `tags`, `source_excerpt`, `importance`, `excerpt_found`, `status`, `anki_guid` UNIQUE, `anki_state`, `anki_note_id`, `reviewed_at` | `fields_json` is plain text; HTML only at export |
+| `profiles` | `name` UNIQUE, `settings_json` (full `ProfileSpec`) | `deck`, `allowed_note_types`, `prompt_template`, `examples_json` are denormalized copies |
+| `sessions` | `token_hash` PK (SHA-256), `created_at`, `last_seen`, `expires_at`, `user_agent` | |
+| `worker_status` | `worker_id` PK, `last_seen`, `version`, `gpu_free`, `models_json` | upserted by heartbeats |
+| `app_meta` | `key` PK, `value` | `instance_id` (see [Anki export](anki-export.md)) |
+| `schema_version` | `version` PK, `name`, `applied_at` | migrations |
+
+`jobs.error` is also used for **informative notes** on successful jobs ("12 fait(s) retenu(s) sur 15",
+"3 carte(s) écartée(s) : doublon ×2, …").
+
+Deleting a document cascades to its pages and chunks; it is refused once drafts exist (drafts reference chunks
+without cascade).
