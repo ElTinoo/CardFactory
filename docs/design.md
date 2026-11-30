@@ -352,11 +352,14 @@ License: **AGPL-3.0**, the same as Anki, whose library is used.
 **v0.2.0, usable by others** (in progress)
 - Continuous integration (tests, including the sync server and the browser, and the image)
 - GPU check for NVIDIA (`nvidia-smi`) and automatic choice of the vendor — *done*
-- OpenAI-compatible engines (llama.cpp, vLLM, LM Studio)
-- `direct` mode: the server calls an LLM engine itself, no worker needed
+- Settings page: runtime settings from the UI, worker settings from the server — *done*
+- A new UI: clearer organization (Documents, À relire, Paramètres; document tabs; one main action per stage) and look
 - **`.apkg` export**: usable without a self-hosted sync server (AnkiWeb users import the file)
 
-**Later, not scheduled**: a published image (GHCR), UI translation (English).
+**Later, not scheduled**: a published image (GHCR), UI translation (English), and **other engines**: OpenAI-compatible
+engines (llama.cpp, vLLM, LM Studio, and commercial APIs reached with a token), a native Anthropic adapter (official
+SDK), the `direct` mode (the server calls the engine itself, no worker) and token/cost accounting. Local stays the
+default; an external service will need an explicit choice (plan drafted on 2026-11-30).
 
 **v0.3**
 - Photos and scanned pages → OCR by the vision model
