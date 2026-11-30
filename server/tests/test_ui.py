@@ -122,38 +122,41 @@ def login(page):
     page.wait_for_selector("text=Mot de passe incorrect.")
     page.fill("#password", PASSWORD)
     page.click("#submit")
-    page.wait_for_selector("h1:has-text('Documents')")
+    page.wait_for_selector("h1:has-text('Vos documents')")
+
+
+def upload_and_generate(page, base, tmp_path, tag, name="doc.pdf"):
+    """Upload a one-section PDF, start the generation from the document page, let the fake worker answer."""
+    p = PageSpec()
+    p.heading("1. Recovery", 16).paragraph(4, tag=tag)
+    pdf_path = tmp_path / name
+    pdf_path.write_bytes(to_bytes(build([p])))
+    page.set_input_files("#file-input", str(pdf_path))
+    page.wait_for_url(re.compile(r"#/doc/\d+$"))
+    page.click("button:has-text('Générer les cartes')", timeout=30000)  # the document card's main action
+    page.click("button:has-text('Lancer la génération')")
+    expect(page.locator("text=/0 \\/ \\d+ morceaux/").first).to_be_visible()
+    expect(page.locator("text=/En attente : \\d+ morceau/")).to_be_visible()
+    worker_answers(base, cards_answer())
+    # no reload: the progress notices the end and the page is rebuilt
+    expect(page.locator("text=Génération terminée.")).to_be_visible(timeout=15000)
+
+
+def counter(page):
+    return page.locator(".review-head .small")
 
 
 def test_upload_generate_and_review(page, live, tmp_path):
     login(page)
-
-    # upload a PDF; extraction runs in the background
-    p = PageSpec()
-    p.heading("1. Recovery", 16).paragraph(4, tag="UI")
-    pdf_path = tmp_path / "carrier ops.pdf"
-    pdf_path.write_bytes(to_bytes(build([p])))
-    page.set_input_files("#file-input", str(pdf_path))
-    page.wait_for_url(re.compile(r"#/doc/\d+$"))
-    page.wait_for_selector("button:has-text('Générer les cartes')", timeout=30000)
-
-    # generate with the profile; a fake worker answers
-    page.click("button:has-text('Générer les cartes')")
-    expect(page.locator("text=/0 \\/ \\d+ morceaux/")).to_be_visible()
-    expect(page.locator("text=/En attente : \\d+ morceau/")).to_be_visible()
-    worker_answers(live, cards_answer())
-    # no reload: the progress panel notices the end and the page shows the cards
-    expect(page.locator("text=Génération terminée.")).to_be_visible(timeout=15000)
-    page.wait_for_selector("button:has-text('Relire')")
-    assert page.locator(".badge", has_text="À relire").count() >= 1
+    upload_and_generate(page, live, tmp_path, "UI", "carrier ops.pdf")
+    expect(page.locator(".doc-side .eyebrow")).to_have_text("À relire")
 
     # review screen
-    page.click("button:has-text('Relire')")
-    page.wait_for_selector(".card")
-    first = page.text_content(".card-face .q")
-    assert first == "Which calls report fuel state? (2)"
-    answer = page.locator(".card-face .a").first
-    assert answer.inner_text() == "- Joker\n- Bingo"  # one line per list item
+    page.click("button:has-text('Relire 4 cartes')")
+    page.wait_for_selector(".review-card")
+    expect(counter(page)).to_have_text("Relecture · carte 1 sur 4")
+    assert page.text_content(".card-face .q") == "Which calls report fuel state? (2)"
+    assert page.locator(".card-face .a").first.inner_text() == "- Joker\n- Bingo"  # one line per list item
 
     page.keyboard.press("g")  # keep
     expect(question(page)).to_have_text(re.compile(r"^Trap"))
@@ -167,12 +170,12 @@ def test_upload_generate_and_review(page, live, tmp_path):
     expect(question(page)).to_have_text("Third question?")
     page.keyboard.press("u")  # undo: back to the trap card
     expect(question(page)).to_have_text(re.compile(r"^Trap"))
-    page.keyboard.press("ArrowLeft")  # reject again
+    page.click("button[aria-label^='Rejeter']")  # reject again, with the round button
     expect(question(page)).to_have_text("Third question?")
 
     page.keyboard.press("m")  # edit
     page.fill("textarea[name='Back']", "")
-    page.click("button:has-text('Enregistrer')")
+    page.click("button:has-text('Enregistrer et garder')")
     page.wait_for_selector("text=réponse vide")  # refused by the server rules
     page.fill("textarea[name='Back']", "- one\n- two")
     page.fill("textarea[name='Front']", "Third question, better? (2)")
@@ -180,43 +183,71 @@ def test_upload_generate_and_review(page, live, tmp_path):
 
     page.wait_for_selector(".card-face .deletion")  # the cloze card, deletion highlighted
     assert page.text_content(".card-face .deletion") == "wave-off"
-    page.click("button:has-text('Garder')")
+    page.click("button[aria-label^='Garder']")
     page.wait_for_selector("h1:has-text('Relecture terminée')")
 
     # back on the document: statuses as decided
     page.click("button:has-text('Retour au document')")
     page.wait_for_selector("h2:has-text('Cartes')")
-    assert page.locator(".row .badge", has_text="Validé").count() == 1
-    rows = page.locator("tbody tr")
-    assert rows.count() == 4
-    statuses = sorted(rows.nth(i).locator(".badge").inner_text() for i in range(4))
-    assert statuses == ["Gardée", "Gardée", "Modifiée", "Rejetée"]
+    expect(page.locator(".doc-side .eyebrow")).to_have_text("Relu, à envoyer")
+    page.click("button.chip:has-text('Toutes')")
+    tags = page.locator(".mini .row .tag:first-child")
+    expect(tags).to_have_count(4)
+    assert sorted(tags.all_inner_texts()) == ["Gardée", "Gardée", "Modifiée", "Rejetée"]
     assert page.errors == []
 
 
-def test_bulk_selection_and_status_page(page, live, tmp_path):
+def test_swipe_decides(page, live, tmp_path):
     login(page)
-    p = PageSpec()
-    p.heading("1. Launch", 16).paragraph(4, tag="BULK")
-    pdf_path = tmp_path / "launch.pdf"
-    pdf_path.write_bytes(to_bytes(build([p])))
-    page.set_input_files("#file-input", str(pdf_path))
-    page.wait_for_selector("button:has-text('Générer les cartes')", timeout=30000)
-    page.click("button:has-text('Générer les cartes')")
-    page.wait_for_selector("text=/\\d+ \\/ \\d+ morceaux/")
-    worker_answers(live, cards_answer())
-    page.reload()
-    page.wait_for_selector("tbody tr")
-    page.check("thead input[type=checkbox]")
-    page.click("button:has-text('rejeter')")
-    page.wait_for_selector(".row .badge:has-text('Validé')")
-    assert page.locator("tbody .badge", has_text="Rejetée").count() == 4
+    upload_and_generate(page, live, tmp_path, "SWIPE", "swipe.pdf")
+    page.click("button:has-text('Relire 4 cartes')")
+    card = page.locator(".review-card")
+    card.wait_for()
+    box = card.bounding_box()
+    y = box["y"] + 40
+    page.mouse.move(box["x"] + box["width"] / 2, y)
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] / 2 + 60, y, steps=4)  # too short: the card comes back
+    page.mouse.up()
+    expect(counter(page)).to_have_text("Relecture · carte 1 sur 4")
+    page.mouse.move(box["x"] + box["width"] / 2, y)
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] / 2 + 200, y, steps=8)  # to the right: keep
+    page.mouse.up()
+    expect(counter(page)).to_have_text("Relecture · carte 2 sur 4")
+    page.mouse.move(box["x"] + box["width"] / 2, y)
+    page.mouse.down()
+    page.mouse.move(box["x"] + box["width"] / 2 - 200, y, steps=8)  # to the left: reject
+    page.mouse.up()
+    expect(counter(page)).to_have_text("Relecture · carte 3 sur 4")
+    page.click("a[aria-label='Retour au document']")
+    page.click("button.chip:has-text('Toutes')")
+    tags = sorted(page.locator(".mini .row .tag:first-child").all_inner_texts())
+    assert tags == ["Gardée", "Rejetée", "À relire", "À relire"]
+    assert page.errors == []
 
-    page.click("header nav a:has-text('État')")
-    page.wait_for_selector("h2:has-text('Worker')")
-    assert page.is_visible("text=ui-test")  # the fake worker's last visit
-    assert page.is_visible("text=Synchro non configurée")
-    page.click("button:has-text('Se déconnecter')")
+
+def test_bulk_selection_and_status_panel(page, live, tmp_path):
+    login(page)
+    upload_and_generate(page, live, tmp_path, "BULK", "launch.pdf")
+    page.click(".section-nav a:has-text('Cartes')")
+    page.click("button:has-text('Tout sélectionner')")
+    expect(page.locator(".bulk-bar")).to_contain_text("4 cartes sélectionnées")
+    page.click(".bulk-bar button:has-text('Rejeter')")
+    expect(page.locator(".doc-side .eyebrow")).to_have_text("Relu")
+    page.click("button.chip:has-text('Rejetées')")
+    expect(page.locator(".mini")).to_have_count(4)
+
+    # the document card on the documents page
+    page.click("header nav a:has-text('Documents')")
+    expect(page.locator(".doc-card .eyebrow")).to_have_text("Relu")
+
+    # the status panel replaces the old status page
+    page.click("button.pill[aria-label^='Worker']")
+    panel = page.locator(".status-panel")
+    expect(panel).to_contain_text("ui-test")  # the fake worker's last visit
+    expect(panel).to_contain_text("Synchro non configurée")
+    panel.locator("button:has-text('Se déconnecter')").click()
     page.wait_for_url(re.compile(r"/login$"))
     assert page.errors == []
 
@@ -271,28 +302,18 @@ def test_send_reviewed_cards_to_anki(ui_browser, live_anki, tmp_path):
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     login(page)
-    p = PageSpec()
-    p.heading("1. Fuel", 16).paragraph(4, tag="ANKI")
-    pdf_path = tmp_path / "fuel.pdf"
-    pdf_path.write_bytes(to_bytes(build([p])))
-    page.set_input_files("#file-input", str(pdf_path))
-    page.wait_for_selector("button:has-text('Générer les cartes')", timeout=30000)
-    page.click("button:has-text('Générer les cartes')")
-    page.wait_for_selector("text=/\\d+ \\/ \\d+ morceaux/")
-    worker_answers(base, cards_answer())
-    page.reload()
-    page.click("button:has-text('Relire')")
-    page.wait_for_selector(".card")
-    for key in ("g", "r", "r"):  # keep the list card, reject two, then the cloze
-        before = page.text_content(".card .meta")
+    upload_and_generate(page, base, tmp_path, "ANKI", "fuel.pdf")
+    page.click("button:has-text('Relire 4 cartes')")
+    page.wait_for_selector(".review-card")
+    for n, key in enumerate(("g", "r", "r"), start=2):  # keep the list card, reject two, then the cloze
         page.keyboard.press(key)
-        expect(page.locator(".card .meta")).not_to_have_text(before)
+        expect(counter(page)).to_have_text(f"Relecture · carte {n} sur 4")
     page.keyboard.press("g")
     page.wait_for_selector("h1:has-text('Relecture terminée')")
     page.click("button:has-text('Retour au document')")
-    page.click("button:has-text('Envoyer vers Anki (2)')")
-    page.wait_for_selector(".row .badge:has-text('Dans Anki')")
-    assert page.locator("tbody .badge-in_anki").count() == 2
+    page.click("button:has-text('Envoyer 2 cartes vers Anki')")
+    expect(page.locator(".doc-side .eyebrow")).to_have_text("Dans Anki")
+    expect(page.locator(".mini .tag.anki")).to_have_count(2)
 
     desktop.sync()
     fronts = sorted(desktop.col.get_note(i).fields[0] for i in desktop.col.find_notes("tag:ui"))
@@ -305,22 +326,31 @@ def test_send_reviewed_cards_to_anki(ui_browser, live_anki, tmp_path):
 
 def test_fast_double_press_does_not_skip_a_card(page, live, tmp_path):
     login(page)
-    p = PageSpec()
-    p.heading("1. Fast", 16).paragraph(4, tag="FAST")
-    pdf_path = tmp_path / "fast.pdf"
-    pdf_path.write_bytes(to_bytes(build([p])))
-    page.set_input_files("#file-input", str(pdf_path))
-    page.wait_for_selector("button:has-text('Générer les cartes')", timeout=30000)
-    page.click("button:has-text('Générer les cartes')")
-    page.wait_for_selector("text=/\\d+ \\/ \\d+ morceaux/")
-    worker_answers(live, cards_answer())
-    page.reload()
-    page.click("button:has-text('Relire')")
-    page.wait_for_selector(".card")
+    upload_and_generate(page, live, tmp_path, "FAST", "fast.pdf")
+    page.click("button:has-text('Relire 4 cartes')")
+    page.wait_for_selector(".review-card")
     page.keyboard.press("g")
     page.keyboard.press("g")  # pressed before the next card is shown: ignored
     expect(question(page)).to_have_text(re.compile(r"^Trap"))
-    expect(page.locator(".card .meta")).to_contain_text("2 / 4")
+    expect(counter(page)).to_have_text("Relecture · carte 2 sur 4")
+
+
+def test_phone_layout(ui_browser, live, tmp_path):
+    context = ui_browser.new_context(base_url=live, viewport={"width": 390, "height": 844}, has_touch=True)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    login(page)
+    upload_and_generate(page, live, tmp_path, "PHONE", "phone.pdf")
+    # nothing wider than the screen
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390
+    page.click("button:has-text('Relire 4 cartes')")
+    page.wait_for_selector(".review-card")
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390
+    keep = page.locator("button[aria-label^='Garder']").bounding_box()
+    assert keep["width"] >= 44 and keep["height"] >= 44
+    assert errors == []
+    context.close()
 
 
 def setting(page, base, key):

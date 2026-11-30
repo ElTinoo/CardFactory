@@ -38,7 +38,7 @@ Error bodies are `{"detail": "…"}`; many messages are in French because the UI
 | Method | Path | Notes |
 |---|---|---|
 | POST | `/api/documents` | multipart `file`. 413 too large, 415 not a PDF (`%PDF-`), 409 `{"detail","id"}` duplicate (sha256). 201 → `DocumentOut`; wakes the extractor |
-| GET | `/api/documents` | list, newest first, with `chunk_count`, `ocr_pages`, `drafts_total`, `drafts_to_review` |
+| GET | `/api/documents` | list, newest first, with `chunk_count`, `ocr_pages`, `drafts_total`, `drafts_to_review`, `drafts_kept`, `drafts_to_send` |
 | GET | `/api/documents/{id}` | `DocumentDetail` (+ `page_info[]`) |
 | GET | `/api/documents/{id}/chunks` | chunks with an estimated `tokens` |
 | POST | `/api/documents/{id}/reextract` | `{"target_tokens"?}`; 409 while extracting, once purged, or once drafts exist |

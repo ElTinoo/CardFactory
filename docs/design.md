@@ -225,11 +225,11 @@ Card type rules (v0.3): definition or list → Cloze; term ↔ meaning → Basic
 
 ## 7 ter. UI and review (PWA)
 
-- **Single page** (`server/web/`), plain HTML, CSS and JavaScript modules, no framework and no build step. Navigation through `#` in the URL:
-  - `#/`: documents, PDF upload and progress;
-  - `#/doc/<id>`: generation, cards, chunks and maintenance;
-  - `#/review/<id>`: review;
-  - `#/status`: worker, Anki, profiles, logout.
+- **Single page** (`server/web/`), plain HTML, CSS and JavaScript modules, no framework and no build step. Look chosen among three mockup directions (2026-11-30): "fiches" (cards with a colored band per stage), automatic dark theme, fonts served by the app. Navigation through `#` in the URL:
+  - `#/`: documents as cards, each with its stage and one main action; upload (button or drop);
+  - `#/doc/<id>[/generation|/text|/advanced]`: the document's steps and actions, then its sections (cards, generation, text, advanced);
+  - `#/review/<id>`: review of **one document** (no global queue), with swipe gestures on phones;
+  - `#/settings`: settings. Worker and Anki state are pills in the header (a panel with details, sync, logout).
 - **PWA**: manifest, icons and service worker (`/sw.js`). It caches only the UI, never API responses. Offline, the app says so instead of showing stale data. Installing on a phone requires HTTPS (or `localhost` in development).
 - **Card-by-card review**: highlighted Cloze deletions, one line per list item, importance, source excerpt with the "excerpt not found" warning, full chunk text with the excerpt highlighted. Keep, Edit, Reject and Undo actions; keyboard `G`/`→`, `M`, `R`/`←`, `U`. On the document page, a selection allows bulk accept or reject, but there is no "accept all" button.
 - **API**: `PATCH /api/drafts/{id}` (`accept`, `reject`, `edit`, `reset`), `POST /api/drafts/bulk`, `GET /api/documents/{id}/review`, `GET /api/overview` ("waiting for the worker, last seen N h ago" banner).

@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#2f6fde">
+  <meta name="theme-color" content="#EEF1F5" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0F141B" media="(prefers-color-scheme: dark)">
   <title>CardFactory — connexion</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
@@ -11,13 +12,18 @@
   <script type="module" src="/static/login.js"></script>
 </head>
 <body>
-  <div class="login">
-    <form id="login-form">
-      <h1>CardFactory</h1>
-      <input id="password" type="password" autocomplete="current-password" placeholder="Mot de passe" required autofocus>
-      <button id="submit" class="primary" type="submit">Se connecter</button>
-      <p id="msg" class="msg" role="alert"></p>
+  <main class="login">
+    <form id="login-form" class="fiche">
+      <div class="band stage-review"></div>
+      <div class="body">
+        <h1>CardFactory</h1>
+        <p class="muted small">Vos documents deviennent des cartes Anki, relues par vous.</p>
+        <label for="password" class="small">Mot de passe</label>
+        <input id="password" type="password" autocomplete="current-password" required autofocus>
+        <button id="submit" class="primary" type="submit">Se connecter</button>
+        <p id="msg" class="warn small" role="alert"></p>
+      </div>
     </form>
-  </div>
+  </main>
 </body>
 </html>

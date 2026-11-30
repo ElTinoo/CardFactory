@@ -16,6 +16,9 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 - **Worker**: no more 30 s pause between jobs when the GPU still looks busy from the previous answer.
 
 ### Added
+- **New interface** ("fiches"): documents as cards with their stage and one main action, a document page with
+  steps and sections (cards, generation, text, advanced), review document by document with swipe gestures on phones,
+  worker and Anki status pills instead of the status page, automatic dark theme, fonts served by the app.
 - **Settings page** (Paramètres): worker and GPU, generation, documents, job queue and sessions settings can be changed
   from the UI and apply at once; the environment gives the defaults; secrets, paths and the Anki account stay in
   `.env` (shown read-only). Worker settings reach the worker with each heartbeat; its own `worker.env` wins.

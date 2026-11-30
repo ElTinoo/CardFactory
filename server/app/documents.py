@@ -35,7 +35,11 @@ def list_all(conn: sqlite3.Connection) -> list[sqlite3.Row]:
         " (SELECT COUNT(*) FROM card_drafts k JOIN chunks c ON c.id = k.chunk_id WHERE c.document_id = d.id)"
         " AS drafts_total,"
         " (SELECT COUNT(*) FROM card_drafts k JOIN chunks c ON c.id = k.chunk_id"
-        "  WHERE c.document_id = d.id AND k.status = 'to_review') AS drafts_to_review"
+        "  WHERE c.document_id = d.id AND k.status = 'to_review') AS drafts_to_review,"
+        " (SELECT COUNT(*) FROM card_drafts k JOIN chunks c ON c.id = k.chunk_id"
+        "  WHERE c.document_id = d.id AND k.status IN ('accepted', 'edited')) AS drafts_kept,"
+        " (SELECT COUNT(*) FROM card_drafts k JOIN chunks c ON c.id = k.chunk_id"
+        "  WHERE c.document_id = d.id AND k.status IN ('accepted', 'edited') AND k.anki_state != 'synced') AS drafts_to_send"
         " FROM documents d ORDER BY d.id DESC"
     ).fetchall()
 

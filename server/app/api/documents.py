@@ -50,6 +50,8 @@ class DocumentOut(BaseModel):
     ocr_pages: int | None = None
     drafts_total: int | None = None
     drafts_to_review: int | None = None
+    drafts_kept: int | None = None  # accepted or edited
+    drafts_to_send: int | None = None  # kept, not in Anki yet
     purge_after: int | None = None
     purged_at: int | None = None
 
@@ -151,6 +153,8 @@ def list_documents(conn: Conn) -> list[DocumentOut]:
                 ocr_pages=r["ocr_pages"],
                 drafts_total=r["drafts_total"],
                 drafts_to_review=r["drafts_to_review"],
+                drafts_kept=r["drafts_kept"],
+                drafts_to_send=r["drafts_to_send"],
             )
         )
         for r in documents.list_all(conn)

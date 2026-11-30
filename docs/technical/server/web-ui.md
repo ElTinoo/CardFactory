@@ -16,7 +16,8 @@ Plain HTML, CSS and ES modules in `server/web/`, **no framework and no build ste
 | `login.html` + `static/login.js` | password form → `POST /api/auth/login` → `/` |
 | `static/api.js` | JSON client: `api(method, path, body)`, `get`, `post`, `patch`, `del`, `upload(file, onProgress)` (XHR, for progress) |
 | `static/ui.js` | DOM helpers: `el(tag, attrs, ...children)`, `clear`, `cardView(draft)`, `clozeNodes`, `badge`, `STATUS_LABELS`, `ago`, `toast` |
-| `static/app.js` | router and views |
+| `static/app.js` | router, status pills and views |
+| `static/fonts/` | Inter and Space Grotesk (woff2, Latin subset) and their OFL licenses |
 | `static/app.css` | styles (light and dark) |
 | `sw.js` | service worker |
 | `manifest.webmanifest`, `static/icon*` | installable PWA |
@@ -26,39 +27,48 @@ Same-origin requests with the session cookie, prefix `/api`. A network error mar
 (`offline.value`, listeners) and throws `ApiError(0, "Serveur injoignable")`. 401 → redirect to `/login`.
 Other errors → `ApiError(status, detail)`.
 
+## Look
+Direction "fiches" (design mockups, 2026-11-30): everything is a card (`.fiche`) with a colored band telling the stage
+(`stage-running` blue, `stage-review` amber, `stage-ready` violet, `stage-anki` green, `stage-error` red). Titles in
+Space Grotesk, text in Inter, both **served by the app** (`static/fonts/`, SIL OFL licenses alongside): no third-party
+request, and the CSP needs nothing more. Colors are CSS variables on `:root`, redefined for `prefers-color-scheme:
+dark` (automatic dark theme). No inline `style` attribute (the CSP forbids them): classes only; runtime values go
+through the CSSOM (`element.style.width`), which the CSP allows.
+
 ## Router and views (`app.js`)
 Hash routing; `route()` clears the polling timer and the keyboard handler of the previous view.
 
 | Hash | View | Does |
 |---|---|---|
-| `#/` | `documentsView` | documents list (status badge, counts, "Relire" link), upload panel with progress; polls while something is in progress |
-| `#/doc/<id>` | `documentView` | pages, chunks, generation (profile choice, per-chunk progress bar, what runs and waits, worker state, retry), drafts panel with bulk selection, "Envoyer vers Anki", re-extraction, deletion, purge information |
-| `#/review/<id>` | `reviewView` | card-by-card review of `to_review` drafts |
-| `#/status` | `statusView` | worker (GPU state and why it is busy), Anki status and "Synchroniser maintenant", profiles, logout |
-| `#/settings` | `settingsView` | the [settings page](settings.md): one form per section (inputs built from the API: number bounds, choices), origin of each value, "Rétablir", pins of the worker's own machine; read-only server configuration (secrets as configured / absent only) |
+| `#/` | `documentsView` | grid of document cards (`docCard`): stage, title, a big number (cards to review, chunks done, cards to send, cards in Anki) and **one** action for the stage (Générer les cartes, Relire, Envoyer vers Anki); upload button and drop anywhere on the page; polls while something runs |
+| `#/doc/<id>[/<section>]` | `documentView` | left: the document card (`docFiche`: steps Déposé → Découpé → Généré → Relu → Dans Anki, main and secondary actions) and the section menu; right: the section — `cards` (default: filter chips, mini cards, selection and bulk bar), `generation` (profile choice and "Lancer la génération", or per-chunk progress), `text` (chunks), `advanced` (pages excluded or for OCR, purge, re-chunking, deletion) |
+| `#/review/<id>` | `reviewView` | review of **one document**, one card at a time |
+| `#/settings` | `settingsView` | the [settings page](settings.md) |
 
-`poll(fn, ms=4000)` schedules a refresh while a view waits for background work. During a generation only the
-progress panel is refreshed (`refreshGeneration`, from `/generation` and `/overview`), so the cards list and its
-selection stay put; when the status leaves `generating`, the whole view is rebuilt once to show the cards.
-`workerLine` tells why chunks wait: no worker yet, worker absent for more than 2 min, GPU busy, or available. `refreshBanner()` shows
-"N job(s) en attente du worker, dernier passage …" when jobs wait and no worker was seen in the last 2 min, and the
-last Anki sync error.
+**Status pills** (header, every page): Worker and Anki, colored dot (`ok`, `waiting`, `down`), refreshed every 20 s
+and on each view from `GET /api/overview`. Clicking one opens a panel: worker state and GPU reason, jobs, Anki state
+and "Synchroniser maintenant", logout. It replaces the former status page (`#/status` opens the panel). The banner
+still shows what needs attention (jobs waiting for an absent worker, Anki sync error).
+
+While a document generates, only the progress (`#generation-panel` and the current step) refreshes
+(`refreshGenerating`); the page is rebuilt once when the generation ends.
 
 ### Review view
-- Loads the queue of `to_review` ids, then each draft (`GET /drafts/{id}` with the chunk text).
-- Shows fields (Cloze deletions highlighted by `clozeNodes`, list items as lines), importance, source excerpt with an
-  "extrait non retrouvé" warning when `excerpt_found` is false, and the chunk text with the excerpt highlighted
-  (`highlight`).
-- Keys: `G`/`→` keep, `M` edit, `R`/`←` reject, `U` undo (`reset` of the last decision); in the edit form
-  `Ctrl/⌘+Enter` saves, `Escape` cancels.
-- A `busy` flag ignores key presses while a decision is being saved (a fast double press used to skip a card).
+- Header: back button, document title, "Relecture · carte N sur M", progress bar.
+- The card: note type, importance, the fields (Cloze deletions highlighted, list lines kept), the source excerpt in
+  a collapsible block (open when `excerpt_found` is false, with a warning) and the full chunk with the excerpt marked.
+- Decide with the round buttons (Rejeter, Modifier, Garder), the keyboard (`G`/`→`, `M`, `R`/`←`, `U` undo), or a
+  **swipe** (pointer events; ≥ 110 px right keeps, left rejects; shorter, the card comes back; labels fade in while
+  dragging). "Annuler la dernière décision" stays available.
+- A `busy` flag ignores further input while a decision is saved. A refused edit keeps its form open.
+- Keyboard hints are hidden on touch screens (`pointer: coarse`).
 
 ## Safety rules
 - **Card text is never parsed as HTML**: `el()` and the helpers set `textContent` only. No `innerHTML` with data.
 - No inline script or style: the CSP (`script-src 'self'`) would block it. Event handlers are attached in JS.
 
 ## Service worker (`sw.js`)
-Cache `cardfactory-shell-v1` with the shell (`/`, CSS, JS, icon). **Network first**, cache as a fallback offline;
+Cache `cardfactory-shell-v2` with the shell (`/`, CSS, JS, icon, fonts). **Network first**, cache as a fallback offline;
 `/api/*` and non-GET requests are never cached; redirected responses (expired session) are not stored.
 Bump the cache name when the shell's file list changes.
 

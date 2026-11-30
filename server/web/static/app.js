@@ -1,19 +1,22 @@
 import { api, del, get, offline, patch, post, upload } from "./api.js";
-import { ago, badge, cardView, clear, clozeNodes, el, STATUS_LABELS, toast } from "./ui.js";
+import { ago, cardView, clear, clozeNodes, el, isCloze, toast } from "./ui.js";
+
+// CardFactory PWA. Card text comes from an LLM: it is only ever inserted as text (el() / text nodes).
 
 const main = document.getElementById("main");
 const banner = document.getElementById("banner");
+const pills = document.getElementById("status-pills");
 let pollTimer = null;
 let keyHandler = null;
 
-// --- routing (#/, #/doc/12, #/review/12, #/status) --------------------------------------
+// --- routing: #/  #/doc/12[/generation|/text|/advanced]  #/review/12  #/settings ------------------
 
 const routes = [
-  [/^#?\/?$/, documentsView],
-  [/^#\/doc\/(\d+)$/, documentView],
-  [/^#\/review\/(\d+)$/, reviewView],
-  [/^#\/status$/, statusView],
-  [/^#\/settings$/, settingsView],
+  [/^#?\/?$/, () => documentsView()],
+  [/^#\/doc\/(\d+)(?:\/(cards|generation|text|advanced))?$/, (id, section) => documentView(Number(id), section || "cards")],
+  [/^#\/review\/(\d+)$/, (id) => reviewView(Number(id))],
+  [/^#\/settings$/, () => settingsView()],
+  [/^#\/status$/, () => { location.hash = "#/"; openStatus(); return Promise.resolve(); }],  // the old status page
 ];
 
 function route() {
@@ -22,11 +25,14 @@ function route() {
   keyHandler = null;
   const hash = location.hash || "#/";
   for (const link of document.querySelectorAll("header.top nav a")) {
-    link.classList.toggle("active", hash === link.getAttribute("href") || (hash.startsWith("#/doc") && link.getAttribute("href") === "#/"));
+    const href = link.getAttribute("href");
+    const active = href === "#/settings" ? hash === "#/settings" : hash !== "#/settings";
+    link.classList.toggle("active", active);
+    if (active) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
   }
   for (const [pattern, view] of routes) {
     const m = hash.match(pattern);
-    if (m) return view(...m.slice(1).map(Number)).catch(showError);
+    if (m) return view(...m.slice(1)).catch(showError);
   }
   location.hash = "#/";
 }
@@ -38,170 +44,410 @@ function showError(e) {
 
 function poll(fn, ms = 4000) {
   clearTimeout(pollTimer);
-  pollTimer = setTimeout(fn, ms);
+  pollTimer = setTimeout(() => fn().catch(showError), ms);
 }
 
-// --- banner: worker and Anki state ----------------------------------------------------
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
-async function refreshBanner() {
+// --- status pills (worker, Anki) and their panel; the banner for what needs attention -------------
+
+let overviewCache = null;
+let statusOpen = false;
+
+function workerState(o) {
+  const w = o.worker;
+  const waiting = o.jobs.pending + o.jobs.leased;
+  if (!w) return { cls: waiting ? "down" : "", text: "Aucun worker ne s'est encore présenté." };
+  if (w.seconds_ago > 120) return { cls: waiting ? "down" : "", text: `Worker « ${w.id} » absent, dernier passage ${ago(w.seconds_ago)}.` };
+  if (w.gpu_free === false) return { cls: "waiting", text: `Worker « ${w.id} » en attente : ${w.gpu_reason || "GPU occupé"}.` };
+  return { cls: "ok", text: `Worker « ${w.id} » disponible, passage ${ago(w.seconds_ago)}.` };
+}
+
+function ankiState(o) {
+  const a = o.anki;
+  if (!a.configured) return { cls: "", text: "Synchro non configurée (ANKI_SYNC_ENDPOINT…)." };
+  if (a.last_error) return { cls: "down", text: `Synchro Anki : ${a.last_error}` };
+  if (!a.ready) return { cls: "waiting", text: "Collection Anki pas encore téléchargée." };
+  return { cls: "ok", text: a.last_sync_at ? `Dernière synchro ${ago(o.now - a.last_sync_at)}.` : "Prête." };
+}
+
+function renderPills(o) {
+  const w = workerState(o), a = ankiState(o);
+  const pill = (label, state) => el("button", { type: "button", class: "pill", "aria-expanded": String(statusOpen),
+    "aria-label": `${label} : ${state.text}`, onclick: toggleStatus },
+    el("span", { class: `dot ${state.cls}`, "aria-hidden": "true" }), el("span", { class: "pill-label" }, label));
+  clear(pills, pill("Worker", w), pill("Anki", a), statusOpen ? statusPanel(o, w, a) : null);
+}
+
+function statusPanel(o, w, a) {
+  const sync = el("button", { type: "button", class: "small", disabled: !o.anki.configured || o.anki.busy, onclick: async () => {
+    sync.disabled = true;
+    try { const r = await post("/anki/sync"); toast(`Synchro : ${r.result === "full_download" ? "collection téléchargée" : "faite"}.`); }
+    catch (e) { toast(e.message, "error"); }
+    refreshStatus();
+  } }, "Synchroniser maintenant");
+  const vendor = o.worker && o.worker.gpu_vendor
+    ? `Contrôle ${o.worker.gpu_vendor}${o.worker.gpu_card ? `, carte ${o.worker.gpu_card}` : ""}` : "";
+  return el("div", { class: "status-panel", role: "dialog", "aria-label": "État" },
+    el("section", {}, el("h3", {}, "Worker"), el("p", { class: "small" }, w.text),
+      vendor ? el("p", { class: "tiny muted" }, vendor) : null,
+      el("p", { class: "tiny muted" }, `Jobs en attente : ${o.jobs.pending} · en cours : ${o.jobs.leased} · échoués : ${o.jobs.failed}`)),
+    el("section", {}, el("h3", {}, "Anki"), el("p", { class: "small" }, a.text), el("div", { class: "row" }, sync)),
+    el("section", {}, el("div", { class: "row" }, el("span", { class: "spacer" }),
+      el("button", { type: "button", class: "small quiet", onclick: async () => {
+        await api("POST", "/auth/logout", {}).catch(() => {});
+        location.href = "/login";
+      } }, "Se déconnecter"))));
+}
+
+function toggleStatus() {
+  statusOpen = !statusOpen;
+  if (overviewCache) renderPills(overviewCache);
+  if (statusOpen) refreshStatus();
+}
+function openStatus() { if (!statusOpen) toggleStatus(); }
+
+document.addEventListener("click", (e) => {
+  // composedPath: the clicked pill may already have been redrawn (and detached) by its own handler
+  if (statusOpen && !e.composedPath().includes(pills)) { statusOpen = false; if (overviewCache) renderPills(overviewCache); }
+});
+document.addEventListener("keydown", (e) => {
+  if (statusOpen && e.key === "Escape") { statusOpen = false; if (overviewCache) renderPills(overviewCache); }
+});
+
+async function refreshStatus() {
   try {
     const o = await get("/overview");
+    overviewCache = o;
+    renderPills(o);
     const waiting = o.jobs.pending + o.jobs.leased;
     const messages = [];
     if (waiting && (!o.worker || o.worker.seconds_ago > 120)) {
       messages.push(o.worker
-        ? `${waiting} job(s) en attente du worker, dernier passage ${ago(o.worker.seconds_ago)}.`
-        : `${waiting} job(s) en attente : aucun worker ne s'est encore présenté.`);
+        ? `${plural(waiting, "job attend", "jobs attendent")} le worker, dernier passage ${ago(o.worker.seconds_ago)}.`
+        : `${plural(waiting, "job attend", "jobs attendent")} : aucun worker ne s'est encore présenté.`);
     }
     if (o.anki.configured && o.anki.last_error) messages.push(`Synchro Anki : ${o.anki.last_error}`);
     banner.textContent = messages.join(" ");
-  } catch (e) { /* offline banner handles it */ }
+    return o;
+  } catch (e) { return null; /* the offline banner handles it */ }
 }
 
 offline.listeners.push((isOffline) => {
   document.body.classList.toggle("is-offline", isOffline);
   if (isOffline) banner.textContent = "Hors ligne : le serveur ne répond pas.";
-  else refreshBanner();
+  else refreshStatus();
 });
 
-// --- documents --------------------------------------------------------------------------
+// --- stages of a document ----------------------------------------------------------------------
+
+const STAGE = {
+  uploaded: { label: "Extraction…", band: "", step: 1 },
+  extracting: { label: "Extraction…", band: "", step: 1 },
+  error: { label: "Erreur", band: "stage-error", step: 1, failed: true },
+  chunked: { label: "Prêt à générer", band: "", step: 2 },
+  generating: { label: "Génération en cours", band: "stage-running", step: 2 },
+  in_review: { label: "À relire", band: "stage-review", step: 3 },
+  validated: { label: "Relu, à envoyer", band: "stage-ready", step: 4 },
+  in_anki: { label: "Dans Anki", band: "stage-anki", step: 5 },
+};
+const stageOf = (status, toSend = 1) => (status === "validated" && !toSend)
+  ? { label: "Relu", band: "stage-anki", step: 4 } : (STAGE[status] || { label: status, band: "", step: 0 });
+
+function fiche(band, ...children) {
+  return el("article", { class: "fiche" }, el("div", { class: `band ${band}`, "aria-hidden": "true" }),
+    el("div", { class: "body" }, ...children));
+}
+
+// --- documents ----------------------------------------------------------------------------------
 
 async function documentsView() {
-  const docs = await get("/documents");
-  const list = el("ul", { class: "doc-list" });
-  for (const d of docs) {
-    const extra = [];
-    if (d.pages) extra.push(`${d.pages} p.`);
-    if (d.chunk_count) extra.push(`${d.chunk_count} morceau(x)`);
-    if (d.ocr_pages) extra.push(`${d.ocr_pages} p. à lire en OCR`);
-    if (d.drafts_total) extra.push(`${d.drafts_to_review} / ${d.drafts_total} cartes à relire`);
-    list.append(el("li", {},
-      el("a", { class: "title", href: `#/doc/${d.id}` }, d.title || d.filename),
-      badge(d.status),
-      el("span", { class: "muted small" }, extra.join(" · ")),
-      d.drafts_to_review ? el("a", { href: `#/review/${d.id}` }, "Relire") : null,
-    ));
-  }
-  if (!docs.length) list.append(el("li", { class: "muted" }, "Aucun document pour l'instant."));
-  clear(main, el("h1", {}, "Documents"), uploadPanel(), el("div", { class: "panel" }, list));
+  const [docs] = await Promise.all([get("/documents"), refreshStatus()]);
+  const running = docs.filter((d) => d.status === "generating");
+  const progress = Object.fromEntries(await Promise.all(running.map(async (d) => [d.id, await get(`/documents/${d.id}/generation`)])));
+  const input = fileInput();
+  const head = el("div", { class: "page-head" },
+    el("div", {}, el("h1", {}, "Vos documents"),
+      el("p", { class: "muted" }, "Déposez un PDF : il est découpé, transformé en cartes, puis vous relisez avant l'envoi dans Anki.")),
+    el("button", { type: "button", class: "primary", onclick: () => input.click() }, "+ Déposer un PDF"), input);
+  const grid = docs.length
+    ? el("div", { class: "doc-grid" }, docs.map((d) => docCard(d, progress[d.id])))
+    : el("div", { class: "empty" }, el("p", {}, "Aucun document pour l'instant."),
+        el("p", { class: "small" }, "Déposez un PDF avec le bouton ci-dessus, ou faites-le glisser sur la page."));
+  clear(main, head, uploadStatus, grid);
   if (docs.some((d) => ["uploaded", "extracting", "generating"].includes(d.status))) poll(documentsView);
-  refreshBanner();
 }
 
-function uploadPanel() {
-  const input = el("input", { type: "file", accept: "application/pdf,.pdf", id: "file-input" });
-  const bar = el("progress", { max: 1, value: 0, hidden: true });
-  const drop = el("label", { class: "drop", for: "file-input" }, "Déposer un PDF ici, ou cliquer pour le choisir", input);
-  input.hidden = true;
-  async function send(file) {
-    if (!file) return;
-    bar.hidden = false;
-    try {
-      const doc = await upload(file, (p) => { bar.value = p; });
-      toast(`« ${file.name} » déposé : extraction en cours.`);
-      location.hash = `#/doc/${doc.id}`;
-    } catch (e) {
-      toast(e.status === 409 ? "Ce document a déjà été déposé." : e.message, "error");
-    } finally {
-      bar.hidden = true;
-      input.value = "";
-    }
+function docCard(d, gen) {
+  const stage = stageOf(d.status, d.drafts_to_send);
+  const meta = [d.pages ? plural(d.pages, "page", "pages") : null, d.chunk_count ? plural(d.chunk_count, "morceau", "morceaux") : null]
+    .filter(Boolean).join(" · ");
+  let big = null, action = null, bar = null;
+  const go = (label, hash, primary = false) => el("button", { type: "button", class: primary ? "primary" : "", onclick: () => { location.hash = hash; } }, label);
+  switch (d.status) {
+    case "in_review":
+      big = [d.drafts_to_review, d.drafts_to_review === 1 ? "carte à relire" : "cartes à relire"];
+      action = go("Relire", `#/review/${d.id}`, true);
+      break;
+    case "generating":
+      big = gen ? [`${gen.chunks.done} / ${gen.chunks_total}`, "morceaux"] : ["…", "génération"];
+      bar = gen ? el("progress", { max: gen.chunks_total || 1, value: gen.chunks.done, "aria-label": "Morceaux terminés" }) : null;
+      break;
+    case "chunked":
+      big = [d.chunk_count, d.chunk_count === 1 ? "morceau de texte" : "morceaux de texte"];
+      action = go("Générer les cartes", `#/doc/${d.id}/generation`, true);
+      break;
+    case "validated":
+      if (d.drafts_to_send) {
+        big = [d.drafts_to_send, d.drafts_to_send === 1 ? "carte à envoyer" : "cartes à envoyer"];
+        action = go("Envoyer vers Anki", `#/doc/${d.id}`, true);
+      } else big = [d.drafts_kept, d.drafts_kept === 1 ? "carte gardée" : "cartes gardées"];
+      break;
+    case "in_anki":
+      big = [d.drafts_kept, d.drafts_kept === 1 ? "carte dans Anki" : "cartes dans Anki"];
+      break;
+    case "error":
+      big = ["!", "extraction impossible"];
+      action = go("Voir", `#/doc/${d.id}/advanced`);
+      break;
+    default:
+      big = ["…", "extraction en cours"];
   }
-  input.addEventListener("change", () => send(input.files[0]));
-  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
-  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
-  drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); send(e.dataTransfer.files[0]); });
-  return el("div", { class: "panel" }, drop, bar);
+  return el("div", { class: "doc-card" }, fiche(stage.band,
+    el("span", { class: "eyebrow" }, stage.label),
+    el("a", { class: "title", href: `#/doc/${d.id}` }, d.title || d.filename),
+    meta ? el("span", { class: "small muted" }, meta) : null,
+    el("div", { class: "grow" }),
+    el("div", { class: "big" }, el("strong", {}, String(big[0])), el("span", { class: "small muted" }, big[1])),
+    bar, action));
 }
 
-// --- one document -------------------------------------------------------------------------
+// Upload: the button, and a PDF dropped anywhere on the page.
+const uploadStatus = el("div", { class: "upload-progress", hidden: true },
+  el("progress", { max: 1, value: 0, "aria-label": "Envoi du PDF" }), el("span", { class: "small nowrap" }, "Envoi…"));
 
-async function documentView(id) {
-  const [doc, gen, data, profiles, overview] = await Promise.all([
-    get(`/documents/${id}`), get(`/documents/${id}/generation`), get(`/documents/${id}/review`), get("/profiles"),
-    get("/overview"),
+function fileInput() {
+  const input = el("input", { type: "file", accept: "application/pdf,.pdf", id: "file-input", hidden: true });
+  input.addEventListener("change", () => { sendFile(input.files[0]); input.value = ""; });
+  return input;
+}
+
+async function sendFile(file) {
+  if (!file) return;
+  const bar = uploadStatus.querySelector("progress");
+  uploadStatus.hidden = false;
+  try {
+    const doc = await upload(file, (p) => { bar.value = p; });
+    toast(`« ${file.name} » déposé : extraction en cours.`);
+    location.hash = `#/doc/${doc.id}`;
+  } catch (e) {
+    toast(e.status === 409 ? "Ce document a déjà été déposé." : e.message, "error");
+  } finally {
+    uploadStatus.hidden = true;
+    bar.value = 0;
+  }
+}
+
+let dragDepth = 0;
+document.addEventListener("dragenter", (e) => { if (e.dataTransfer?.types.includes("Files")) { dragDepth += 1; document.body.classList.add("dragging"); } });
+document.addEventListener("dragleave", () => { dragDepth = Math.max(0, dragDepth - 1); if (!dragDepth) document.body.classList.remove("dragging"); });
+document.addEventListener("dragover", (e) => { if (e.dataTransfer?.types.includes("Files")) e.preventDefault(); });
+document.addEventListener("drop", (e) => {
+  if (!e.dataTransfer?.files.length) return;
+  e.preventDefault();
+  dragDepth = 0;
+  document.body.classList.remove("dragging");
+  sendFile(e.dataTransfer.files[0]);
+});
+
+// --- one document -------------------------------------------------------------------------------
+
+const SECTIONS = [["cards", "Cartes"], ["generation", "Génération"], ["text", "Texte découpé"], ["advanced", "Avancé"]];
+
+async function documentView(id, section) {
+  const [doc, gen, review, overview] = await Promise.all([
+    get(`/documents/${id}`), get(`/documents/${id}/generation`), get(`/documents/${id}/review`), refreshStatus(),
   ]);
   const status = gen.status;
   const title = doc.title || doc.filename;
-  const info = [`${doc.pages ?? "?"} p.`, `${doc.chunk_count} morceau(x)`];
-  const excluded = doc.page_info.filter((p) => p.excluded).map((p) => p.page_no);
-  const ocr = doc.page_info.filter((p) => p.needs_ocr).map((p) => p.page_no);
-  if (excluded.length) info.push(`pages écartées : ${excluded.join(", ")}`);
-  if (ocr.length) info.push(`à lire en OCR (v0.3) : ${ocr.join(", ")}`);
-  if (doc.purged_at) info.push(`PDF d'origine purgé le ${new Date(doc.purged_at * 1000).toLocaleDateString("fr-FR")}`);
-  else if (doc.purge_after) info.push(`PDF purgé après le ${new Date(doc.purge_after * 1000).toLocaleDateString("fr-FR")}`);
+  const counts = review.counts;
+  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  const kept = (counts.accepted || 0) + (counts.edited || 0);
+  const toSend = review.drafts.filter((d) => ["accepted", "edited"].includes(d.status) && d.anki_state !== "synced").length;
+  const ctx = { id, doc, gen, review, overview, status, title, counts, total, kept, toSend };
 
-  const parts = [
-    el("div", { class: "row" }, el("h1", {}, title), badge(status)),
-    el("p", { class: "muted small" }, info.join(" · ")),
-  ];
-  if (doc.error) parts.push(el("div", { class: "panel" }, el("p", { class: "warn" }, doc.error)));
-
-  // generation
-  const gp = el("div", { class: "panel" }, el("h2", {}, "Génération"));
-  if (status === "chunked") {
-    const select = el("select", { "aria-label": "Profil" },
-      profiles.map((p) => el("option", { value: p.id, selected: p.default }, `${p.name} — ${p.description || p.deck}`)));
-    const go = el("button", { class: "primary", onclick: async () => {
-      go.disabled = true;
-      try {
-        const r = await post(`/documents/${id}/generate`, { profile_id: Number(select.value) });
-        toast(`${r.jobs} job(s) créés.`);
-        route();
-      } catch (e) { toast(e.message, "error"); go.disabled = false; }
-    } }, "Générer les cartes");
-    gp.append(el("div", { class: "row" }, select, go));
-  } else if (["generating", "in_review", "validated", "in_anki"].includes(status) && gen.chunks_total) {
-    gp.append(...generationProgress(id, gen, overview));
-  } else {
-    gp.append(el("p", { class: "muted" }, status === "error" ? "L'extraction a échoué." : "Extraction en cours…"));
-  }
-  parts.push(gp);
-
-  // cards
-  if (data.drafts.length) parts.push(draftsPanel(id, data));
-
-  // chunks and maintenance
-  const chunks = el("details", { class: "panel" }, el("summary", {}, `Morceaux de texte (${doc.chunk_count})`));
-  chunks.addEventListener("toggle", async () => {
-    if (!chunks.open || chunks.dataset.loaded) return;
-    chunks.dataset.loaded = "1";
-    for (const c of await get(`/documents/${id}/chunks`)) {
-      chunks.append(el("details", {}, el("summary", { class: "small" }, `#${c.idx} · p. ${c.page_start}–${c.page_end} · ${c.heading_path || "—"} · ${c.tokens} tokens`),
-        el("pre", { class: "chunk" }, c.text)));
-    }
-  }, { once: false });
-  parts.push(chunks);
-
-  const target = el("input", { type: "number", min: 200, max: 100000, step: 100, placeholder: "tokens", "aria-label": "Taille cible des morceaux" });
-  const maint = el("details", { class: "panel" }, el("summary", {}, "Maintenance"),
-    el("div", { class: "row" },
-      target,
-      el("button", { onclick: async () => {
-        try {
-          await post(`/documents/${id}/reextract`, target.value ? { target_tokens: Number(target.value) } : {});
-          toast("Redécoupage lancé."); route();
-        } catch (e) { toast(e.message, "error"); }
-      } }, "Redécouper"),
-      el("span", { class: "spacer" }),
-      el("button", { class: "danger", onclick: async () => {
-        if (!confirm(`Supprimer « ${title} » ?`)) return;
-        try { await del(`/documents/${id}`); toast("Document supprimé."); location.hash = "#/"; }
-        catch (e) { toast(e.message, "error"); }
-      } }, "Supprimer")));
-  parts.push(maint);
-
-  clear(main, parts);
-  if (["uploaded", "extracting"].includes(status)) poll(() => documentView(id).catch(showError));
-  // While generating, only the progress panel is refreshed: the cards list and its selection stay put.
-  if (status === "generating") poll(() => refreshGeneration(id, gp).catch(showError));
-  refreshBanner();
+  const panel = el("div", { class: "doc-main" });
+  const nav = el("nav", { class: "section-nav", "aria-label": "Sections du document" }, SECTIONS.map(([key, label]) => {
+    const n = key === "cards" ? total : key === "text" ? doc.chunk_count : null;
+    return el("a", { href: `#/doc/${id}${key === "cards" ? "" : `/${key}`}`, class: key === section ? "active" : "",
+      "aria-current": key === section ? "page" : null }, el("span", {}, label), n ? el("span", { class: "muted" }, String(n)) : null);
+  }));
+  clear(main,
+    el("a", { href: "#/", class: "small" }, "← Vos documents"),
+    el("div", { class: "doc-layout" }, el("aside", { class: "doc-side" }, docFiche(ctx), nav), panel));
+  await renderSection(section, ctx, panel);
+  if (["uploaded", "extracting"].includes(status)) poll(() => documentView(id, section));
+  if (status === "generating") poll(() => refreshGenerating(ctx, section, panel));
 }
 
+function docFiche(c) {
+  const stage = stageOf(c.status, c.toSend);
+  const g = c.gen;
+  const steps = [
+    "Déposé",
+    c.doc.chunk_count ? `Découpé en ${plural(c.doc.chunk_count, "morceau", "morceaux")}` : "Découpé",
+    c.total ? `${plural(c.total, "carte générée", "cartes générées")}` : (c.status === "generating" ? `Génération (${g.chunks.done} / ${g.chunks_total})` : "Cartes générées"),
+    c.total ? `Relecture (${c.total - (c.counts.to_review || 0)} / ${c.total})` : "Relecture",
+    c.status === "in_anki" ? `Dans Anki (${c.kept})` : "Dans Anki",
+  ];
+  const list = el("ol", { class: "steps", "aria-label": "Étapes" }, steps.map((label, i) => {
+    const cls = i < stage.step ? "done" : i === stage.step ? (stage.failed ? "failed" : "current") : "";
+    return el("li", { class: cls }, el("span", { class: "mark", "aria-hidden": "true" }, i < stage.step ? "✓" : ""),
+      el("span", {}, label), cls === "current" ? el("span", { class: "visually-hidden" }, " (étape en cours)") : null);
+  }));
+  const actions = [];
+  if (c.status === "chunked") actions.push(el("button", { type: "button", class: "primary", onclick: () => { location.hash = `#/doc/${c.id}/generation`; } }, "Générer les cartes"));
+  if (c.counts.to_review) actions.push(el("button", { type: "button", class: "primary", onclick: () => { location.hash = `#/review/${c.id}`; } },
+    `Relire ${plural(c.counts.to_review, "carte", "cartes")}`));
+  if (c.toSend) actions.push(sendButton(c, !c.counts.to_review));
+  const meta = [c.doc.pages ? plural(c.doc.pages, "page", "pages") : null, c.doc.filename !== c.title ? c.doc.filename : null].filter(Boolean).join(" · ");
+  return fiche(stage.band,
+    el("span", { class: "eyebrow" }, stage.label),
+    el("h1", { class: "doc-title" }, c.title),
+    meta ? el("p", { class: "small muted" }, meta) : null,
+    c.doc.error ? el("p", { class: "warn small" }, c.doc.error) : null,
+    list, ...actions);
+}
+
+function sendButton(c, primary) {
+  const button = el("button", { type: "button", class: primary ? "primary" : "", onclick: async () => {
+    button.disabled = true;
+    try {
+      const r = await post(`/documents/${c.id}/send-to-anki`);
+      const parts = [`${plural(r.added, "carte ajoutée", "cartes ajoutées")} à Anki`];
+      if (r.already_present) parts.push(`${r.already_present} déjà présente(s)`);
+      toast(parts.join(", ") + ".");
+      for (const e of r.errors) toast(`Carte ${e.draft_id} : ${e.reason}`, "error");
+      if (r.second_sync_error) toast(`Ajoutées localement ; la synchro reprendra plus tard (${r.second_sync_error}).`, "error");
+    } catch (e) { toast(e.message, "error"); }
+    route();
+  } }, `Envoyer ${plural(c.toSend, "carte", "cartes")} vers Anki`);
+  return button;
+}
+
+async function renderSection(section, c, panel) {
+  if (section === "generation") return clear(panel, await generationSection(c));
+  if (section === "text") return clear(panel, await textSection(c));
+  if (section === "advanced") return clear(panel, advancedSection(c));
+  return clear(panel, cardsSection(c));
+}
+
+// Cards: filters, a grid of small cards, and a selection for bulk decisions.
+const FILTERS = [
+  ["to_review", "À relire", (d) => d.status === "to_review"],
+  ["kept", "Gardées", (d) => ["accepted", "edited"].includes(d.status)],
+  ["rejected", "Rejetées", (d) => d.status === "rejected"],
+  ["anki", "Dans Anki", (d) => d.anki_state === "synced"],
+  ["all", "Toutes", () => true],
+];
+let cardFilter = "to_review";
+
+function cardsSection(c) {
+  const drafts = c.review.drafts;
+  if (!drafts.length) {
+    const text = c.status === "generating" ? "Les cartes apparaîtront ici au fil de la génération."
+      : c.status === "chunked" ? "Aucune carte pour l'instant : lancez la génération." : "Aucune carte.";
+    return [el("h2", {}, "Cartes"), el("div", { class: "empty" }, text)];
+  }
+  if (!drafts.some(FILTERS.find((f) => f[0] === cardFilter)[2])) cardFilter = "all";
+  const selected = new Set();
+  const grid = el("div", { class: "card-grid" });
+  const bar = el("div", { class: "bulk-bar", hidden: true });
+  const chips = el("div", { class: "row", role: "group", "aria-label": "Filtrer les cartes" });
+
+  const bulk = (action, label) => el("button", { type: "button", class: "small", onclick: async () => {
+    try {
+      const r = await post("/drafts/bulk", { ids: [...selected], action });
+      toast(`${plural(r.updated, "carte", "cartes")} : ${label.toLowerCase()}.`);
+      route();
+    } catch (e) { toast(e.message, "error"); }
+  } }, label);
+  const updateBar = () => {
+    bar.hidden = !selected.size;
+    clear(bar, el("span", { class: "small" }, `${plural(selected.size, "carte sélectionnée", "cartes sélectionnées")}`),
+      el("span", { class: "spacer" }), bulk("accept", "Garder"), bulk("reject", "Rejeter"), bulk("reset", "Remettre à relire"),
+      el("button", { type: "button", class: "small", onclick: () => { selected.clear(); draw(); } }, "Annuler"));
+  };
+  const draw = () => {
+    const test = FILTERS.find((f) => f[0] === cardFilter)[2];
+    const shown = drafts.filter(test);
+    clear(chips, FILTERS.map(([key, label, f]) => el("button", { type: "button", class: "chip", "aria-pressed": String(key === cardFilter),
+      onclick: () => { cardFilter = key; selected.clear(); draw(); } }, `${label} ${drafts.filter(f).length}`)),
+      el("span", { class: "spacer" }),
+      shown.some((d) => d.anki_state === "none") ? el("button", { type: "button", class: "link small", onclick: () => {
+        for (const d of shown) if (d.anki_state === "none") selected.add(d.id);
+        draw();
+      } }, "Tout sélectionner") : null);
+    clear(grid, shown.map((d) => miniCard(d, selected, () => { draw(); })));
+    updateBar();
+  };
+  draw();
+  return [el("div", { class: "row" }, el("h2", {}, "Cartes")), chips, grid, bar];
+}
+
+const STATUS_TAG = { accepted: "Gardée", edited: "Modifiée", rejected: "Rejetée", to_review: "À relire" };
+
+function miniCard(d, selected, redraw) {
+  const fields = Object.values(d.fields);
+  const cloze = isCloze(d.fields);
+  const first = fields[0] || "";
+  const rest = fields.slice(1).filter(Boolean).join("\n");
+  const frozen = d.anki_state !== "none";
+  const box = frozen ? null : el("input", { type: "checkbox", checked: selected.has(d.id), "aria-label": "Sélectionner la carte",
+    onchange: (e) => { if (e.target.checked) selected.add(d.id); else selected.delete(d.id); redraw(); } });
+  return el("article", { class: `mini${selected.has(d.id) ? " selected" : ""}` },
+    el("div", { class: "meta" }, box, el("span", {}, d.note_type), el("span", { class: "spacer" }),
+      d.importance ? el("span", {}, `importance ${d.importance}`) : null),
+    el("div", { class: "q" }, cloze ? clozeNodes(first) : first),
+    rest ? el("div", { class: "a" }, rest) : null,
+    el("div", { class: "row" },
+      el("span", { class: "tag" }, STATUS_TAG[d.status] || d.status),
+      d.anki_state === "synced" ? el("span", { class: "tag anki" }, "Dans Anki") : null,
+      d.anki_state === "added_local" ? el("span", { class: "tag" }, "Envoi en cours") : null,
+      d.excerpt_found === false ? el("span", { class: "tag warn-tag" }, "extrait non retrouvé") : null));
+}
+
+// Generation: choose a profile, or follow the progress chunk by chunk.
 const STAGES = { facts: "passe 1 (faits)", cards: "passe 2 (cartes)", single: "génération" };
 
+async function generationSection(c) {
+  if (c.status === "chunked") {
+    const profiles = await get("/profiles");
+    const select = el("select", { id: "profile", "aria-label": "Profil" },
+      profiles.map((p) => el("option", { value: p.id, selected: p.default }, `${p.name} — ${p.description || p.deck}`)));
+    const go = el("button", { type: "button", class: "primary", onclick: async () => {
+      go.disabled = true;
+      try {
+        const r = await post(`/documents/${c.id}/generate`, { profile_id: Number(select.value) });
+        toast(`Génération lancée : ${plural(r.jobs, "morceau", "morceaux")}.`);
+        location.hash = `#/doc/${c.id}/generation`;
+        route();
+      } catch (e) { toast(e.message, "error"); go.disabled = false; }
+    } }, "Lancer la génération");
+    return [el("h2", {}, "Génération"), el("div", { class: "panel stack" },
+      el("label", { for: "profile", class: "small" }, "Profil de génération (paquet, langue, objectif)"),
+      el("div", { class: "row" }, select, go),
+      el("p", { class: "small muted" }, `${plural(c.doc.chunk_count, "morceau", "morceaux")} de texte seront envoyés au worker, un par un.`))];
+  }
+  if (!c.gen.chunks_total || !["generating", "in_review", "validated", "in_anki"].includes(c.status)) {
+    return [el("h2", {}, "Génération"), el("div", { class: "empty" },
+      c.status === "error" ? "L'extraction a échoué : voir la section Avancé." : "Extraction en cours…")];
+  }
+  return [el("h2", {}, "Génération"), el("div", { class: "panel stack", id: "generation-panel" }, ...generationProgress(c, c.gen, c.overview))];
+}
+
 function workerLine(overview, gen) {
-  const w = overview.worker;
+  const w = overview && overview.worker;
   if (!w) return "Aucun worker ne s'est encore présenté : les morceaux attendent.";
   if (w.seconds_ago > 120) return `Worker « ${w.id} » absent, dernier passage ${ago(w.seconds_ago)} : les morceaux attendent son retour.`;
   if (gen.running.length) return `Worker « ${w.id} » au travail.`;
@@ -209,144 +455,193 @@ function workerLine(overview, gen) {
   return `Worker « ${w.id} » disponible, passage ${ago(w.seconds_ago)}.`;
 }
 
-function generationProgress(id, gen, overview) {
-  const c = gen.chunks;
-  const nodes = [
-    el("div", { class: "row" },
-      el("progress", { max: gen.chunks_total, value: c.done, "aria-label": "Morceaux terminés" }),
-      el("span", { class: "small nowrap" }, `${c.done} / ${gen.chunks_total} morceaux`)),
-  ];
+function generationProgress(c, gen, overview) {
+  const k = gen.chunks;
+  const nodes = [el("div", { class: "row" },
+    el("progress", { max: gen.chunks_total, value: k.done, "aria-label": "Morceaux terminés", class: "grow-bar" }),
+    el("strong", { class: "nowrap" }, `${k.done} / ${gen.chunks_total} morceaux`))];
   const lines = [];
   for (const r of gen.running) {
     lines.push(`En cours : morceau ${r.chunk}, ${STAGES[r.stage] || r.stage}${r.attempt > 1 ? ` (essai ${r.attempt})` : ""}.`);
   }
   if (gen.waiting.length) {
     const second = gen.waiting.filter((w) => w.stage === "cards").length;
-    lines.push(`En attente : ${gen.waiting.length} morceau(x)${second ? `, dont ${second} prêt(s) pour la passe 2` : ""}.`);
+    lines.push(`En attente : ${plural(gen.waiting.length, "morceau", "morceaux")}${second ? `, dont ${second} prêt(s) pour la passe 2` : ""}.`);
   }
-  if (c.failed) lines.push(`En échec : ${c.failed} morceau(x), après plusieurs essais.`);
+  if (k.failed) lines.push(`En échec : ${plural(k.failed, "morceau", "morceaux")}, après plusieurs essais.`);
   lines.push(`Cartes générées : ${gen.drafts}.`);
   if (gen.status === "generating") lines.push(workerLine(overview, gen));
-  else lines.push(c.failed ? "Génération terminée, avec des morceaux en échec." : "Génération terminée.");
+  else lines.push(k.failed ? "Génération terminée, avec des morceaux en échec." : "Génération terminée.");
   nodes.push(...lines.map((t) => el("p", { class: "small" }, t)));
-  if (c.failed && !gen.jobs_pending) {
-    nodes.push(el("button", { onclick: async () => {
-      try { const r = await post(`/documents/${id}/retry-failed`); toast(`${r.jobs} morceau(x) relancé(s).`); route(); }
+  if (k.failed && !gen.jobs_pending) {
+    nodes.push(el("div", {}, el("button", { type: "button", onclick: async () => {
+      try { const r = await post(`/documents/${c.id}/retry-failed`); toast(`${plural(r.jobs, "morceau relancé", "morceaux relancés")}.`); route(); }
       catch (e) { toast(e.message, "error"); }
-    } }, "Relancer les morceaux en échec"));
+    } }, "Relancer les morceaux en échec")));
   }
   return nodes;
 }
 
-async function refreshGeneration(id, panel) {
-  if (!panel.isConnected) return;  // the user left the page
-  const [gen, overview] = await Promise.all([get(`/documents/${id}/generation`), get("/overview")]);
-  if (gen.status !== "generating") return documentView(id);  // finished: show the cards
-  clear(panel, el("h2", {}, "Génération"), ...generationProgress(id, gen, overview));
-  poll(() => refreshGeneration(id, panel).catch(showError));
+// While generating, only the progress (fiche and current section) refreshes; the page is rebuilt at the end.
+async function refreshGenerating(c, section, panel) {
+  if (!panel.isConnected) return;
+  const [gen, overview] = await Promise.all([get(`/documents/${c.id}/generation`), refreshStatus()]);
+  if (gen.status !== "generating") return documentView(c.id, section);
+  const box = document.getElementById("generation-panel");
+  if (box) clear(box, ...generationProgress(c, gen, overview));
+  const steps = document.querySelector(".steps li.current span:nth-child(2)");
+  if (steps) steps.textContent = `Génération (${gen.chunks.done} / ${gen.chunks_total})`;
+  poll(() => refreshGenerating(c, section, panel));
 }
 
-function draftsPanel(id, data) {
-  const counts = data.counts;
-  const summary = Object.entries(counts).map(([s, n]) => `${STATUS_LABELS[s] || s} : ${n}`).join(" · ");
-  const selected = new Set();
-  const table = el("table", {}, el("thead", {}, el("tr", {},
-    el("th", {}, el("input", { type: "checkbox", "aria-label": "Tout sélectionner", onchange: (e) => {
-      for (const box of table.querySelectorAll("tbody input")) { box.checked = e.target.checked; box.dispatchEvent(new Event("change")); }
-    } })),
-    el("th", {}, "Carte"), el("th", { class: "col-type" }, "Type"), el("th", { class: "col-imp" }, "Imp."),
-    el("th", {}, "Statut"))));
-  const body = el("tbody");
-  for (const d of data.drafts) {
-    const first = Object.values(d.fields)[0] || "";
-    const box = el("input", { type: "checkbox", "aria-label": "Sélectionner", onchange: (e) => {
-      if (e.target.checked) selected.add(d.id); else selected.delete(d.id);
-    } });
-    const short = first.length > 160 ? first.slice(0, 160) + "…" : first;
-    body.append(el("tr", {}, el("td", {}, box), el("td", { class: "preview" }, clozeNodes(short)),
-      el("td", { class: "col-type" }, d.note_type), el("td", { class: "col-imp" }, d.importance ?? ""),
-      el("td", {}, badge(d.status), " ", ankiBadge(d.anki_state))));
-  }
-  table.append(body);
-  const bulk = (action, label) => el("button", { onclick: async () => {
-    if (!selected.size) return toast("Aucune carte sélectionnée.");
-    try { const r = await post("/drafts/bulk", { ids: [...selected], action }); toast(`${r.updated} carte(s) : ${label}.`); route(); }
-    catch (e) { toast(e.message, "error"); }
-  } }, label);
-  const ready = data.drafts.filter((d) => ["accepted", "edited"].includes(d.status) && d.anki_state === "none").length;
-  const send = el("button", { class: counts.to_review ? "" : "primary", onclick: async () => {
-    send.disabled = true;
-    try {
-      const r = await post(`/documents/${id}/send-to-anki`);
-      const parts = [`${r.added} carte(s) ajoutée(s) à Anki`];
-      if (r.already_present) parts.push(`${r.already_present} déjà présente(s)`);
-      toast(parts.join(", ") + ".");
-      for (const e of r.errors) toast(`Carte ${e.draft_id} : ${e.reason}`, "error");
-      if (r.second_sync_error) toast(`Ajoutées localement ; la synchro reprendra plus tard (${r.second_sync_error}).`, "error");
-    } catch (e) { toast(e.message, "error"); }
-    route();
-  } }, `Envoyer vers Anki (${ready})`);
-  return el("div", { class: "panel" },
-    el("div", { class: "row" }, el("h2", {}, "Cartes"), el("span", { class: "muted small" }, summary), el("span", { class: "spacer" }),
-      ready ? send : null,
-      counts.to_review ? el("a", { href: `#/review/${id}` }, el("button", { class: "primary" }, "Relire")) : null),
-    el("div", { class: "row small" }, "Sélection :", bulk("accept", "garder"), bulk("reject", "rejeter"), bulk("reset", "remettre à relire")),
-    el("div", { class: "table-wrap" }, table));
+async function textSection(c) {
+  const chunks = c.doc.chunk_count ? await get(`/documents/${c.id}/chunks`) : [];
+  if (!chunks.length) return [el("h2", {}, "Texte découpé"), el("div", { class: "empty" }, "Pas encore de texte découpé.")];
+  return [el("h2", {}, "Texte découpé"),
+    el("p", { class: "small muted" }, "Le document est découpé en morceaux d'après ses titres ; chaque morceau est envoyé au modèle séparément."),
+    ...chunks.map((k) => el("details", { class: "panel" },
+      el("summary", {}, el("strong", {}, `Morceau ${k.idx + 1}`), ` · p. ${k.page_start}–${k.page_end} · ${k.heading_path || "—"} · ${k.tokens} tokens`),
+      el("pre", { class: "chunk-text" }, k.text)))];
 }
 
-function ankiBadge(state) {
-  if (state === "synced") return el("span", { class: "badge badge-in_anki" }, "Dans Anki");
-  if (state === "added_local") return el("span", { class: "badge" }, "Envoi en cours");
-  return null;
+function advancedSection(c) {
+  const excluded = c.doc.page_info.filter((p) => p.excluded).map((p) => p.page_no);
+  const ocr = c.doc.page_info.filter((p) => p.needs_ocr).map((p) => p.page_no);
+  const info = [];
+  if (excluded.length) info.push(`Pages écartées (sommaire, vides) : ${excluded.join(", ")}.`);
+  if (ocr.length) info.push(`Pages à lire en OCR (v0.3) : ${ocr.join(", ")}.`);
+  if (c.doc.purged_at) info.push(`PDF d'origine purgé le ${new Date(c.doc.purged_at * 1000).toLocaleDateString("fr-FR")}.`);
+  else if (c.doc.purge_after) info.push(`Le PDF d'origine sera purgé après le ${new Date(c.doc.purge_after * 1000).toLocaleDateString("fr-FR")}.`);
+  const target = el("input", { type: "number", id: "target-tokens", min: 200, max: 100000, step: 100, placeholder: String(c.doc.chunk_target_tokens || 1500) });
+  return [el("h2", {}, "Avancé"),
+    info.length ? el("div", { class: "panel stack" }, info.map((t) => el("p", { class: "small" }, t))) : null,
+    el("div", { class: "panel stack" }, el("h3", {}, "Redécouper"),
+      el("p", { class: "small muted" }, "Possible tant qu'aucune carte n'a été générée. Des morceaux plus petits donnent des cartes plus ciblées."),
+      el("label", { for: "target-tokens", class: "small" }, "Taille cible des morceaux (tokens)"),
+      el("div", { class: "row" }, target, el("button", { type: "button", onclick: async () => {
+        try {
+          await post(`/documents/${c.id}/reextract`, target.value ? { target_tokens: Number(target.value) } : {});
+          toast("Redécoupage lancé.");
+          location.hash = `#/doc/${c.id}`;
+        } catch (e) { toast(e.message, "error"); }
+      } }, "Redécouper"))),
+    el("div", { class: "panel stack" }, el("h3", {}, "Supprimer le document"),
+      el("p", { class: "small muted" }, "Possible tant qu'aucune carte n'a été générée."),
+      el("div", {}, el("button", { type: "button", class: "danger", onclick: async () => {
+        if (!confirm(`Supprimer « ${c.title} » ?`)) return;
+        try { await del(`/documents/${c.id}`); toast("Document supprimé."); location.hash = "#/"; }
+        catch (e) { toast(e.message, "error"); }
+      } }, "Supprimer")))];
 }
 
-// --- review, one card at a time ------------------------------------------------------------
+// --- review of one document, one card at a time ----------------------------------------------------
+
+function icon(path, size, width = 2.5) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  for (const [k, v] of Object.entries({ width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": width, "aria-hidden": "true" })) svg.setAttribute(k, v);
+  const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  p.setAttribute("d", path);
+  svg.append(p);
+  return svg;
+}
+const PATHS = { reject: "M18 6L6 18M6 6l12 12", keep: "M20 6L9 17l-5-5", edit: "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z", back: "M15 18l-6-6 6-6" };
+const SWIPE = 110;  // px to decide
 
 async function reviewView(id) {
   const data = await get(`/documents/${id}/review?status=to_review`);
   const queue = data.drafts.map((d) => d.id);
   const total = Object.values(data.counts).reduce((a, b) => a + b, 0);
-  const history = [];  // [{id, previous status}] for undo
+  const history = [];
   let index = 0;
   let editing = false;
-  let busy = false;  // a decision is being saved: ignore further key presses or taps
+  let busy = false;  // a decision is being saved: ignore further key presses, taps and swipes
 
-  const root = el("div");
+  const counter = el("div", { class: "small muted" });
+  const bar = el("div");
+  const root = el("div", { class: "stack" });
   clear(main, el("div", { class: "review" },
-    el("div", { class: "row back" }, el("a", { href: `#/doc/${id}` }, `← ${data.document.title}`)), root));
+    el("div", { class: "review-head" },
+      el("a", { class: "back", href: `#/doc/${id}`, "aria-label": "Retour au document" }, icon(PATHS.back, 20, 2)),
+      el("div", {}, el("div", { class: "display strong" }, data.document.title), counter)),
+    el("div", { class: "review-progress", "aria-hidden": "true" }, bar),
+    root));
 
   async function show() {
     editing = false;
+    const reviewed = total - (queue.length - index);
+    bar.style.width = `${total ? (reviewed / total) * 100 : 100}%`;
     if (index >= queue.length) {
-      clear(root, el("div", { class: "panel" }, el("h1", {}, "Relecture terminée"),
+      counter.textContent = "Relecture terminée";
+      clear(root, fiche("stage-anki", el("h1", {}, "Relecture terminée"),
         el("p", {}, "Toutes les cartes de ce document ont été relues."),
         el("div", { class: "row" },
-          history.length ? el("button", { onclick: undo }, "Annuler la dernière décision") : null,
-          el("a", { href: `#/doc/${id}` }, el("button", { class: "primary" }, "Retour au document")))));
+          el("button", { type: "button", class: "primary", onclick: () => { location.hash = `#/doc/${id}`; } }, "Retour au document"),
+          history.length ? el("button", { type: "button", class: "link", onclick: undo }, "Annuler la dernière décision") : null)));
       return;
     }
+    counter.textContent = `Relecture · carte ${reviewed + 1} sur ${total}`;
     const draft = await get(`/drafts/${queue[index]}`);
-    const done = total - (queue.length - index);
     const excerpt = draft.source_excerpt
-      ? el("div", { class: "excerpt" },
-          draft.excerpt_found === false ? el("div", { class: "warn" }, "⚠ Extrait non retrouvé dans le texte : vérifier la carte.") : null,
-          `« ${draft.source_excerpt} »`)
+      ? el("details", { class: "excerpt", open: draft.excerpt_found === false },
+          el("summary", { class: "small" }, el("strong", {}, `Extrait source · p. ${draft.pages[0]}${draft.pages[1] && draft.pages[1] !== draft.pages[0] ? `–${draft.pages[1]}` : ""}`)),
+          draft.excerpt_found === false ? el("p", { class: "warn small" }, "Extrait non retrouvé dans le texte : vérifier la carte.") : null,
+          el("p", { class: "small quote" }, `« ${draft.source_excerpt} »`),
+          el("details", {}, el("summary", { class: "small muted" }, "Texte complet du morceau"),
+            el("pre", { class: "chunk-text" }, highlight(draft.chunk_text, draft.source_excerpt))))
       : null;
-    const source = el("details", {}, el("summary", { class: "small muted" }, `Texte complet · p. ${draft.pages[0]}–${draft.pages[1]}`),
-      el("pre", { class: "chunk" }, highlight(draft.chunk_text, draft.source_excerpt)));
-    const card = el("div", { class: "card" },
-      el("div", { class: "meta" }, el("span", {}, draft.note_type), el("span", {}, `importance ${draft.importance ?? "?"}`),
-        el("span", {}, draft.heading_path || ""), el("span", { class: "spacer" }), el("span", {}, `${done + 1} / ${total}`)),
-      cardView(draft), excerpt, source);
-    const actions = el("div", { class: "actions" },
-      el("button", { class: "keep", onclick: () => decide(draft, "accept") }, "Garder"),
-      el("button", { class: "edit", onclick: () => edit(draft, card, actions) }, "Modifier"),
-      el("button", { class: "reject", onclick: () => decide(draft, "reject") }, "Rejeter"),
-      el("button", { onclick: undo, disabled: !history.length }, "Annuler"));
-    clear(root, card, actions, el("p", { class: "keys" }, "Clavier : G ou → garder · M modifier · R ou ← rejeter · U annuler"));
+    const face = cardView(draft);
+    const card = el("article", { class: "fiche review-card" },
+      el("div", { class: "band stage-review", "aria-hidden": "true" }),
+      el("div", { class: "body" },
+        el("div", { class: "row eyebrow" }, el("span", {}, draft.note_type), el("span", { class: "spacer" }), el("span", {}, `importance ${draft.importance ?? "?"}`)),
+        face, excerpt),
+      el("span", { class: "swipe-label keep", "aria-hidden": "true" }, "GARDER"),
+      el("span", { class: "swipe-label reject", "aria-hidden": "true" }, "REJETER"));
+    const actions = el("div", { class: "review-actions actions" },
+      el("button", { type: "button", class: "round reject", "aria-label": "Rejeter (R ou ←)", onclick: () => decide(draft, "reject") }, icon(PATHS.reject, 28)),
+      el("button", { type: "button", class: "round edit", "aria-label": "Modifier (M)", onclick: () => edit(draft, card, actions) }, icon(PATHS.edit, 22, 2)),
+      el("button", { type: "button", class: "round keep", "aria-label": "Garder (G ou →)", onclick: () => decide(draft, "accept") }, icon(PATHS.keep, 30)));
+    swipe(card, draft);
+    clear(root, card, actions,
+      el("p", { class: "keys" }, el("span", { class: "keys-touch" }, "Glissez la fiche : → garder · ← rejeter."),
+        el("span", { class: "keys-kbd" }, " Clavier : G ou → garder · M modifier · R ou ← rejeter · U annuler")),
+      history.length ? el("div", { class: "center" }, el("button", { type: "button", class: "link", onclick: undo }, "Annuler la dernière décision")) : null);
   }
 
-  async function decide(draft, action, extra = {}) {
+  function swipe(card, draft) {
+    let startX = null, dx = 0, pointer = null;
+    const labels = { keep: card.querySelector(".swipe-label.keep"), reject: card.querySelector(".swipe-label.reject") };
+    card.addEventListener("pointerdown", (e) => {
+      if (busy || editing || e.button !== 0 || e.target.closest("summary, details, button, a, pre")) return;
+      startX = e.clientX; dx = 0; pointer = e.pointerId;
+    });
+    card.addEventListener("pointermove", (e) => {
+      if (startX === null || e.pointerId !== pointer) return;
+      dx = e.clientX - startX;
+      if (Math.abs(dx) < 8) return;
+      if (!card.classList.contains("dragging")) { card.classList.add("dragging"); card.setPointerCapture(pointer); }
+      card.style.transform = `translateX(${dx}px) rotate(${dx / 30}deg)`;
+      labels.keep.style.opacity = String(Math.max(0, Math.min(1, dx / SWIPE)));
+      labels.reject.style.opacity = String(Math.max(0, Math.min(1, -dx / SWIPE)));
+    });
+    const end = () => {
+      if (startX === null) return;
+      startX = null;
+      card.classList.remove("dragging");
+      if (Math.abs(dx) >= SWIPE) {
+        card.style.transform = `translateX(${dx > 0 ? 600 : -600}px) rotate(${dx > 0 ? 20 : -20}deg)`;
+        card.style.opacity = "0";
+        decide(draft, dx > 0 ? "accept" : "reject", {}, true);
+      } else {
+        card.style.transform = "";
+        labels.keep.style.opacity = labels.reject.style.opacity = "0";
+      }
+    };
+    card.addEventListener("pointerup", end);
+    card.addEventListener("pointercancel", end);
+  }
+
+  async function decide(draft, action, extra = {}, swiped = false) {
     if (busy) return;
     busy = true;
     try {
@@ -354,7 +649,7 @@ async function reviewView(id) {
       history.push(draft.id);
       index += 1;
       await show();
-    } catch (e) { toast(e.message, "error"); }
+    } catch (e) { toast(e.message, "error"); if (swiped) await show(); }  // a refused edit keeps its form
     finally { busy = false; }
   }
 
@@ -375,12 +670,13 @@ async function reviewView(id) {
     const inputs = {};
     const form = el("form", { class: "edit-form" });
     for (const [name, value] of Object.entries(draft.fields)) {
-      inputs[name] = el("textarea", { name, rows: Math.min(8, Math.max(2, value.split("\n").length + 1)) });
+      const fid = `field-${name.replace(/\W+/g, "-")}`;
+      inputs[name] = el("textarea", { name, id: fid, rows: Math.min(8, Math.max(2, value.split("\n").length + 1)) });
       inputs[name].value = value;
-      form.append(el("label", {}, name), inputs[name]);
+      form.append(el("label", { for: fid }, name), inputs[name]);
     }
-    const tags = el("input", { name: "tags", value: draft.tags, "aria-label": "Tags" });
-    form.append(el("label", {}, "Tags"), tags);
+    const tags = el("input", { name: "tags", id: "field-tags", value: draft.tags });
+    form.append(el("label", { for: "field-tags" }, "Tags"), tags);
     const save = async (e) => {
       e && e.preventDefault();
       const fields = Object.fromEntries(Object.entries(inputs).map(([k, t]) => [k, t.value]));
@@ -391,10 +687,10 @@ async function reviewView(id) {
       if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) save(e);
       if (e.key === "Escape") show();
     });
-    clear(card, card.firstChild, form);
+    clear(card.querySelector(".body"), card.querySelector(".body").firstChild, form);
     clear(actions,
-      el("button", { class: "keep", onclick: save }, "Enregistrer"),
-      el("button", { onclick: () => show() }, "Annuler la modification"));
+      el("button", { type: "button", class: "primary", onclick: save }, "Enregistrer et garder"),
+      el("button", { type: "button", onclick: () => show() }, "Annuler la modification"));
     Object.values(inputs)[0].focus();
   }
 
@@ -402,9 +698,9 @@ async function reviewView(id) {
     if (editing || e.ctrlKey || e.metaKey || e.altKey || ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) return;
     const buttons = root.querySelectorAll(".actions button");
     const key = e.key.toLowerCase();
-    if (key === "g" || e.key === "ArrowRight") buttons[0]?.click();
+    if (key === "g" || e.key === "ArrowRight") buttons[2]?.click();
     else if (key === "m") buttons[1]?.click();
-    else if (key === "r" || e.key === "ArrowLeft") buttons[2]?.click();
+    else if (key === "r" || e.key === "ArrowLeft") buttons[0]?.click();
     else if (key === "u") undo();
     else return;
     e.preventDefault();
@@ -422,43 +718,11 @@ function highlight(text, excerpt) {
   return [text.slice(0, at), el("mark", {}, text.slice(at, end)), text.slice(end)];
 }
 
-// --- status ----------------------------------------------------------------------------------
-
-async function statusView() {
-  const [o, profiles] = await Promise.all([get("/overview"), get("/profiles")]);
-  const anki = o.anki;
-  const sync = el("button", { class: "primary", disabled: !anki.configured || anki.busy, onclick: async () => {
-    sync.disabled = true;
-    try { const r = await post("/anki/sync"); toast(`Synchro : ${r.result === "full_download" ? "collection téléchargée" : "faite"}.`); }
-    catch (e) { toast(e.message, "error"); }
-    statusView().catch(showError);
-  } }, "Synchroniser maintenant");
-  clear(main,
-    el("h1", {}, "État"),
-    el("div", { class: "panel" }, el("h2", {}, "Worker"),
-      o.worker
-        ? el("p", {}, `${o.worker.id} · dernier passage ${ago(o.worker.seconds_ago)} · `
-            + `GPU ${o.worker.gpu_free ? "libre" : `occupé${o.worker.gpu_reason ? ` (${o.worker.gpu_reason})` : ""}`}`
-            + (o.worker.gpu_vendor ? ` · contrôle ${o.worker.gpu_vendor}${o.worker.gpu_card ? `, carte ${o.worker.gpu_card}` : ""}` : ""))
-        : el("p", { class: "muted" }, "Aucun worker ne s'est encore présenté."),
-      el("p", { class: "small muted" }, `Jobs en attente : ${o.jobs.pending} · en cours : ${o.jobs.leased} · échoués : ${o.jobs.failed}`)),
-    el("div", { class: "panel" }, el("h2", {}, "Anki"),
-      anki.configured
-        ? el("p", {}, anki.last_sync_at ? `Dernière synchro ${ago(o.now - anki.last_sync_at)} : ${anki.last_error || anki.last_result}` : "Pas encore synchronisé.")
-        : el("p", { class: "muted" }, "Synchro non configurée (ANKI_SYNC_ENDPOINT…)."),
-      sync),
-    el("div", { class: "panel" }, el("h2", {}, "Profils"),
-      el("ul", {}, profiles.map((p) => el("li", {}, el("b", {}, p.name), ` — ${p.description || ""} (paquet ${p.deck}, ${p.language}, ${p.strategy})`)))),
-    el("div", { class: "panel" }, el("button", { onclick: async () => {
-      await api("POST", "/auth/logout", {}).catch(() => {});
-      location.href = "/login";
-    } }, "Se déconnecter")));
-}
-
-// --- start ----------------------------------------------------------------------------------
+// --- start ----------------------------------------------------------------------------------------
 
 window.addEventListener("hashchange", route);
 route();
+setInterval(() => { if (!document.hidden) refreshStatus(); }, 20000);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 
 // --- settings ------------------------------------------------------------------------------
