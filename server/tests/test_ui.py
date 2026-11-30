@@ -150,6 +150,10 @@ def test_upload_generate_and_review(page, live, tmp_path):
     login(page)
     upload_and_generate(page, live, tmp_path, "UI", "carrier ops.pdf")
     expect(page.locator(".doc-side .eyebrow")).to_have_text("À relire")
+    page.click("button[aria-label='Renommer le document']")
+    page.fill("#doc-title", "Appontage")
+    page.keyboard.press("Enter")
+    expect(page.locator(".doc-title")).to_have_text("Appontage")
 
     # review screen
     page.click("button:has-text('Relire 4 cartes')")

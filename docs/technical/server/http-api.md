@@ -42,6 +42,7 @@ Error bodies are `{"detail": "…"}`; many messages are in French because the UI
 | GET | `/api/documents/{id}` | `DocumentDetail` (+ `page_info[]`) |
 | GET | `/api/documents/{id}/chunks` | chunks with an estimated `tokens` |
 | POST | `/api/documents/{id}/reextract` | `{"target_tokens"?}`; 409 while extracting, once purged, or once drafts exist |
+| PATCH | `/api/documents/{id}` | `{"title"}` (1–200 chars, spaces normalized): the displayed name; cards already generated keep their source field and `src::` tag |
 | DELETE | `/api/documents/{id}` | 204; 409 while extracting or once drafts exist; deletes the PDF file |
 
 `DocumentOut`: `id, filename, title, status, error, pages, size_bytes, chunk_target_tokens, created_at,

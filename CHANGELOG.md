@@ -16,6 +16,7 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 - **Worker**: no more 30 s pause between jobs when the GPU still looks busy from the previous answer.
 
 ### Added
+- Documents can be renamed (the displayed name; the PDF file name is kept).
 - **New interface** ("fiches"): documents as cards with their stage and one main action, a document page with
   steps and sections (cards, generation, text, advanced), review document by document with swipe gestures on phones,
   worker and Anki status pills instead of the status page, automatic dark theme, fonts served by the app.

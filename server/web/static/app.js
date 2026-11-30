@@ -313,10 +313,32 @@ function docFiche(c) {
   const meta = [c.doc.pages ? plural(c.doc.pages, "page", "pages") : null, c.doc.filename !== c.title ? c.doc.filename : null].filter(Boolean).join(" · ");
   return fiche(stage.band,
     el("span", { class: "eyebrow" }, stage.label),
-    el("h1", { class: "doc-title" }, c.title),
+    titleEditor(c),
     meta ? el("p", { class: "small muted" }, meta) : null,
     c.doc.error ? el("p", { class: "warn small" }, c.doc.error) : null,
     list, ...actions);
+}
+
+// The displayed name, editable in place (the PDF file name stays as it is).
+function titleEditor(c) {
+  const show = () => el("div", { class: "row title-row" }, el("h1", { class: "doc-title" }, c.title),
+    el("button", { type: "button", class: "link small", "aria-label": "Renommer le document", onclick: () => wrap.replaceChildren(form()) }, "Renommer"));
+  const form = () => {
+    const input = el("input", { id: "doc-title", value: c.title, maxlength: 200, "aria-label": "Nom du document" });
+    const f = el("form", { class: "row" }, input,
+      el("button", { type: "submit", class: "small primary" }, "Enregistrer"),
+      el("button", { type: "button", class: "small quiet", onclick: () => wrap.replaceChildren(show()) }, "Annuler"));
+    f.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try { await patch(`/documents/${c.id}`, { title: input.value }); toast("Document renommé."); route(); }
+      catch (err) { toast(err.message, "error"); }
+    });
+    f.addEventListener("keydown", (e) => { if (e.key === "Escape") wrap.replaceChildren(show()); });
+    setTimeout(() => { input.focus(); input.select(); });
+    return f;
+  };
+  const wrap = el("div", {}, show());
+  return wrap;
 }
 
 function sendButton(c, primary) {

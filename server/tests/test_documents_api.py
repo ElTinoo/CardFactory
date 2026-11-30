@@ -160,3 +160,13 @@ def test_purge_fields_and_reextract_refused(auth_client, db):
     assert (data["purge_after"], data["purged_at"]) == (100, 200)
     r = auth_client.post(f"/api/documents/{doc['id']}/reextract", json={})
     assert r.status_code == 409 and "purgé" in r.json()["detail"]
+
+
+def test_rename(auth_client):
+    doc = upload(auth_client, pdf_bytes("R")).json()
+    r = auth_client.patch(f"/api/documents/{doc['id']}", json={"title": "  Mon   cours  "})
+    assert r.status_code == 200 and r.json()["title"] == "Mon cours"
+    assert auth_client.get("/api/documents").json()[0]["title"] == "Mon cours"
+    assert auth_client.patch(f"/api/documents/{doc['id']}", json={"title": "   "}).status_code == 422
+    assert auth_client.patch(f"/api/documents/{doc['id']}", json={"title": ""}).status_code == 422
+    assert auth_client.patch("/api/documents/999", json={"title": "x"}).status_code == 404

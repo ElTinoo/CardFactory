@@ -70,6 +70,10 @@ class ChunkOut(BaseModel):
     text: str
 
 
+class RenameBody(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+
+
 class ReextractBody(BaseModel):
     target_tokens: int | None = Field(default=None, ge=200, le=100_000)
 
@@ -203,6 +207,17 @@ def reextract(doc_id: int, body: ReextractBody, request: Request, conn: Conn) ->
         raise HTTPException(409, "cards were already generated from this document")
     documents.requeue(conn, doc_id, body.target_tokens)
     request.app.state.extractor.wake()
+    return DocumentOut(**_doc_out(documents.get(conn, doc_id)))
+
+
+@protected.patch("/documents/{doc_id}", tags=["documents"])
+def rename_document(doc_id: int, body: RenameBody, conn: Conn) -> DocumentOut:
+    """The name shown in the UI. Cards already generated keep their source field and src:: tag."""
+    _get_or_404(conn, doc_id)
+    title = " ".join(body.title.split())
+    if not title:
+        raise HTTPException(422, "le nom ne peut pas être vide")
+    conn.execute("UPDATE documents SET title = ? WHERE id = ?", (title, doc_id))
     return DocumentOut(**_doc_out(documents.get(conn, doc_id)))
 
 
