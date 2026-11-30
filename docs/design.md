@@ -62,7 +62,7 @@ Developed and evaluated with `qwen3.8:latest` (Ollama):
 Consequences:
 - **One model** for reading images (OCR, diagrams) and for generation: no model switching.
 - **Always set the context size explicitly** (`num_ctx` of the neutral request, `options.num_ctx` for Ollama): Ollama's default is far smaller than what the model supports. Start around 32k, then measure VRAM.
-- Embeddings (duplicates, v0.2): `qwen3-embedding:4b`.
+- Embeddings (duplicates, v0.3): `qwen3-embedding:4b`.
 - Model defaults: temperature 1, top_k 20, top_p 0.95. They are **overridden per stage** (see §7).
 
 ## 5. Database (SQLite)
@@ -150,7 +150,7 @@ Implementation details (`server/app/queue.py`):
   4. headings are short lines larger than the body text (×1.15), or numbered and bold; never a table row or a link. The level comes from the numbering (`4.2.1` → 3), otherwise from a slide title repeated at the top of the page (level 1, for PowerPoint exports), otherwise from the size; 3 levels at most;
   5. paragraphs are rebuilt from the vertical gap (many PDFs put each line in its own block); cells of a table row are joined with "|"; a lone "1." or bullet is attached to the next line;
   6. sections are grouped into chunks of about `CHUNK_TARGET_TOKENS` (1 500 by default, at 4 characters per token), without splitting a paragraph or mixing two level-1 sections; a section too long is split between two sentences; a tiny chunk is merged with its neighbour. Each document can have its own target (`POST /api/documents/{id}/reextract`).
-- `document_pages` keeps, per page, the number of characters and images, and flags `needs_ocr` pages with images but no text (read in v0.2).
+- `document_pages` keeps, per page, the number of characters and images, and flags `needs_ocr` pages with images but no text (read in v0.3).
 - **Known limits**: on a two-column slide, the file order interleaves the columns (the content stays in the same chunk, the heading path may be approximate); a bold, larger numbered list item may pass for a heading; images and diagrams are ignored in v0.1.
 - **Calibration**: `python -m app.cli extract file.pdf [--target-tokens N]`; regression checks on real documents live in `eval/local/` with the documents (never versioned: copyright), run with `pytest -c pyproject.toml --rootdir . -m eval ../eval/local`.
 3. **Generation** → JSON constrained by a schema built from the real fields of each note type. Two strategies, compared below.
@@ -161,7 +161,7 @@ Implementation details (`server/app/queue.py`):
    - thinking on for extraction and verification, off for writing;
    - low temperature (0.2 to 0.4) for extraction and verification.
 
-Card type rules (v0.2): definition or list → Cloze; term ↔ meaning → Basic (and reversed); diagram → Image Occlusion (v0.3).
+Card type rules (v0.3): definition or list → Cloze; term ↔ meaning → Basic (and reversed); diagram → Image Occlusion (v0.4).
 
 **Generation** (`server/app/pipeline/generation.py`, `server/app/profiles.py`):
 - **Profiles** (`profiles/*.yaml`, loaded into the database at startup, `PROFILES_DIR`): deck, language, **`goal`** (who learns and why: the selection criterion), strategy, note types, `source_field` (filled by the app), tags, `min_importance` (3), `max_cards_per_chunk` (25), temperature, instructions and examples. A profile's examples must not come from the evaluated documents.
@@ -219,7 +219,7 @@ Card type rules (v0.2): definition or list → Cloze; term ↔ meaning → Basic
 - `cf_session` cookie: `HttpOnly`, `Secure`, `SameSite=Lax`. Write requests whose `Origin` header does not match the host are refused (403).
 - **Deny by default**: a middleware refuses any `/api/*` request without a session, before routing, except login, logout and the worker API (which has its own token).
 - **Attempts limited globally** (not per IP: behind a VPN every device may share one address): after 5 failures in 15 min, a 1 min block, then 2, 4… up to 15 min. In-memory counter; open sessions are not affected.
-- To revisit: Android sharing (Web Share Target, a POST) may require adjusting `SameSite` in v0.2. Behind a proxy, uvicorn runs with `--proxy-headers` and `--forwarded-allow-ips`.
+- To revisit: Android sharing (Web Share Target, a POST) may require adjusting `SameSite` in v0.3. Behind a proxy, uvicorn runs with `--proxy-headers` and `--forwarded-allow-ips`.
 
 ## 7 ter. UI and review (PWA)
 
@@ -231,7 +231,7 @@ Card type rules (v0.2): definition or list → Cloze; term ↔ meaning → Basic
 - **PWA**: manifest, icons and service worker (`/sw.js`). It caches only the UI, never API responses. Offline, the app says so instead of showing stale data. Installing on a phone requires HTTPS (or `localhost` in development).
 - **Card-by-card review**: highlighted Cloze deletions, one line per list item, importance, source excerpt with the "excerpt not found" warning, full chunk text with the excerpt highlighted. Keep, Edit, Reject and Undo actions; keyboard `G`/`→`, `M`, `R`/`←`, `U`. On the document page, a selection allows bulk accept or reject, but there is no "accept all" button.
 - **API**: `PATCH /api/drafts/{id}` (`accept`, `reject`, `edit`, `reset`), `POST /api/drafts/bulk`, `GET /api/documents/{id}/review`, `GET /api/overview` ("waiting for the worker, last seen N h ago" banner).
-- **An edited card** goes through the same validation rules as generation, and **its original version is kept** (`card_drafts.original_fields_json`, migration 0005): the raw material for "examples drawn from edited reviews" (v0.3). A card already added to Anki can no longer be edited.
+- **An edited card** goes through the same validation rules as generation, and **its original version is kept** (`card_drafts.original_fields_json`, migration 0005): the raw material for "examples drawn from edited reviews" (v0.4). A card already added to Anki can no longer be edited.
 - **Document statuses**: `in_review` ⇄ `validated`. It is validated when no card awaits review and no chunk has failed; a failed chunk needs a retry, not a validation.
 - **Display safety**: card text comes from the LLM, it is untrusted data. It is always inserted as text, never as HTML. The server sends a strict content policy (`script-src 'self'`, no inline script, `frame-ancestors 'none'`), `X-Content-Type-Options` and `Referrer-Policy`. A UI test checks that a booby-trapped card (`<img onerror>`) is displayed as text without running.
 - **UI tests**: Playwright + Chromium (development dependency only), against a real server and a fake worker. They cover login, upload, generation, keyboard review, an edit refused then accepted, bulk actions and the status page. They fail on any JavaScript error.
@@ -256,7 +256,7 @@ Card type rules (v0.2): definition or list → Cloze; term ↔ meaning → Basic
 - **Pitfall 1**: Anki sends local changes only if the collection's modification time is **later** than the last sync. An addition made in the same millisecond as a sync (sync → add → sync) was not sent. The bridge therefore waits until the clock has passed the last sync before each operation. A test checks it, and fails if the wait is removed.
 - **Pitfall 2**: Anki skips a sync when the app and the server have the **same modification time, to the second**, without even comparing schemas. A local note may then stay unsent while the sync says "nothing to do". A note is therefore marked `synced` only if Anki really sent it (`usn ≥ 0` in the collection), not merely because it is present. The stale state heals at the next change: the sync then sees the schema difference, downloads, and the `added_local` cards are re-added.
 - **Pitfall 3**: `add_note()` **does not refuse** a `guid` that already exists. It creates a duplicate. Duplicate-free re-adding therefore relies on `find_note_by_guid()` (an SQL query, since the `guid:` search does not work), called before each addition.
-- **Reading**: decks and note types (id, name, standard or Cloze, fields, sort field), cached after each sync (`GET /api/anki/decks`, `/api/anki/notetypes`). **Image Occlusion presents itself as a Cloze type** (stock kind 6): it is refused until v0.3.
+- **Reading**: decks and note types (id, name, standard or Cloze, fields, sort field), cached after each sync (`GET /api/anki/decks`, `/api/anki/notetypes`). **Image Occlusion presents itself as a Cloze type** (stock kind 6): it is refused until v0.4.
 - **When**: at startup (in the background, which downloads the copy the first time), on demand (`POST /api/anki/sync`, `python -m app.cli anki-sync`), and during insertion. No periodic sync. `anki-reset` deletes the copy and downloads it again.
 - **Media**: not synced by the app, which only adds text. To revisit for Image Occlusion.
 - **Guard rail**: a test scans `server/app/` and fails if it finds `upload=True`, a note type modification (`models.add`, `update_dict`, `add_field`…) or `mod_schema`.
@@ -339,19 +339,21 @@ License: **AGPL-3.0**, the same as Anki, whose library is used.
 7. Insertion through the `anki` library, then sync to the `sync` service
 8. Container image and Compose stack, nightly backup, restore procedure (rehearsed with Podman)
 
-**Towards a first public release**
-- GPU check for NVIDIA (`nvidia-smi`), or disabled cleanly
-- `direct` mode (the server calls an LLM engine itself) and an OpenAI-compatible adapter (llama.cpp, vLLM, LM Studio)
+**v0.2.0, usable by others** (in progress)
+- Continuous integration (tests, including the sync server and the browser, and the image)
+- GPU check for NVIDIA (`nvidia-smi`) and automatic choice of the vendor, or disabled cleanly
+- OpenAI-compatible engines (llama.cpp, vLLM, LM Studio)
+- `direct` mode: the server calls an LLM engine itself, no worker needed
 - **`.apkg` export**: usable without a self-hosted sync server (AnkiWeb users import the file)
-- Continuous integration (tests, including the sync server and the browser), versioned releases, published image
-- UI translation (English)
 
-**v0.2**
+**Later, not scheduled**: a published image (GHCR), UI translation (English).
+
+**v0.3**
 - Photos and scanned pages → OCR by the vision model
 - Multi-pass generation and automatic card type choice
 - Profile management in the UI, duplicate detection (embeddings), Android sharing in the PWA
 
-**v0.3 and beyond**
+**v0.4 and beyond**
 - Image Occlusion
 - Examples drawn from edited reviews
 - Automated test set (`eval/`)

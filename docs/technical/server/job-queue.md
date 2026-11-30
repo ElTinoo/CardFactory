@@ -51,4 +51,4 @@ SQLite's `busy_timeout` (5 s) absorbs contention. Index `jobs_queue (status, kin
 - An attempt counts at lease time, so an expired lease costs an attempt.
 - `LEASE_MAX=1` on the worker re-checks the GPU before each job; a larger batch leases several jobs whose leases
   run concurrently.
-- `ocr` is accepted by the queue but nothing creates it yet (v0.2); `embed` is refused.
+- `ocr` is accepted by the queue but nothing creates it yet (v0.3); `embed` is refused.

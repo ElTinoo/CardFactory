@@ -138,7 +138,7 @@ def resolve_note_types(spec: ProfileSpec, available: list[NoteType]) -> list[Not
     for name in spec.note_types:
         nt = find_note_type(name, available)
         if nt.image_occlusion:
-            raise ProfileError(f"« {name} » est un type Image Occlusion, pas encore pris en charge (v0.3)")
+            raise ProfileError(f"« {name} » est un type Image Occlusion, pas encore pris en charge (v0.4)")
         fields = [f for f in nt.fields if f != spec.source_field]
         if not fields:
             raise ProfileError(f"type de note « {nt.name} » sans champ à remplir")

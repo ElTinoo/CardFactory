@@ -38,7 +38,7 @@ leaves its row, since documents reference it).
 1. exact name wins;
 2. else `Basic` / `Cloze` are **stock aliases** (`STOCK_ALIASES`): the unique note type whose `originalStockKind`
    is 1 / 5 — so "Basique" and "Texte à trous" in a French Anki. Several candidates → error asking for the exact name;
-3. Image Occlusion (stock kind 6) is refused (v0.3);
+3. Image Occlusion (stock kind 6) is refused (v0.4);
 4. `source_field` is removed from the fields given to the LLM; a type left with no field is refused.
 
 Errors are `ProfileError` with a UI-ready (French) message; generation turns them into 409.

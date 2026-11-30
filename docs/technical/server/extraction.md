@@ -60,7 +60,7 @@ Pipeline, page by page then document-wide:
    the file name.
 
 Images and diagrams are ignored in v0.1 (pages flagged `needs_ocr`
-await v0.2).
+await v0.3).
 
 ## Calibrating
 `python -m app.cli extract file.pdf --target-tokens N` prints removed lines, excluded pages, headings and chunks

@@ -125,7 +125,7 @@ async function documentView(id) {
   const excluded = doc.page_info.filter((p) => p.excluded).map((p) => p.page_no);
   const ocr = doc.page_info.filter((p) => p.needs_ocr).map((p) => p.page_no);
   if (excluded.length) info.push(`pages écartées : ${excluded.join(", ")}`);
-  if (ocr.length) info.push(`à lire en OCR (v0.2) : ${ocr.join(", ")}`);
+  if (ocr.length) info.push(`à lire en OCR (v0.3) : ${ocr.join(", ")}`);
   if (doc.purged_at) info.push(`PDF d'origine purgé le ${new Date(doc.purged_at * 1000).toLocaleDateString("fr-FR")}`);
   else if (doc.purge_after) info.push(`PDF purgé après le ${new Date(doc.purge_after * 1000).toLocaleDateString("fr-FR")}`);
 

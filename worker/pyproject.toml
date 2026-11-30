@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cardfactory-worker"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "CardFactory worker : relaie vers le LLM local les requêtes préparées par le serveur"
 license = "AGPL-3.0-only"
 requires-python = ">=3.12"

@@ -90,7 +90,7 @@ def enqueue(
     if kind not in KINDS:
         raise InvalidJobRequest(f"unknown job kind: {kind!r}")
     if kind == "embed":
-        raise InvalidJobRequest("embed jobs are not supported yet (v0.2)")
+        raise InvalidJobRequest("embed jobs are not supported yet (v0.3)")
     if not model:
         raise InvalidJobRequest("model is required")
     if kind in STRUCTURED_KINDS and request.output_schema is None:

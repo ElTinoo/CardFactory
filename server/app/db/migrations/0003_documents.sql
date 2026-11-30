@@ -9,7 +9,7 @@ ALTER TABLE documents ADD COLUMN chunk_target_tokens INTEGER CHECK (chunk_target
 
 CREATE INDEX documents_status ON documents (status, id);
 
--- One row per page: what extraction found, and what still needs OCR (v0.2).
+-- One row per page: what extraction found, and what still needs OCR (v0.3).
 CREATE TABLE document_pages (
     document_id INTEGER NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
     page_no     INTEGER NOT NULL,
