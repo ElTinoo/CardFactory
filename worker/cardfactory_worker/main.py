@@ -22,6 +22,9 @@ log = logging.getLogger("cardfactory_worker")
 MAX_BACKOFF = 300.0
 # Delays between attempts to hand a finished result to the server.
 REPORT_DELAYS = (5, 15, 30, 60, 120)
+# Right after a job the engine itself keeps the GPU busy for a few seconds: re-check soon
+# rather than waiting a whole poll interval (at most this many quick checks, this far apart).
+QUICK_CHECKS, QUICK_CHECK_DELAY = 6, 5.0
 
 GpuCheck = Callable[[int], gpu.GpuState]
 
@@ -41,6 +44,7 @@ class Worker:
         self.gpu_check = gpu_check
         self.stop = stop or threading.Event()
         self._last_gpu_reason: str | None = None
+        self._quick_checks = 0
 
     # -- main loop ----------------------------------------------------------
 
@@ -71,16 +75,21 @@ class Worker:
         state = self.gpu_check(engine_vram)
         self._note_gpu(None if state.free else state.reason)
         self.server.heartbeat(version=__version__, gpu_free=state.free, models=models)
+        if not state.free and self._quick_checks > 0:
+            self._quick_checks -= 1
+            return min(QUICK_CHECK_DELAY, self.config.poll_interval)
         if not state.free or not models or self.stop.is_set():
             return self.config.poll_interval
 
         jobs = self.server.lease(models)
+        self._quick_checks = 0
         if not jobs:
             return self.config.poll_interval
         for job in jobs:
             if self.stop.is_set():
                 break  # remaining leases expire and are retried by the server
             self.process(job)
+        self._quick_checks = QUICK_CHECKS
         return 0.0
 
     # -- one job ------------------------------------------------------------

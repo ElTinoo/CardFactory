@@ -189,3 +189,23 @@ def test_stop_between_jobs_of_a_batch():
     engine.relay = relay
     w.run_once()
     assert [r[0] for r in server.results] == [1]
+
+
+def test_gpu_busy_right_after_a_job_is_rechecked_soon():
+    """The engine keeps the GPU busy for a moment after answering: no full poll interval lost."""
+    states = iter([FREE, BUSY, BUSY])
+    server = FakeServer(jobs=[job()])
+    w = Worker(CONFIG, server, FakeEngine(), lambda vram: next(states)(vram), stop=NoWaitEvent())
+    assert w.run_once() == 0.0  # the job
+    assert w.run_once() == main.QUICK_CHECK_DELAY  # busy right after: quick re-check
+    w._quick_checks = 0
+    assert w.run_once() == 30  # quick checks used up: back to the poll interval
+
+
+def test_quick_checks_are_limited():
+    server = FakeServer(jobs=[job()])
+    states = iter([FREE] + [BUSY] * (main.QUICK_CHECKS + 1))
+    w = Worker(CONFIG, server, FakeEngine(), lambda vram: next(states)(vram), stop=NoWaitEvent())
+    w.run_once()
+    delays = [w.run_once() for _ in range(main.QUICK_CHECKS + 1)]
+    assert delays == [main.QUICK_CHECK_DELAY] * main.QUICK_CHECKS + [30]

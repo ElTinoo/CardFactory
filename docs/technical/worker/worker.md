@@ -25,7 +25,9 @@ Install: [`worker/README.md`](../../../worker/README.md).
 1. Ask the engine for its models and loaded VRAM; unreachable → heartbeat `gpu_free=false, models=[]`, wait.
 2. GPU check (or "contrôle GPU désactivé" when `GPU_CHECK=off`); only **changes** of availability are logged.
 3. Heartbeat (version, `gpu_free`, models).
-4. GPU busy, no model, or stopping → wait `POLL_INTERVAL`.
+4. GPU busy, no model, or stopping → wait `POLL_INTERVAL`. **Right after a job** the engine itself keeps the GPU
+   busy for a few seconds: a busy GPU is then re-checked every `QUICK_CHECK_DELAY` (5 s), at most `QUICK_CHECKS` (6)
+   times, instead of losing a whole poll interval between two jobs.
 5. `lease(models)` (`max=LEASE_MAX`, `kinds=LEASE_KINDS`); nothing → wait; else process each job and poll again at once.
 
 `run()` repeats; server unreachable (`TransportError`, `ServerError`) → back-off doubling from `POLL_INTERVAL` up to

@@ -4,6 +4,19 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+### Fixed
+- **Anki: the app trusted a collection it had created itself.** With an empty sync server and an empty Anki profile,
+  Anki sees nothing to sync; the app then generated cards for its own default note types (English "Basic") instead
+  of the user's ("Basique"), and could not insert them. The copy is now trusted only once downloaded from a server
+  holding cards; the first sync forces that download, and a collection without cards is refused with a clear message.
+- **Anki: renamed or localized note types.** A card generated for "Basic" goes into the collection's unique note type
+  of the same stock kind ("Basique"), its fields mapped in order; cards added to the copy but never pushed are re-sent.
+- **Generation progress** is shown per chunk (progress bar, pass in progress, what waits and why: worker absent, GPU
+  busy), and only that panel refreshes: the cards list and its selection no longer jump every 4 seconds.
+- **Worker**: no more 30 s pause between jobs when the GPU still looks busy from the previous answer.
+
+### Added
+
 - Continuous integration (GitHub Actions): server tests on Python 3.12 and 3.14, including the real Anki sync
   server and the browser UI; worker tests; dependency lock check (`deploy/check_lock.py`); the test suite inside the
   image and a read-only, non-root smoke test of the runtime image.
