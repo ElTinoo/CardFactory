@@ -86,7 +86,7 @@ def _note_type(conn: sqlite3.Connection, draft: sqlite3.Row, available: list[Not
     raise ReviewError(f"type de note « {draft['note_type']} » inconnu", 422)
 
 
-def refresh_status(conn: sqlite3.Connection, doc_id: int, now: int) -> None:
+def refresh_status(conn: sqlite3.Connection, doc_id: int, now: int, purge_days: int = anki_export.PURGE_AFTER_DAYS) -> None:
     """in_review ⇄ validated, depending on whether cards still await review."""
     doc = documents.get(conn, doc_id)
     if doc is None or doc["status"] not in (documents.IN_REVIEW, documents.VALIDATED, documents.IN_ANKI):
@@ -95,7 +95,7 @@ def refresh_status(conn: sqlite3.Connection, doc_id: int, now: int) -> None:
     if new != doc["status"]:
         conn.execute("UPDATE documents SET status = ? WHERE id = ?", (new, doc_id))
     # Back to in_anki when every kept card is already there (e.g. a rejected card rejected again).
-    anki_export.refresh_status(conn, doc_id, now)
+    anki_export.refresh_status(conn, doc_id, now, purge_days)
 
 
 def apply(
@@ -107,6 +107,7 @@ def apply(
     fields: dict[str, str] | None = None,
     tags: str | None = None,
     available: list[NoteType] | None = None,
+    purge_days: int = anki_export.PURGE_AFTER_DAYS,
 ) -> dict[str, Any]:
     draft = get(conn, draft_id)
     if draft is None:
@@ -150,18 +151,19 @@ def apply(
             draft_id,
         ),
     )
-    refresh_status(conn, draft["document_id"], now)
+    refresh_status(conn, draft["document_id"], now, purge_days)
     return to_dict(get(conn, draft_id))
 
 
-def bulk(conn: sqlite3.Connection, ids: list[int], action: Action, now: int) -> int:
+def bulk(conn: sqlite3.Connection, ids: list[int], action: Action, now: int,
+         purge_days: int = anki_export.PURGE_AFTER_DAYS) -> int:
     """Accept or reject several cards at once (no edit in bulk)."""
     if action not in ("accept", "reject", "reset"):
         raise ReviewError("action non permise en lot", 422)
     done = 0
     for draft_id in dict.fromkeys(ids):
         try:
-            apply(conn, draft_id, action, now)
+            apply(conn, draft_id, action, now, purge_days=purge_days)
             done += 1
         except ReviewError as exc:
             if exc.status == 404:

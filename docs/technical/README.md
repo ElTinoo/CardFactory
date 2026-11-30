@@ -35,6 +35,7 @@ and points to the source files. Keep it up to date with the code: see [Maintaini
 | [Anki export](server/anki-export.md) | GUIDs, sending cards, sync hooks |
 | [Web UI](server/web-ui.md) | the PWA: views, API client, service worker |
 | [Operations](server/operations.md) | backup, selfcheck, purge, logging |
+| [Settings page](server/settings.md) | runtime settings: UI overrides of the environment |
 | [CLI](server/cli.md) | `python -m app.cli` commands |
 | [Evaluation](server/evaluation.md) | blind comparison of strategies |
 

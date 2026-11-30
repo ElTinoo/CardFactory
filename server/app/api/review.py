@@ -44,15 +44,17 @@ def review_draft(draft_id: int, body: ReviewBody, request: Request, conn: Conn, 
         return review.apply(
             conn, draft_id, body.action, clock(), fields=body.fields, tags=body.tags,
             available=request.app.state.anki.snapshot().notetypes,
+            purge_days=request.app.state.settings.purge_after_days,
         )
     except review.ReviewError as exc:
         _raise(exc)
 
 
 @protected.post("/drafts/bulk", tags=["review"])
-def review_bulk(body: BulkBody, conn: Conn, clock: Now) -> dict:
+def review_bulk(body: BulkBody, request: Request, conn: Conn, clock: Now) -> dict:
     try:
-        return {"updated": review.bulk(conn, body.ids, body.action, clock())}
+        return {"updated": review.bulk(conn, body.ids, body.action, clock(),
+                                       purge_days=request.app.state.settings.purge_after_days)}
     except review.ReviewError as exc:
         _raise(exc)
 

@@ -46,6 +46,8 @@ class Settings(BaseSettings):
     # The extraction runs in a child process: memory (0 = no limit) and time limits.
     extract_max_memory_mb: int = Field(default=1024, ge=0)
     extract_timeout: int = Field(default=300, gt=0)
+    # Original PDFs are deleted this long after their cards reached Anki (docs/design.md §9).
+    purge_after_days: int = Field(default=30, ge=1, le=3650)
     # Background extraction thread (disabled in some tests to drive it by hand).
     extractor_enabled: bool = True
     # Hourly maintenance thread (purge of original PDFs, docs/design.md §9).
@@ -65,11 +67,21 @@ class Settings(BaseSettings):
     generation_max_tokens: int = Field(default=4096, gt=0)  # passes without thinking
     generation_think_max_tokens: int = Field(default=8192, gt=0)  # thinking counts as output
     profiles_dir: Path = Path(__file__).resolve().parents[2] / "profiles"
+    # Profile preselected in the UI (its name); None: the first one.
+    default_profile: str | None = Field(default=None, max_length=64)
     # Development tools only (generate-preview, eval-run): they call the engine directly.
     ollama_url: str = "http://127.0.0.1:11434"
 
     # Engine the worker relays to; leased requests are translated for it.
     worker_engine: Literal["ollama"] = "ollama"
+
+    # Worker settings sent with each heartbeat answer (None: the worker's own default).
+    # A value pinned in the worker's worker.env wins (docs/design.md §6).
+    worker_gpu_check: Literal["auto", "amd", "nvidia", "off"] | None = None
+    worker_gpu_card: str | None = Field(default=None, max_length=50)
+    worker_min_free_vram_mb: int | None = Field(default=None, ge=0, le=1_000_000)
+    worker_max_gpu_use: int | None = Field(default=None, ge=0, le=100)
+    worker_poll_interval: int | None = Field(default=None, ge=5, le=3600)
 
     # Job queue rules (docs/design.md §6).
     lease_seconds: int = Field(default=600, gt=0)

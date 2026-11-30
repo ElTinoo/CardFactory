@@ -152,7 +152,7 @@ def _drafts_to_send(conn: sqlite3.Connection, doc_id: int) -> list[sqlite3.Row]:
     ).fetchall()
 
 
-def refresh_status(conn: sqlite3.Connection, doc_id: int, now: int) -> None:
+def refresh_status(conn: sqlite3.Connection, doc_id: int, now: int, purge_days: int = PURGE_AFTER_DAYS) -> None:
     """validated → in_anki once every kept card is synced; the original PDF may then be purged later."""
     doc = documents.get(conn, doc_id)
     if doc is None or doc["status"] != documents.VALIDATED:
@@ -170,7 +170,7 @@ def refresh_status(conn: sqlite3.Connection, doc_id: int, now: int) -> None:
     if kept and not waiting:
         conn.execute(
             "UPDATE documents SET status = ?, purge_after = ? WHERE id = ?",
-            (documents.IN_ANKI, now + PURGE_AFTER_DAYS * 86400, doc_id),
+            (documents.IN_ANKI, now + purge_days * 86400, doc_id),
         )
 
 
@@ -209,7 +209,7 @@ def send_document(conn: sqlite3.Connection, bridge: AnkiBridge, doc_id: int, now
                 result.already_present += 1
 
     _, result.second_sync_error = bridge.between_syncs(action, wait=wait)
-    refresh_status(conn, doc_id, now)
+    refresh_status(conn, doc_id, now, bridge.settings.purge_after_days)
     log.info("document %d sent to Anki: %d added, %d already there, %d errors",
              doc_id, result.added, result.already_present, len(result.errors))
     return result
@@ -221,7 +221,7 @@ def pushed(col: Collection, guid: str) -> bool:
     return usn is not None and usn >= 0
 
 
-def mark_synced(conn: sqlite3.Connection, col: Collection, now: int) -> int:
+def mark_synced(conn: sqlite3.Connection, col: Collection, now: int, purge_days: int = PURGE_AFTER_DAYS) -> int:
     """After a sync, the local additions that really reached the server become `synced`.
 
     A sync can report no changes while a local note is still pending: Anki skips the sync
@@ -234,7 +234,7 @@ def mark_synced(conn: sqlite3.Connection, col: Collection, now: int) -> int:
     for r in done:
         conn.execute("UPDATE card_drafts SET anki_state = 'synced' WHERE id = ?", (r["id"],))
     for doc_id in {r["document_id"] for r in done}:
-        refresh_status(conn, doc_id, now)
+        refresh_status(conn, doc_id, now, purge_days)
     return len(done)
 
 
@@ -269,4 +269,6 @@ def install_hooks(bridge: AnkiBridge, settings: Settings, clock: Callable[[], in
         return hook
 
     bridge.after_full_download.append(with_conn(readd_missing))
-    bridge.after_sync.append(with_conn(lambda conn, col: mark_synced(conn, col, clock())))
+    # bridge.settings is the configuration in force (main.apply_settings keeps it current)
+    bridge.after_sync.append(with_conn(lambda conn, col: mark_synced(conn, col, clock(),
+                                                                     bridge.settings.purge_after_days)))

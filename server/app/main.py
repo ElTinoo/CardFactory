@@ -10,12 +10,13 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from app import anki_export
+from app import anki_export, runtime_settings
 from app.anki_bridge import AnkiBridge
 from app.api import anki as _anki_routes  # noqa: F401  (registers its routes on `protected`)
 from app.api import documents as _documents_routes  # noqa: F401
 from app.api import generation as _generation_routes  # noqa: F401
 from app.api import review as _review_routes  # noqa: F401
+from app.api import settings as _settings_routes  # noqa: F401
 from app.api import is_public, protected
 from app.api.auth import public as auth_router
 from app.auth import sessions
@@ -32,6 +33,7 @@ from app.worker_api.routes import router as worker_router
 
 log = logging.getLogger("cardfactory")
 
+APP_VERSION = "0.1.0"
 WEB_DIR = Path(__file__).resolve().parents[1] / "web"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 DOCS_PATHS = ("/docs", "/redoc")
@@ -40,6 +42,16 @@ CSP = (
     "manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; "
     "frame-ancestors 'none'"
 )
+
+
+def apply_settings(app: FastAPI, overrides: dict) -> Settings:
+    """Put the configuration in force (environment + UI overrides) everywhere it is read."""
+    current = runtime_settings.effective(app.state.base_settings, overrides)
+    app.state.settings = current
+    app.state.extractor.settings = current
+    app.state.maintenance.settings = current
+    app.state.anki.settings = current
+    return current
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -52,8 +64,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             version = migrate(conn)
             loaded = load_profiles(conn, settings.profiles_dir)
+            overrides = runtime_settings.load(conn)
         finally:
             conn.close()
+        apply_settings(app, overrides)
+        if overrides:
+            log.info("settings changed from the UI: %s", ", ".join(sorted(overrides)))
         log.info("profiles loaded from %s: %s", settings.profiles_dir, ", ".join(loaded) or "none")
         log.info("database ready at %s (schema v%d)", settings.app_db_path, version)
         if not settings.worker_token_value():
@@ -75,7 +91,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.maintenance.stop()
             app.state.anki.close()
 
-    app = FastAPI(title="CardFactory", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="CardFactory", version=APP_VERSION, lifespan=lifespan)
+    app.state.base_settings = settings  # the environment; app.state.settings adds the UI overrides
     app.state.settings = settings
     app.state.clock = unix_now
     app.state.login_throttle = LoginThrottle()
@@ -87,7 +104,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def _has_session(token: str | None) -> bool:
         conn = connect(settings.app_db_path, settings.app_db_journal_mode)
         try:
-            return sessions.lookup(conn, token, session_policy(settings), app.state.clock()) is not None
+            return sessions.lookup(conn, token, session_policy(app.state.settings), app.state.clock()) is not None
         finally:
             conn.close()
 
@@ -149,12 +166,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         token = request.cookies.get(sessions.COOKIE_NAME)
         now = clock()
         expires_at = (
-            sessions.lookup(conn, token, session_policy(settings), now) if settings.password_hash_value() else None
+            sessions.lookup(conn, token, session_policy(app.state.settings), now) if settings.password_hash_value() else None
         )
         if expires_at is None:
             return RedirectResponse("/login", status_code=303)
         response = FileResponse(WEB_DIR / "index.html", headers={"Cache-Control": "no-cache"})
-        set_session_cookie(response, settings, token, expires_at, now)
+        set_session_cookie(response, app.state.settings, token, expires_at, now)
         return response
 
     # The PWA shell: public files without data (the API stays behind the session).

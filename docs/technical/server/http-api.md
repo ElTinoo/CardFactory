@@ -73,6 +73,12 @@ chunk_count, ocr_pages, drafts_total, drafts_to_review, purge_after, purged_at`.
 | GET | `/api/anki/decks`, `/api/anki/notetypes` | snapshot of the last sync |
 | POST | `/api/documents/{id}/send-to-anki` | `{added, already_present, errors[], second_sync_error, status}`; 503/404/409/502 |
 
+## Settings — `api/settings.py`
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/api/settings` | editable settings with value, default, origin; worker pins; read-only info (never secret values) |
+| PUT | `/api/settings` | `{key: value | null}`, all or nothing (422) — see [Settings page](settings.md) |
+
 ## Worker API — `worker_api/routes.py`
 | Method | Path | Body | Result |
 |---|---|---|---|

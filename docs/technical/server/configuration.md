@@ -12,6 +12,9 @@ updated: 2026-11-30
 Unknown variables are ignored (`extra="ignore"`). Secrets are `SecretStr`: they never appear in a `repr` or a log;
 read them through `worker_token_value()`, `password_hash_value()`, `anki_sync_password_value()`.
 
+Some settings can also be changed from the UI: see [Settings page](settings.md) (the environment then only gives
+their default).
+
 Defaults target development (`./data` relative to the working directory, i.e. `server/data/`).
 The container values are in [`.env.example`](../../../.env.example).
 
@@ -52,6 +55,7 @@ The bridge is "configured" only when all three of endpoint, user name and passwo
 | `CHUNK_TARGET_TOKENS` | 1500 | default chunk size (200–100 000); per document via `reextract` |
 | `EXTRACT_MAX_MEMORY_MB` | 1024 | `RLIMIT_AS` of the extraction child (0 = none); 300 in `.env.example` |
 | `EXTRACT_TIMEOUT` | 300 | seconds before the child is killed |
+| `PURGE_AFTER_DAYS` | 30 | original PDFs deleted this long after their cards reached Anki |
 | `EXTRACTOR_ENABLED` | true | the background extraction thread (off in some tests) |
 | `MAINTENANCE_ENABLED` | true | the hourly purge thread (off in tests) |
 
@@ -62,6 +66,8 @@ The bridge is "configured" only when all three of endpoint, user name and passwo
 | `GENERATION_MAX_CTX` | 32768 | upper bound of the computed `num_ctx` (≥ 4096) |
 | `GENERATION_MAX_TOKENS` | 4096 | output budget of passes without thinking (`cards`) |
 | `GENERATION_THINK_MAX_TOKENS` | 8192 | output budget with thinking (`single`, `facts`); reasoning counts |
+| `DEFAULT_PROFILE` | none | profile preselected in the UI |
+| `WORKER_GPU_CHECK`, `WORKER_GPU_CARD`, `WORKER_MIN_FREE_VRAM_MB`, `WORKER_MAX_GPU_USE`, `WORKER_POLL_INTERVAL` | none | worker settings sent with each heartbeat answer; a value pinned in the worker's `worker.env` wins |
 | `WORKER_ENGINE` | `ollama` | engine the leased requests are translated for |
 | `LEASE_SECONDS` | 600 | lease duration |
 | `MAX_ATTEMPTS` | 3 | attempts before `failed` |

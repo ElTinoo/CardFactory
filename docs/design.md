@@ -311,6 +311,7 @@ See `docs/restore.md`. In short:
 - **Measured memory (2026-11-29)**: app 82 MB idle and 94 MB at most while extracting a 98-page PDF; sync ~30 MB. `EXTRACT_MAX_MEMORY_MB=300` stops a malicious PDF before the kernel kills the container.
 - **Ports**: published on `127.0.0.1` by default. Behind a reverse proxy in Docker, `deploy/compose.proxy.example.yml` removes the ports and joins an external network. Limit the request body size in the proxy (`MAX_UPLOAD_MB`).
 - **Secrets** (`WORKER_TOKEN`, `APP_PASSWORD_HASH`, `SYNC_USER1`…) in a `.env` with mode `600`, **never in Git, the image or the logs**.
+- **Settings page**: the environment gives the defaults; a whitelist of settings (worker and GPU, generation, documents, queue, sessions) can be changed from the UI, stored in the `settings` table and applied at once. Secrets, paths and the Anki account stay in `.env` (shown read-only, secrets as present or absent only).
 - **Updates**: back up, check the compatibility between the sync server and the Anki clients when the `anki` version changes, rebuild, `selfcheck`.
 
 Full procedure: `docs/deployment.md`.

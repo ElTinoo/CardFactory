@@ -38,8 +38,9 @@ generation start.
 | 6 | `0006_anki_export.sql` | `app_meta`, `card_drafts.anki_note_id`, index on `anki_state` |
 | 7 | `0007_purge.sql` | `documents.purged_at` |
 | 8 | `0008_worker_gpu.sql` | `worker_status.gpu_vendor/gpu_card/gpu_reason` |
+| 9 | `0009_settings.sql` | `settings` (UI overrides), `worker_status.config_json` |
 
-## Schema (current, v8)
+## Schema (current, v9)
 All tables are `STRICT`. Timestamps are integer Unix seconds (UTC). JSON columns are `TEXT` with `json_valid()` checks.
 
 ```mermaid
@@ -63,6 +64,7 @@ erDiagram
 | `sessions` | `token_hash` PK (SHA-256), `created_at`, `last_seen`, `expires_at`, `user_agent` | |
 | `worker_status` | `worker_id` PK, `last_seen`, `version`, `gpu_free`, `models_json`, `gpu_vendor`, `gpu_card`, `gpu_reason` | upserted by heartbeats |
 | `app_meta` | `key` PK, `value` | `instance_id` (see [Anki export](anki-export.md)) |
+| `settings` | `key` PK, `value_json`, `updated_at` | UI overrides ([Settings page](settings.md)) |
 | `schema_version` | `version` PK, `name`, `applied_at` | migrations |
 
 `jobs.error` is also used for **informative notes** on successful jobs ("12 fait(s) retenu(s) sur 15",
