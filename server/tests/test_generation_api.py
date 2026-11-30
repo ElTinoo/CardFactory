@@ -5,7 +5,8 @@ from app.anki_bridge.bridge import Deck, Snapshot
 from app.config import Settings
 from app.main import create_app
 from tests.conftest import AUTH, PASSWORD
-from tests.gen_helpers import NOTE_TYPES, raw
+from app.anki_bridge.bridge import READY_MARKER
+from tests.gen_helpers import NOTE_TYPES, pretend_downloaded, raw
 from tests.pdf_factory import PageSpec, build, to_bytes
 
 PROFILE = """name: {name}
@@ -27,7 +28,7 @@ def app_client(settings, tmp_path, clock):
     s = Settings(**{**settings.model_dump(), "profiles_dir": pdir})
     with TestClient(create_app(s)) as c:
         c.app.state.clock = clock
-        c.app.state.anki._snapshot = Snapshot([Deck(1, "Default")], list(NOTE_TYPES))
+        pretend_downloaded(c.app.state.anki, Snapshot([Deck(1, "Default")], list(NOTE_TYPES)))
         assert c.post("/api/auth/login", json={"password": PASSWORD}).status_code == 204
         yield c
 
@@ -162,6 +163,11 @@ def test_refusals(app_client):
     app_client.app.state.anki._snapshot = Snapshot([], [])
     r = app_client.post(f"/api/documents/{other}/generate", json={"profile_id": one})
     assert r.status_code == 409 and "synchro" in r.json()["detail"]
+    # a copy that was never downloaded offers nothing, even with note types in it
+    app_client.app.state.anki._snapshot = Snapshot([], list(NOTE_TYPES))
+    (app_client.app.state.settings.app_collection_dir / READY_MARKER).unlink()
+    r = app_client.post(f"/api/documents/{other}/generate", json={"profile_id": one})
+    assert r.status_code == 409 and "téléchargée" in r.json()["detail"]
 
 
 def test_document_not_chunked(app_client):

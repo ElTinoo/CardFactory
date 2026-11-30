@@ -25,7 +25,7 @@ class GenerateBody(BaseModel):
 def _note_types(request: Request):
     available = request.app.state.anki.snapshot().notetypes
     if not available:
-        raise HTTPException(409, "aucune copie de la collection Anki : lancez d'abord une synchro")
+        raise HTTPException(409, "aucune copie de la collection Anki téléchargée : lancez d'abord une synchro (page État)")
     return available
 
 

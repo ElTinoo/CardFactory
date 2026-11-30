@@ -68,7 +68,7 @@ chunk_count, ocr_pages, drafts_total, drafts_to_review, purge_after, purged_at`.
 ## Anki — `api/anki.py`
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/anki/status` | `{configured, busy, last_sync_at, last_result, last_error, server_message}` |
+| GET | `/api/anki/status` | `{configured, ready, busy, last_sync_at, last_result, last_error, server_message}` |
 | POST | `/api/anki/sync` | `{"result": synced|full_download, "server_message"}`; 503 not configured, 409 busy, 502 sync error |
 | GET | `/api/anki/decks`, `/api/anki/notetypes` | snapshot of the last sync |
 | POST | `/api/documents/{id}/send-to-anki` | `{added, already_present, errors[], second_sync_error, status}`; 503/404/409/502 |

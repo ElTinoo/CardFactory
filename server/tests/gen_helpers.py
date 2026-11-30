@@ -47,3 +47,12 @@ def cloze(text, importance=4, excerpt="Aircraft enter the overhead pattern at 80
 
 def fact(text, importance=4, kind="rule", excerpt="A wave-off is mandatory when the deck is fouled."):
     return {"fact": text, "kind": kind, "importance": importance, "source_excerpt": excerpt}
+
+
+def pretend_downloaded(bridge, snapshot) -> None:
+    """Tests without a sync server: mark the copy as downloaded and inject its decks and note types."""
+    from app.anki_bridge.bridge import READY_MARKER
+
+    bridge.settings.app_collection_dir.mkdir(parents=True, exist_ok=True)
+    (bridge.settings.app_collection_dir / READY_MARKER).write_text("test")
+    bridge._snapshot = snapshot

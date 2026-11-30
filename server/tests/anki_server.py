@@ -28,6 +28,11 @@ class SyncServer:
         self.base = base
         self.port = free_port()
         self.endpoint = f"http://127.0.0.1:{self.port}/"
+        self.start()
+
+    def start(self):
+        """(Re)start the server on the same port and base directory."""
+        base = self.base
         base.mkdir(parents=True, exist_ok=True)
         env = {
             **os.environ,

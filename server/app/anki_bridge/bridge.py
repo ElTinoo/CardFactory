@@ -3,6 +3,8 @@
 Rules enforced here:
 - one operation on the collection at a time (a lock);
 - a full sync is always a download, never an upload; an empty server is refused;
+- the copy is trusted only once it came from a full download of a collection holding cards
+  (marker file next to it): until then, the first sync downloads, and nothing is read from it;
 - note types are only read, never created or changed;
 - the sync key (hkey) lives in memory only.
 The local copy is only a cache: the reference is the sync server.
@@ -27,10 +29,16 @@ from app.config import Settings
 log = logging.getLogger("cardfactory.anki")
 
 COLLECTION_FILE = "collection.anki2"
+# Written next to the copy after a successful full download: the copy is the server's, not a fresh local one.
+READY_MARKER = ".downloaded"
 IMAGE_OCCLUSION_KIND = 6
 EMPTY_SERVER = (
     "le serveur de synchro est vide : faites d'abord un envoi complet depuis Anki Desktop "
     "(Synchroniser → Envoyer vers AnkiWeb/le serveur), puis relancez la synchro"
+)
+NO_CARDS = (
+    "la collection du serveur de synchro ne contient aucune carte : depuis Anki Desktop, faites d'abord un envoi "
+    "complet (Synchroniser → Envoyer) d'une collection qui contient au moins une carte, puis relancez la synchro"
 )
 
 
@@ -152,6 +160,15 @@ class AnkiBridge:
     def path(self) -> Path:
         return self.settings.app_collection_dir / COLLECTION_FILE
 
+    @property
+    def _marker(self) -> Path:
+        return self.settings.app_collection_dir / READY_MARKER
+
+    @property
+    def ready(self) -> bool:
+        """The copy came from a full download of a collection with cards (never a fresh local collection)."""
+        return self._marker.exists()
+
     # -- locking ------------------------------------------------------------------------
 
     @contextmanager
@@ -195,6 +212,13 @@ class AnkiBridge:
             col.full_upload_or_download(auth=auth, server_usn=server_usn, upload=False)
         finally:
             col.reopen(after_full_sync=True)
+        if col.card_count() == 0:
+            # An empty collection is not a user's collection: its note types would be Anki's defaults
+            # (e.g. English "Basic" instead of the user's "Basique"), and cards made for them would not fit.
+            self._marker.unlink(missing_ok=True)
+            self._snapshot = Snapshot()
+            raise AnkiError(NO_CARDS)
+        self._marker.write_text(str(self.clock()), encoding="utf-8")
         if self.after_full_download:
             _wait_past_last_sync(col)  # changes in the same millisecond as the download would not be pushed
             added = sum(hook(col) or 0 for hook in self.after_full_download)
@@ -204,6 +228,13 @@ class AnkiBridge:
         return col
 
     def _sync_locked(self, col: Collection) -> SyncResult:
+        if not self.ready:
+            # Never trust a copy the app did not download: a fresh local collection and an empty server
+            # look "in sync" to Anki, which would let the app work on its own default note types.
+            log.info("no downloaded copy yet: downloading the collection from the server")
+            self._full_download(col, self._login(col), None)
+            self._snapshot = Snapshot(read_decks(col), read_notetypes(col))
+            return SyncResult("full_download")
         for attempt in (1, 2):
             auth = self._login(col)
             try:
@@ -312,7 +343,11 @@ class AnkiBridge:
     # -- reading ------------------------------------------------------------------------
 
     def snapshot(self) -> Snapshot:
-        """Decks and note types as of the last sync (read from the copy if never synced yet)."""
+        """Decks and note types as of the last sync (read from the copy if never synced yet).
+
+        Empty until the copy came from a full download: nothing is offered from a fresh local collection."""
+        if not self.ready:
+            return Snapshot()
         if not self._snapshot.notetypes and self.path.exists():
             try:
                 with self.session(wait=False) as col:
@@ -322,4 +357,4 @@ class AnkiBridge:
         return self._snapshot
 
     def status_dict(self) -> dict[str, Any]:
-        return {**self.status.__dict__, "configured": self.configured}
+        return {**self.status.__dict__, "configured": self.configured, "ready": self.ready}

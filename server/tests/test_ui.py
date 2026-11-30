@@ -16,7 +16,7 @@ from app.config import Settings
 from app.main import create_app
 from tests.anki_server import free_port
 from tests.conftest import AUTH, PASSWORD
-from tests.gen_helpers import NOTE_TYPES, raw
+from tests.gen_helpers import NOTE_TYPES, pretend_downloaded, raw
 from tests.pdf_factory import PageSpec, build, to_bytes
 
 playwright_api = pytest.importorskip("playwright.sync_api")
@@ -62,7 +62,7 @@ def live(settings, tmp_path):
     while not server.started:
         assert time.monotonic() < deadline
         time.sleep(0.05)
-    app.state.anki._snapshot = Snapshot([Deck(1, "Default")], list(NOTE_TYPES))
+    pretend_downloaded(app.state.anki, Snapshot([Deck(1, "Default")], list(NOTE_TYPES)))
     yield f"http://127.0.0.1:{port}"
     server.should_exit = True
     thread.join(5)

@@ -18,6 +18,11 @@ more device. The copy is a **cache**: the reference is the sync server. Reasons:
 3. **Note types are read, never written.** A test scans `server/app/` for `upload=True`, `models.add`,
    `update_dict`, `add_field`, `mod_schema`… and fails if it finds any.
 4. **The sync key (`hkey`) lives in memory only**; refused once → log in again; refused twice → error.
+5. **Only a downloaded copy is trusted.** `ready` is true once the marker `APP_COLLECTION_DIR/.downloaded` exists; it is
+   written by `_full_download` when the downloaded collection holds at least one card. Until then the first sync
+   **forces a full download**, `snapshot()` is empty (so generation is refused), and a collection without cards is
+   refused (`NO_CARDS`). Reason: a fresh local collection and an empty server look "in sync" to Anki; the app would
+   otherwise work on Anki's default note types (English "Basic") instead of the user's ("Basique").
 
 ## API
 | Method | Does |
@@ -27,9 +32,10 @@ more device. The copy is a **cache**: the reference is the sync server. Reasons:
 | `sync(wait=True)` | one checked sync → `SyncResult(kind: "synced" | "full_download", server_message)` |
 | `between_syncs(action, wait=True)` | sync → `action(col)` → sync under one lock. The first sync must succeed; a failure of the second returns `(result, error)`: changes go out with the next sync |
 | `sync_in_background()` | thread `anki-startup-sync` (errors recorded in `status`) |
-| `reset()` | close, delete the copy's directory, forget the key, sync (downloads again) |
+| `reset()` | close, delete the copy's directory (marker included), forget the key, sync (downloads again) |
 | `snapshot()` | `Snapshot(decks, notetypes)` of the last sync, read from the copy if never synced |
-| `status_dict()` | `configured, busy, last_sync_at, last_result, last_error, server_message` |
+| `status_dict()` | `configured, ready, busy, last_sync_at, last_result, last_error, server_message` |
+| `ready` | the copy came from a full download of a collection with cards |
 | `close()` | close the collection (shutdown) |
 
 Hooks, filled by [Anki export](anki-export.md):
@@ -37,6 +43,7 @@ Hooks, filled by [Anki export](anki-export.md):
 - `after_sync: [fn(col)]` — run after every successful sync.
 
 ## A sync, step by step (`_sync_locked`)
+0. Copy not `ready` → `_full_download(col, login, None)` and stop there (`full_download`).
 1. `sync_login` if no key; `sync_collection(auth, sync_media=False)` (media are not synced by the app);
    a `SyncErrorKind.AUTH` error drops the key and retries once.
 2. `new_endpoint` in the answer → keep it.

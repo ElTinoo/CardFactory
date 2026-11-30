@@ -255,6 +255,12 @@ Card type rules (v0.3): definition or list → Cloze; term ↔ meaning → Basic
   - `FULL_UPLOAD` (**empty server**) → **refused**, with the message "do a full upload from Anki Desktop first". The app never uploads, not even to fill a new server.
 - **Pitfall 1**: Anki sends local changes only if the collection's modification time is **later** than the last sync. An addition made in the same millisecond as a sync (sync → add → sync) was not sent. The bridge therefore waits until the clock has passed the last sync before each operation. A test checks it, and fails if the wait is removed.
 - **Pitfall 2**: Anki skips a sync when the app and the server have the **same modification time, to the second**, without even comparing schemas. A local note may then stay unsent while the sync says "nothing to do". A note is therefore marked `synced` only if Anki really sent it (`usn ≥ 0` in the collection), not merely because it is present. The stale state heals at the next change: the sync then sees the schema difference, downloads, and the `added_local` cards are re-added.
+- **Pitfall 4 (found in use, 2026-11-30)**: a **fresh local collection and an empty server look "in sync"** to Anki
+  (no cards on either side: a normal sync with nothing to do). The app then worked on its own fresh collection, whose
+  note types are Anki's defaults in English ("Basic"), and generated cards for a note type that the user's French
+  collection names "Basique". Rule since then: **the copy is trusted only once it came from a full download of a
+  collection holding at least one card** (a marker file next to it); until then the first sync forces a download,
+  and the app offers no note type.
 - **Pitfall 3**: `add_note()` **does not refuse** a `guid` that already exists. It creates a duplicate. Duplicate-free re-adding therefore relies on `find_note_by_guid()` (an SQL query, since the `guid:` search does not work), called before each addition.
 - **Reading**: decks and note types (id, name, standard or Cloze, fields, sort field), cached after each sync (`GET /api/anki/decks`, `/api/anki/notetypes`). **Image Occlusion presents itself as a Cloze type** (stock kind 6): it is refused until v0.4.
 - **When**: at startup (in the background, which downloads the copy the first time), on demand (`POST /api/anki/sync`, `python -m app.cli anki-sync`), and during insertion. No periodic sync. `anki-reset` deletes the copy and downloads it again.

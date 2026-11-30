@@ -8,10 +8,10 @@ from anki.collection import Collection
 from fastapi.testclient import TestClient
 
 from app.anki_bridge import AnkiBridge, AnkiError, Busy, find_note_by_guid
-from app.anki_bridge.bridge import EMPTY_SERVER
+from app.anki_bridge.bridge import EMPTY_SERVER, NO_CARDS
 from app.config import Settings
 from app.main import create_app
-from tests.anki_server import PASSWORD, USER, Desktop, SyncServer
+from tests.anki_server import _REAL_FULL_SYNC, PASSWORD, USER, Desktop, SyncServer
 from tests.conftest import PASSWORD as UI_PASSWORD
 
 
@@ -126,14 +126,58 @@ def test_full_sync_after_desktop_schema_change_is_a_download(bridge, desktop, no
     assert {n.name: n for n in bridge.snapshot().notetypes}["Basic"].fields == ["Front", "Back", "Extra"]
 
 
-def test_empty_server_is_refused(bridge, server, no_upload):
-    with bridge.session() as col:  # the app has data, the server has none
+def test_fresh_local_copy_and_empty_server_are_refused(bridge, server, no_upload):
+    """The app's own fresh collection and an empty server look "in sync" to Anki: the app must not
+    trust that copy (its note types are Anki's defaults, not the user's)."""
+    with bridge.session() as col:  # a fresh local collection, with a note of the app's own
+        note = col.new_note(col.models.by_name("Basic"))
+        note["Front"] = "Local only"
+        col.add_note(note, col.decks.id("Default"))
+    with pytest.raises(AnkiError, match="ne contient aucune carte"):
+        bridge.sync()
+    assert no_upload == [False]  # it tried to download, never to upload
+    assert bridge.status.last_error == NO_CARDS
+    assert not bridge.ready
+    assert bridge.snapshot().notetypes == []
+    assert app_fronts(bridge) == set()  # the local note is gone with the fresh copy
+
+
+def test_server_collection_without_cards_is_refused(tmp_path, bridge, server, no_upload):
+    empty = Desktop(tmp_path / "empty-desktop" / "collection.anki2", server.endpoint)
+    empty.col.close_for_full_sync()
+    _REAL_FULL_SYNC(empty.col, auth=empty.auth, server_usn=None, upload=True)
+    empty.col.reopen(after_full_sync=True)
+    empty.close()
+    with pytest.raises(AnkiError, match="ne contient aucune carte"):
+        bridge.sync()
+    assert not bridge.ready and bridge.snapshot().notetypes == []
+
+
+def test_first_download_replaces_a_fresh_local_copy(bridge, desktop, no_upload):
+    """The reported case: notes added to a never-downloaded copy, then the desktop uploads its collection."""
+    with bridge.session() as col:
+        note = col.new_note(col.models.by_name("Basic"))
+        note["Front"] = "Local only"
+        col.add_note(note, col.decks.id("Default"))
+    assert bridge.sync().kind == "full_download"
+    assert bridge.ready
+    assert app_fronts(bridge) == {"Seed question"}
+    assert no_upload == [False]
+
+
+def test_empty_server_is_refused_once_the_copy_is_trusted(bridge, server, desktop, no_upload, anki_settings):
+    bridge.sync()  # trusted copy
+    with bridge.session() as col:
         note = col.new_note(col.models.by_name("Basic"))
         note["Front"] = "x"
         col.add_note(note, col.decks.id("Default"))
+    server.stop()  # the server loses its data
+    import shutil
+    shutil.rmtree(server.base)
+    server.start()
     with pytest.raises(AnkiError, match="serveur de synchro est vide"):
         bridge.sync()
-    assert no_upload == []
+    assert no_upload == [False]  # the first download only: nothing uploaded, no second download
     assert bridge.status.last_error == EMPTY_SERVER
 
 
