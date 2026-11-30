@@ -124,11 +124,12 @@ Implementation details (`server/app/queue.py`):
 ### The worker
 - A Python script run as a **systemd user service**, started at login.
 - Loop: heartbeat → GPU check → lease → engine call → result → 30 s pause if there was nothing to do.
-- **GPU check (AMD, `rocm-smi`)**: no GPU process other than Ollama, and enough free VRAM. VRAM already held by Ollama does not count as "busy".
+- **GPU check (AMD `rocm-smi`, NVIDIA `nvidia-smi`, chosen by `GPU_CHECK=auto|amd|nvidia|off`)**: no GPU process other than Ollama, and enough free VRAM. VRAM already held by Ollama does not count as "busy".
   - `--showpids` lists only compute (ROCm) processes: a game or the desktop does not show up. Hence two more criteria: available VRAM (total − used + held by Ollama) ≥ `MIN_FREE_VRAM_MB`, and GPU use ≤ `MAX_GPU_USE` %.
   - Ollama 0.33 runs the model in a `llama-server` child process: a GPU process counts as Ollama if it, or one of its ancestors, is called `ollama`. Ollama's VRAM is read from `rocm-smi` (19.0 GB measured, against 17.3 GB reported by `/api/ps`).
   - With several cards (e.g. a discrete GPU and an integrated one), the checked card is the one with the most VRAM, or `GPU_CARD`.
-  - `rocm-smi` unreadable → the card is considered busy. `GPU_CHECK=off` disables the check (other GPU vendors, until they are supported).
+  - Tool unreadable → the card is considered busy. `GPU_CHECK=off` disables the check. NVIDIA uses `nvidia-smi --query-gpu` / `--query-compute-apps` with the same three rules.
+  - The worker reports the vendor, the card and why it is busy with each heartbeat (migration 0008), shown in the UI.
 - `LEASE_MAX=1` by default: the GPU is checked before each job. Larger batches would need a `release` call (give a job back without counting an attempt).
 - The worker uses only the Python standard library and relays only inference endpoints (`/api/chat`, `/api/generate`, `/api/embed`).
 - **Engine adapters on the server** (`server/app/llm/`): **Ollama in v0.1**, OpenAI-compatible next (llama.cpp, vLLM…), where the context is set when the engine starts and the schema goes through `response_format`.
@@ -348,7 +349,7 @@ License: **AGPL-3.0**, the same as Anki, whose library is used.
 
 **v0.2.0, usable by others** (in progress)
 - Continuous integration (tests, including the sync server and the browser, and the image)
-- GPU check for NVIDIA (`nvidia-smi`) and automatic choice of the vendor, or disabled cleanly
+- GPU check for NVIDIA (`nvidia-smi`) and automatic choice of the vendor — *done*
 - OpenAI-compatible engines (llama.cpp, vLLM, LM Studio)
 - `direct` mode: the server calls an LLM engine itself, no worker needed
 - **`.apkg` export**: usable without a self-hosted sync server (AnkiWeb users import the file)

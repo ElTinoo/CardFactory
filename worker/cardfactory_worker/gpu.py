@@ -1,4 +1,4 @@
-"""GPU availability check through rocm-smi (docs/design.md §6).
+"""GPU availability check through rocm-smi (AMD) or nvidia-smi (NVIDIA) (docs/design.md §6).
 
 The card is free when:
 - no ROCm compute process other than Ollama uses the GPU (`--showpids` only
@@ -9,10 +9,12 @@ The card is free when:
 - the available VRAM is large enough, VRAM already held by Ollama counting as
   available (taken from rocm-smi, more accurate than Ollama's own figure);
 - the GPU use is below a threshold.
-Any failure to read rocm-smi counts as "busy" (fail closed).
+Any failure to read rocm-smi / nvidia-smi counts as "busy" (fail closed). With GPU_CHECK=auto,
+the vendor is the one whose tool is installed (detect()).
 """
 
 import json
+import shutil
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -24,25 +26,44 @@ MB = 1024 * 1024
 Runner = Callable[[list[str]], str]
 
 
+VENDORS = ("amd", "nvidia")
+TOOLS = {"amd": "rocm-smi", "nvidia": "nvidia-smi"}
+
+
 @dataclass(frozen=True)
 class Card:
     name: str
     vram_total: int
     vram_used: int
     use_pct: int
+    uuid: str = ""  # NVIDIA: to match compute processes with their card
 
 
 @dataclass(frozen=True)
 class GpuState:
     free: bool
     reason: str
+    vendor: str = ""
+    card: str = ""
 
 
-def run_rocm_smi(args: list[str]) -> str:
-    proc = subprocess.run(["rocm-smi", *args], capture_output=True, text=True, timeout=20, check=False)
-    if proc.returncode != 0:
-        raise RuntimeError(f"rocm-smi exited with {proc.returncode}: {proc.stderr.strip()[:200]}")
-    return proc.stdout
+def detect(which: Callable[[str], str | None] = shutil.which) -> str | None:
+    """The vendor whose monitoring tool is installed (AMD first), or None."""
+    return next((v for v in VENDORS if which(TOOLS[v])), None)
+
+
+def _runner(tool: str) -> Runner:
+    def run(args: list[str]) -> str:
+        proc = subprocess.run([tool, *args], capture_output=True, text=True, timeout=20, check=False)
+        if proc.returncode != 0:
+            raise RuntimeError(f"{tool} exited with {proc.returncode}: {proc.stderr.strip()[:200]}")
+        return proc.stdout
+
+    return run
+
+
+run_rocm_smi = _runner("rocm-smi")
+run_nvidia_smi = _runner("nvidia-smi")
 
 
 def _json_part(text: str) -> dict | None:
@@ -77,6 +98,7 @@ class GpuProcess:
     pid: int
     name: str
     vram: int
+    gpu: str = ""  # NVIDIA: uuid of the card it runs on
 
 
 def parse_pids(text: str) -> list[GpuProcess]:
@@ -125,21 +147,80 @@ def lineage(pid: int, stat: Callable[[int], tuple[str, int]] = _stat, max_depth:
     return names
 
 
+# --- NVIDIA: nvidia-smi CSV queries (values in MiB and %) ------------------------------------------
+
+NVIDIA_GPU_QUERY = ["--query-gpu=index,uuid,name,memory.total,memory.used,utilization.gpu",
+                    "--format=csv,noheader,nounits"]
+NVIDIA_APPS_QUERY = ["--query-compute-apps=pid,process_name,used_memory,gpu_uuid", "--format=csv,noheader,nounits"]
+
+
+def _csv_rows(text: str) -> list[list[str]]:
+    return [[c.strip() for c in line.split(",")] for line in text.splitlines()
+            if line.strip() and not line.lower().startswith("no running")]
+
+
+def _mib(value: str) -> int:
+    return int(float(value)) * MB
+
+
+def parse_nvidia_cards(text: str) -> dict[str, Card]:
+    """`index, uuid, name, memory.total, memory.used, utilization.gpu` per line; the card name is its index."""
+    cards = {}
+    for row in _csv_rows(text):
+        if len(row) < 6:
+            raise ValueError(f"unexpected nvidia-smi line: {', '.join(row)[:120]}")
+        index, uuid, _name, total, used, util = row[:6]
+        # Some boards do not report utilization ("[N/A]"): the process and VRAM rules still apply.
+        use = int(float(util)) if util.replace(".", "", 1).isdigit() else 0
+        cards[index] = Card(index, _mib(total), _mib(used), use, uuid)
+    if not cards:
+        raise ValueError("nvidia-smi returned no card data")
+    return cards
+
+
+def parse_nvidia_apps(text: str) -> list[GpuProcess]:
+    """`pid, process_name, used_memory, gpu_uuid` per compute process (no line when nothing runs)."""
+    procs = []
+    for row in _csv_rows(text):
+        if len(row) < 4 or not row[0].isdigit():
+            continue
+        name = Path(row[1]).name or row[1]
+        vram = _mib(row[2]) if row[2].replace(".", "", 1).isdigit() else 0
+        procs.append(GpuProcess(int(row[0]), name, vram, row[3]))
+    return procs
+
+
+def read_amd(card_name: str | None, run: Runner) -> tuple[Card, list[GpuProcess]]:
+    card = pick_card(parse_cards(run(["--showmeminfo", "vram", "--showuse", "--json"])), card_name)
+    return card, parse_pids(run(["--showpids", "--json"]))
+
+
+def read_nvidia(card_name: str | None, run: Runner) -> tuple[Card, list[GpuProcess]]:
+    card = pick_card(parse_nvidia_cards(run(NVIDIA_GPU_QUERY)), card_name)
+    procs = [p for p in parse_nvidia_apps(run(NVIDIA_APPS_QUERY)) if not p.gpu or p.gpu == card.uuid]
+    return card, procs
+
+
+READERS = {"amd": (read_amd, run_rocm_smi), "nvidia": (read_nvidia, run_nvidia_smi)}
+
+
 def check(
     *,
     card_name: str | None,
     min_free_vram_mb: int,
     max_gpu_use: int,
     engine_vram: int,
-    run: Runner = run_rocm_smi,
+    vendor: str = "amd",
+    run: Runner | None = None,
     lineage_of: Callable[[int], list[str]] = lineage,
 ) -> GpuState:
-    """`engine_vram` (Ollama's own figure) is only used when rocm-smi reports no Ollama process."""
+    """`engine_vram` (Ollama's own figure) is only used when the tool reports no Ollama process."""
+    read, default_run = READERS[vendor]
+    tool = TOOLS[vendor]
     try:
-        card = pick_card(parse_cards(run(["--showmeminfo", "vram", "--showuse", "--json"])), card_name)
-        procs = parse_pids(run(["--showpids", "--json"]))
+        card, procs = read(card_name, run or default_run)
     except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as exc:
-        return GpuState(False, f"rocm-smi illisible : {exc}")
+        return GpuState(False, f"{tool} illisible : {exc}", vendor)
 
     engine_procs, others = [], set()
     for p in procs:
@@ -149,14 +230,14 @@ def check(
         else:
             others.add(names[0])
     if others:
-        return GpuState(False, f"GPU utilisé par : {', '.join(sorted(others))}")
+        return GpuState(False, f"GPU utilisé par : {', '.join(sorted(others))}", vendor, card.name)
 
     held = sum(p.vram for p in engine_procs) if engine_procs else engine_vram
     available = card.vram_total - card.vram_used + held
     if available < min_free_vram_mb * MB:
-        return GpuState(False, f"VRAM disponible insuffisante sur {card.name} : {available // MB} Mo")
+        return GpuState(False, f"VRAM disponible insuffisante sur {card.name} : {available // MB} Mo", vendor, card.name)
 
     if card.use_pct > max_gpu_use:
-        return GpuState(False, f"GPU occupé à {card.use_pct} % sur {card.name}")
+        return GpuState(False, f"GPU occupé à {card.use_pct} % sur {card.name}", vendor, card.name)
 
-    return GpuState(True, f"{card.name} libre, {available // MB} Mo disponibles")
+    return GpuState(True, f"{card.name} libre, {available // MB} Mo disponibles", vendor, card.name)

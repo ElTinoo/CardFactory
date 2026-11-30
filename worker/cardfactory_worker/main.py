@@ -68,13 +68,14 @@ class Worker:
             models = self.engine.models()
             engine_vram = self.engine.loaded_vram_bytes()
         except (TransportError, EngineError) as exc:
-            self._note_gpu(f"moteur injoignable : {exc}")
-            self.server.heartbeat(version=__version__, gpu_free=False, models=[])
+            reason = f"moteur injoignable : {exc}"
+            self._note_gpu(reason)
+            self.server.heartbeat(version=__version__, gpu_free=False, models=[], gpu=gpu.GpuState(False, reason))
             return self.config.poll_interval
 
         state = self.gpu_check(engine_vram)
         self._note_gpu(None if state.free else state.reason)
-        self.server.heartbeat(version=__version__, gpu_free=state.free, models=models)
+        self.server.heartbeat(version=__version__, gpu_free=state.free, models=models, gpu=state)
         if not state.free and self._quick_checks > 0:
             self._quick_checks -= 1
             return min(QUICK_CHECK_DELAY, self.config.poll_interval)
@@ -152,11 +153,27 @@ class Worker:
             self._last_gpu_reason = reason
 
 
+def resolve_vendor(setting: str, detect: Callable[[], str | None] = gpu.detect) -> str | None:
+    """off → "off"; amd / nvidia as set; auto → the vendor whose tool is installed, or None."""
+    return detect() if setting == "auto" else setting
+
+
 def build(config: Config, stop: threading.Event | None = None) -> Worker:
+    vendor = resolve_vendor(config.gpu_check)
+    if vendor is None:
+        log.error("GPU_CHECK=auto: neither rocm-smi nor nvidia-smi is installed; no job will be taken "
+                  "(install one, or set GPU_CHECK=off)")
+    else:
+        log.info("GPU check: %s", vendor)
+
     def gpu_check(engine_vram: int) -> gpu.GpuState:
-        if not config.gpu_check:
-            return gpu.GpuState(True, "contrôle GPU désactivé")
+        if vendor == "off":
+            return gpu.GpuState(True, "contrôle GPU désactivé", "off")
+        if vendor is None:
+            return gpu.GpuState(False, "aucun outil de contrôle GPU (rocm-smi, nvidia-smi) : "
+                                       "installez-en un ou réglez GPU_CHECK=off")
         return gpu.check(
+            vendor=vendor,
             card_name=config.gpu_card,
             min_free_vram_mb=config.min_free_vram_mb,
             max_gpu_use=config.max_gpu_use,

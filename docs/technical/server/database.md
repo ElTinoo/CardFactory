@@ -37,8 +37,9 @@ generation start.
 | 5 | `0005_review.sql` | `card_drafts.original_fields_json`, index `card_drafts_review` |
 | 6 | `0006_anki_export.sql` | `app_meta`, `card_drafts.anki_note_id`, index on `anki_state` |
 | 7 | `0007_purge.sql` | `documents.purged_at` |
+| 8 | `0008_worker_gpu.sql` | `worker_status.gpu_vendor/gpu_card/gpu_reason` |
 
-## Schema (current, v7)
+## Schema (current, v8)
 All tables are `STRICT`. Timestamps are integer Unix seconds (UTC). JSON columns are `TEXT` with `json_valid()` checks.
 
 ```mermaid
@@ -60,7 +61,7 @@ erDiagram
 | `card_drafts` | `note_type`, `fields_json`, `original_fields_json`, `tags`, `source_excerpt`, `importance`, `excerpt_found`, `status`, `anki_guid` UNIQUE, `anki_state`, `anki_note_id`, `reviewed_at` | `fields_json` is plain text; HTML only at export |
 | `profiles` | `name` UNIQUE, `settings_json` (full `ProfileSpec`) | `deck`, `allowed_note_types`, `prompt_template`, `examples_json` are denormalized copies |
 | `sessions` | `token_hash` PK (SHA-256), `created_at`, `last_seen`, `expires_at`, `user_agent` | |
-| `worker_status` | `worker_id` PK, `last_seen`, `version`, `gpu_free`, `models_json` | upserted by heartbeats |
+| `worker_status` | `worker_id` PK, `last_seen`, `version`, `gpu_free`, `models_json`, `gpu_vendor`, `gpu_card`, `gpu_reason` | upserted by heartbeats |
 | `app_meta` | `key` PK, `value` | `instance_id` (see [Anki export](anki-export.md)) |
 | `schema_version` | `version` PK, `name`, `applied_at` | migrations |
 

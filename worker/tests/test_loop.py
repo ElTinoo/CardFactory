@@ -31,9 +31,10 @@ class FakeServer:
         if self.down:
             raise TransportError("server down")
 
-    def heartbeat(self, *, version, gpu_free, models):
+    def heartbeat(self, *, version, gpu_free, models, gpu=None):
         self._check()
         self.heartbeats.append((gpu_free, models))
+        self.gpu_states = [*getattr(self, "gpu_states", []), gpu]
 
     def lease(self, models):
         self._check()
@@ -209,3 +210,16 @@ def test_quick_checks_are_limited():
     w.run_once()
     delays = [w.run_once() for _ in range(main.QUICK_CHECKS + 1)]
     assert delays == [main.QUICK_CHECK_DELAY] * main.QUICK_CHECKS + [30]
+
+
+def test_resolve_vendor():
+    assert main.resolve_vendor("auto", lambda: "nvidia") == "nvidia"
+    assert main.resolve_vendor("auto", lambda: None) is None
+    assert main.resolve_vendor("amd", lambda: "nvidia") == "amd"
+    assert main.resolve_vendor("off", lambda: None) == "off"
+
+
+def test_heartbeat_carries_the_gpu_state():
+    server = FakeServer()
+    worker(server, FakeEngine(), gpu=BUSY).run_once()
+    assert server.gpu_states[-1].reason == "GPU utilisé par : game"

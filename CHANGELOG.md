@@ -16,6 +16,8 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 - **Worker**: no more 30 s pause between jobs when the GPU still looks busy from the previous answer.
 
 ### Added
+- **NVIDIA GPU check** (`nvidia-smi`) with the same rules as AMD, and `GPU_CHECK=auto` (default) to use whichever
+  tool is installed. The worker reports why the GPU is busy ("GPU utilisé par : steam"), shown in the UI.
 
 - Continuous integration (GitHub Actions): server tests on Python 3.12 and 3.14, including the real Anki sync
   server and the browser UI; worker tests; dependency lock check (`deploy/check_lock.py`); the test suite inside the

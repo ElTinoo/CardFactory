@@ -155,3 +155,18 @@ def test_fail_then_failed_after_three_attempts(client, db, clock):
 def test_unknown_job_is_404(client):
     assert client.post("/api/worker/jobs/999/result", json={}, headers=AUTH).status_code == 404
     assert client.post("/api/worker/jobs/999/fail", json={"error": "x"}, headers=AUTH).status_code == 404
+
+
+def test_heartbeat_stores_the_gpu_state_shown_in_the_overview(client):
+    body = {"worker_id": "gpu-box", "gpu_free": False, "gpu_vendor": "nvidia", "gpu_card": "0",
+            "gpu_reason": "GPU utilisé par : steam"}
+    assert client.post("/api/worker/heartbeat", json=body, headers=AUTH).json() == {"ok": True}
+    from tests.conftest import PASSWORD
+    client.post("/api/auth/login", json={"password": PASSWORD})
+    w = client.get("/api/overview").json()["worker"]
+    assert (w["gpu_vendor"], w["gpu_card"], w["gpu_reason"]) == ("nvidia", "0", "GPU utilisé par : steam")
+
+
+def test_heartbeat_without_gpu_details_still_works(client):
+    """An older worker sends no GPU details."""
+    assert client.post("/api/worker/heartbeat", json={"worker_id": "old"}, headers=AUTH).json() == {"ok": True}

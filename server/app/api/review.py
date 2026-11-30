@@ -1,5 +1,6 @@
 """Review API and the status overview (session required)."""
 
+import json
 import sqlite3
 from typing import Annotated, Literal
 
@@ -77,7 +78,8 @@ def document_review(doc_id: int, conn: Conn, status: str | None = None) -> dict:
 def overview(request: Request, conn: Conn, clock: Now) -> dict:
     now = clock()
     worker = conn.execute(
-        "SELECT worker_id, last_seen, gpu_free FROM worker_status ORDER BY last_seen DESC LIMIT 1"
+        "SELECT worker_id, last_seen, gpu_free, gpu_vendor, gpu_card, gpu_reason, version, models_json"
+        " FROM worker_status ORDER BY last_seen DESC LIMIT 1"
     ).fetchone()
     jobs = dict(conn.execute("SELECT status, COUNT(*) FROM jobs GROUP BY status").fetchall())
     docs = dict(conn.execute("SELECT status, COUNT(*) FROM documents GROUP BY status").fetchall())
@@ -89,6 +91,11 @@ def overview(request: Request, conn: Conn, clock: Now) -> dict:
             "last_seen": worker["last_seen"],
             "seconds_ago": max(0, now - worker["last_seen"]),
             "gpu_free": None if worker["gpu_free"] is None else bool(worker["gpu_free"]),
+            "gpu_vendor": worker["gpu_vendor"],
+            "gpu_card": worker["gpu_card"],
+            "gpu_reason": worker["gpu_reason"],
+            "version": worker["version"],
+            "models": json.loads(worker["models_json"]),
         },
         "jobs": {"pending": jobs.get("pending", 0), "leased": jobs.get("leased", 0), "failed": jobs.get("failed", 0)},
         "documents": docs,

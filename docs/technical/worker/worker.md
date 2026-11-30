@@ -24,7 +24,7 @@ Install: [`worker/README.md`](../../../worker/README.md).
 ## Loop — `Worker.run_once()`
 1. Ask the engine for its models and loaded VRAM; unreachable → heartbeat `gpu_free=false, models=[]`, wait.
 2. GPU check (or "contrôle GPU désactivé" when `GPU_CHECK=off`); only **changes** of availability are logged.
-3. Heartbeat (version, `gpu_free`, models).
+3. Heartbeat (version, `gpu_free`, models, and the GPU state: vendor, card, reason when busy).
 4. GPU busy, no model, or stopping → wait `POLL_INTERVAL`. **Right after a job** the engine itself keeps the GPU
    busy for a few seconds: a busy GPU is then re-checked every `QUICK_CHECK_DELAY` (5 s), at most `QUICK_CHECKS` (6)
    times, instead of losing a whole poll interval between two jobs.
@@ -59,8 +59,8 @@ a 4xx from the server (e.g. unknown job) stops retrying. `accepted: false` (late
 | `POLL_INTERVAL` | 30 | seconds between polls when idle |
 | `LEASE_MAX` | 1 | jobs per lease (≥ 1) |
 | `LEASE_KINDS` | `generate,ocr` | |
-| `GPU_CHECK` | `on` | `off` to skip the check (non-AMD GPUs) |
-| `GPU_CARD` | largest VRAM | e.g. `card0` |
+| `GPU_CHECK` | `auto` | `auto` (installed tool), `amd`, `nvidia`, `off`; `on` is read as `auto` |
+| `GPU_CARD` | largest VRAM | `card0` (AMD) or `0` (NVIDIA index) |
 | `MIN_FREE_VRAM_MB` | 20000 | |
 | `MAX_GPU_USE` | 30 | % |
 | `CA_BUNDLE` | none | CA file for an internal certificate authority |

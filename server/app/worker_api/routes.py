@@ -42,6 +42,9 @@ class Heartbeat(BaseModel):
     version: str | None = Field(default=None, max_length=100)
     gpu_free: bool | None = None
     models: list[str] = []
+    gpu_vendor: str | None = Field(default=None, max_length=20)  # amd, nvidia, off
+    gpu_card: str | None = Field(default=None, max_length=50)
+    gpu_reason: str | None = Field(default=None, max_length=300)  # why the card is busy
 
 
 class LeaseBody(BaseModel):
@@ -77,16 +80,20 @@ class OutcomeOut(BaseModel):
 @router.post("/heartbeat")
 def heartbeat(body: Heartbeat, conn: Conn, now: Now) -> dict[str, bool]:
     conn.execute(
-        "INSERT INTO worker_status (worker_id, last_seen, version, gpu_free, models_json)"
-        " VALUES (?, ?, ?, ?, ?)"
+        "INSERT INTO worker_status (worker_id, last_seen, version, gpu_free, models_json, gpu_vendor, gpu_card,"
+        " gpu_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
         " ON CONFLICT (worker_id) DO UPDATE SET last_seen = excluded.last_seen,"
-        " version = excluded.version, gpu_free = excluded.gpu_free, models_json = excluded.models_json",
+        " version = excluded.version, gpu_free = excluded.gpu_free, models_json = excluded.models_json,"
+        " gpu_vendor = excluded.gpu_vendor, gpu_card = excluded.gpu_card, gpu_reason = excluded.gpu_reason",
         (
             body.worker_id,
             now(),
             body.version,
             None if body.gpu_free is None else int(body.gpu_free),
             json.dumps(body.models),
+            body.gpu_vendor,
+            body.gpu_card,
+            body.gpu_reason,
         ),
     )
     return {"ok": True}

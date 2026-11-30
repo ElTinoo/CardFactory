@@ -204,7 +204,7 @@ function workerLine(overview, gen) {
   if (!w) return "Aucun worker ne s'est encore présenté : les morceaux attendent.";
   if (w.seconds_ago > 120) return `Worker « ${w.id} » absent, dernier passage ${ago(w.seconds_ago)} : les morceaux attendent son retour.`;
   if (gen.running.length) return `Worker « ${w.id} » au travail.`;
-  if (w.gpu_free === false) return `Worker « ${w.id} » : GPU occupé, il attend qu'il se libère.`;
+  if (w.gpu_free === false) return `Worker « ${w.id} » en attente : ${w.gpu_reason || "GPU occupé"}.`;
   return `Worker « ${w.id} » disponible, passage ${ago(w.seconds_ago)}.`;
 }
 
@@ -436,7 +436,9 @@ async function statusView() {
     el("h1", {}, "État"),
     el("div", { class: "panel" }, el("h2", {}, "Worker"),
       o.worker
-        ? el("p", {}, `${o.worker.id} · dernier passage ${ago(o.worker.seconds_ago)} · GPU ${o.worker.gpu_free ? "libre" : "occupé"}`)
+        ? el("p", {}, `${o.worker.id} · dernier passage ${ago(o.worker.seconds_ago)} · `
+            + `GPU ${o.worker.gpu_free ? "libre" : `occupé${o.worker.gpu_reason ? ` (${o.worker.gpu_reason})` : ""}`}`
+            + (o.worker.gpu_vendor ? ` · contrôle ${o.worker.gpu_vendor}${o.worker.gpu_card ? `, carte ${o.worker.gpu_card}` : ""}` : ""))
         : el("p", { class: "muted" }, "Aucun worker ne s'est encore présenté."),
       el("p", { class: "small muted" }, `Jobs en attente : ${o.jobs.pending} · en cours : ${o.jobs.leased} · échoués : ${o.jobs.failed}`)),
     el("div", { class: "panel" }, el("h2", {}, "Anki"),

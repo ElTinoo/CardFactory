@@ -10,7 +10,7 @@ Python standard library only (3.12+), no dependency.
 
 Each round:
 1. **heartbeat**: version, GPU state, models available in Ollama;
-2. **GPU check** (`rocm-smi`); if the card is busy, no job is taken;
+2. **GPU check** (`rocm-smi` for AMD, `nvidia-smi` for NVIDIA); if the card is busy, no job is taken;
 3. **lease** of a job for the available models;
 4. **relay** of the request to Ollama (only the inference endpoints `/api/chat`, `/api/generate` and `/api/embed` are allowed);
 5. **report**: `result` on success, `fail` otherwise;
@@ -25,8 +25,9 @@ The GPU is considered free if:
 hence the last two criteria. If `rocm-smi` is unreadable, the card is considered busy.
 By default the checked card is the one with the most VRAM (`GPU_CARD` to choose it).
 
-**Only AMD GPUs (ROCm) are checked for now.** On another GPU, set `GPU_CHECK=off`: the worker then
-takes jobs whenever the engine answers.
+**AMD (ROCm) and NVIDIA GPUs are checked**, with the same rules; `GPU_CHECK=auto` (default) uses the tool that is
+installed. Without either tool, set `GPU_CHECK=off`: the worker then takes jobs whenever the engine answers.
+The reason a card is busy ("GPU utilisé par : steam") is shown on the status page.
 
 ## Install (systemd user service)
 

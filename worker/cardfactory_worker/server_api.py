@@ -36,11 +36,13 @@ class ServerAPI:
             raise ServerError(resp)
         return resp.body
 
-    def heartbeat(self, *, version: str, gpu_free: bool, models: list[str]) -> None:
-        self._post(
-            "/heartbeat",
-            {"worker_id": self._config.worker_id, "version": version, "gpu_free": gpu_free, "models": models},
-        )
+    def heartbeat(self, *, version: str, gpu_free: bool, models: list[str], gpu=None) -> Any:
+        """`gpu`: the GpuState of this round (vendor, card, and why the card is busy), shown in the UI."""
+        body = {"worker_id": self._config.worker_id, "version": version, "gpu_free": gpu_free, "models": models}
+        if gpu is not None:
+            body.update(gpu_vendor=gpu.vendor or None, gpu_card=gpu.card or None,
+                        gpu_reason=None if gpu.free else gpu.reason[:300])
+        return self._post("/heartbeat", body)
 
     def lease(self, models: list[str]) -> list[dict[str, Any]]:
         kinds = ",".join(self._config.lease_kinds)
