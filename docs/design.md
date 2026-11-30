@@ -130,6 +130,7 @@ Implementation details (`server/app/queue.py`):
   - With several cards (e.g. a discrete GPU and an integrated one), the checked card is the one with the most VRAM, or `GPU_CARD`.
   - Tool unreadable → the card is considered busy. `GPU_CHECK=off` disables the check. NVIDIA uses `nvidia-smi --query-gpu` / `--query-compute-apps` with the same three rules.
   - The worker reports the vendor, the card and why it is busy with each heartbeat (migration 0008), shown in the UI.
+- **Worker settings from the server**: the GPU check type, card, thresholds and poll interval can be set on the settings page; the heartbeat answer carries them, and the worker applies those its own `worker.env` does not pin (the machine's owner has the last word).
 - `LEASE_MAX=1` by default: the GPU is checked before each job. Larger batches would need a `release` call (give a job back without counting an attempt).
 - The worker uses only the Python standard library and relays only inference endpoints (`/api/chat`, `/api/generate`, `/api/embed`).
 - **Engine adapters on the server** (`server/app/llm/`): **Ollama in v0.1**, OpenAI-compatible next (llama.cpp, vLLM…), where the context is set when the engine starts and the schema goes through `response_format`.

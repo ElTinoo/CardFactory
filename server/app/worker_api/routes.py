@@ -9,7 +9,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app import llm, queue
+from app import llm, queue, runtime_settings
 from app.pipeline import generation
 from app.config import Settings
 from app.deps import Clock, db_conn, get_app_settings, get_clock
@@ -45,6 +45,8 @@ class Heartbeat(BaseModel):
     gpu_vendor: str | None = Field(default=None, max_length=20)  # amd, nvidia, off
     gpu_card: str | None = Field(default=None, max_length=50)
     gpu_reason: str | None = Field(default=None, max_length=300)  # why the card is busy
+    # The worker's settings in force and the keys its own machine pins (shown on the settings page).
+    config: dict[str, Any] | None = None
 
 
 class LeaseBody(BaseModel):
@@ -77,14 +79,23 @@ class OutcomeOut(BaseModel):
     status: str
 
 
+MAX_CONFIG_JSON = 4096
+
+
 @router.post("/heartbeat")
-def heartbeat(body: Heartbeat, conn: Conn, now: Now) -> dict[str, bool]:
+def heartbeat(body: Heartbeat, conn: Conn, settings: AppSettings, now: Now) -> dict[str, Any]:
+    """Answers the worker settings set on the server (settings page or environment); the worker applies
+    those its own worker.env does not pin."""
+    config_json = json.dumps(body.config) if body.config is not None else None
+    if config_json is not None and len(config_json) > MAX_CONFIG_JSON:
+        raise HTTPException(422, "config too large")
     conn.execute(
         "INSERT INTO worker_status (worker_id, last_seen, version, gpu_free, models_json, gpu_vendor, gpu_card,"
-        " gpu_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+        " gpu_reason, config_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
         " ON CONFLICT (worker_id) DO UPDATE SET last_seen = excluded.last_seen,"
         " version = excluded.version, gpu_free = excluded.gpu_free, models_json = excluded.models_json,"
-        " gpu_vendor = excluded.gpu_vendor, gpu_card = excluded.gpu_card, gpu_reason = excluded.gpu_reason",
+        " gpu_vendor = excluded.gpu_vendor, gpu_card = excluded.gpu_card, gpu_reason = excluded.gpu_reason,"
+        " config_json = excluded.config_json",
         (
             body.worker_id,
             now(),
@@ -94,9 +105,10 @@ def heartbeat(body: Heartbeat, conn: Conn, now: Now) -> dict[str, bool]:
             body.gpu_vendor,
             body.gpu_card,
             body.gpu_reason,
+            config_json,
         ),
     )
-    return {"ok": True}
+    return {"ok": True, "config": runtime_settings.worker_config(settings)}
 
 
 @router.post("/lease")

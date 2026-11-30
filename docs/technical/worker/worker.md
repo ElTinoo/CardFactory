@@ -65,6 +65,15 @@ a 4xx from the server (e.g. unknown job) stops retrying. `accepted: false` (late
 | `MAX_GPU_USE` | 30 | % |
 | `CA_BUNDLE` | none | CA file for an internal certificate authority |
 
+## Settings from the server
+The settings page can set `gpu_check`, `gpu_card`, `min_free_vram_mb`, `max_gpu_use` and `poll_interval`
+(`config.REMOTE`). Each heartbeat answer carries them (`{"ok": true, "config": {…}}`); the worker computes
+`base_config.with_remote(config)` — from its **environment** configuration each time, so a setting removed on the
+server goes back to the local value — and logs what changed. A setting present in the worker's own environment
+(`worker.env`) is **pinned** (`Config.pinned`) and wins over the server. Invalid values are ignored. The heartbeat
+reports `config: {pinned, effective}`, shown on the settings page. The GPU check reads the settings in force at each
+round (`build`: `worker.config`), and resolves the vendor once per `GPU_CHECK` value.
+
 ## Logs
 Job ids, attempts, durations, errors and GPU state changes. Never the token, prompts or answers.
 The example unit `worker/systemd/cardfactory-worker.service` runs it as a systemd **user** service with

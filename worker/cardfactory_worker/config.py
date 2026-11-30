@@ -3,7 +3,14 @@
 import os
 import socket
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from typing import Any
+
+# Settings the server may send with each heartbeat answer (the settings page), with their environment variable.
+# A value set in this machine's environment is "pinned": it wins over the server.
+REMOTE = {"gpu_check": "GPU_CHECK", "gpu_card": "GPU_CARD", "min_free_vram_mb": "MIN_FREE_VRAM_MB",
+          "max_gpu_use": "MAX_GPU_USE", "poll_interval": "POLL_INTERVAL"}
+GPU_CHECKS = ("auto", "amd", "nvidia", "off")
 
 
 class ConfigError(ValueError):
@@ -27,6 +34,32 @@ class Config:
     min_free_vram_mb: int = 20000
     max_gpu_use: int = 30
     ca_bundle: str | None = None
+    pinned: frozenset[str] = frozenset()
+
+    def with_remote(self, remote: Any) -> "Config":
+        """This configuration with the server's settings applied, except the pinned ones.
+
+        Called on the environment configuration each time, so a setting removed on the server goes back to
+        the local value. Invalid values are ignored (the server validates them; this is a second guard)."""
+        if not isinstance(remote, dict):
+            return self
+        updates: dict[str, Any] = {}
+        for key, value in remote.items():
+            if key not in REMOTE or key in self.pinned:
+                continue
+            if key == "gpu_check" and value in GPU_CHECKS:
+                updates[key] = value
+            elif key == "gpu_card" and (value is None or (isinstance(value, str) and len(value) <= 50)):
+                updates[key] = value or None
+            elif key in ("min_free_vram_mb", "max_gpu_use") and isinstance(value, int) and value >= 0:
+                updates[key] = value
+            elif key == "poll_interval" and isinstance(value, (int, float)) and 5 <= value <= 3600:
+                updates[key] = float(value)
+        return replace(self, **updates) if updates else self
+
+    def remote_view(self) -> dict[str, Any]:
+        """Reported to the server: the settings in force and which ones this machine pins."""
+        return {"pinned": sorted(self.pinned), "effective": {k: getattr(self, k) for k in REMOTE}}
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] = os.environ) -> "Config":
@@ -74,4 +107,5 @@ class Config:
             min_free_vram_mb=num("MIN_FREE_VRAM_MB", int, cls.min_free_vram_mb),
             max_gpu_use=num("MAX_GPU_USE", int, cls.max_gpu_use),
             ca_bundle=get("CA_BUNDLE"),
+            pinned=frozenset(k for k, name in REMOTE.items() if get(name) is not None),
         )

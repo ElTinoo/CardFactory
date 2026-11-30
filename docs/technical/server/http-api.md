@@ -82,7 +82,7 @@ chunk_count, ocr_pages, drafts_total, drafts_to_review, purge_after, purged_at`.
 ## Worker API — `worker_api/routes.py`
 | Method | Path | Body | Result |
 |---|---|---|---|
-| POST | `/api/worker/heartbeat` | `{worker_id, version?, gpu_free?, models[], gpu_vendor?, gpu_card?, gpu_reason?}` | `{"ok": true}` |
+| POST | `/api/worker/heartbeat` | `{worker_id, version?, gpu_free?, models[], gpu_vendor?, gpu_card?, gpu_reason?, config?}` (`config` ≤ 4 KiB: `{pinned, effective}`) | `{"ok": true, "config": {worker settings set on the server}}` |
 | POST | `/api/worker/lease?max=1..50&kinds=generate,ocr` | `{worker_id, models?}` (`null` = any model) | `{"jobs": [{id, kind, model, attempt, lease_until, request: {method, path, body}}]}`; 422 unknown kind |
 | POST | `/api/worker/jobs/{id}/result` | raw engine JSON | `{accepted, status}`; 404 unknown job |
 | POST | `/api/worker/jobs/{id}/fail` | `{error, retryable=true}` | `{accepted, status}` |

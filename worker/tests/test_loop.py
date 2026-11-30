@@ -31,10 +31,12 @@ class FakeServer:
         if self.down:
             raise TransportError("server down")
 
-    def heartbeat(self, *, version, gpu_free, models, gpu=None):
+    def heartbeat(self, *, version, gpu_free, models, gpu=None, config=None):
         self._check()
         self.heartbeats.append((gpu_free, models))
         self.gpu_states = [*getattr(self, "gpu_states", []), gpu]
+        self.reported_configs = [*getattr(self, "reported_configs", []), config]
+        return {"ok": True, "config": getattr(self, "remote_config", {})}
 
     def lease(self, models):
         self._check()
@@ -223,3 +225,24 @@ def test_heartbeat_carries_the_gpu_state():
     server = FakeServer()
     worker(server, FakeEngine(), gpu=BUSY).run_once()
     assert server.gpu_states[-1].reason == "GPU utilisé par : game"
+
+
+def test_server_settings_apply_except_the_pinned_ones():
+    from cardfactory_worker.config import Config as C
+    base = C.from_env({"CARDFACTORY_URL": "https://s", "WORKER_TOKEN": "t", "WORKER_ID": "w", "GPU_CARD": "card1"})
+    assert base.pinned == frozenset({"gpu_card"})
+    server = FakeServer()
+    server.remote_config = {"poll_interval": 10, "gpu_card": "card0", "max_gpu_use": 50, "unknown": 1}
+    w = Worker(base, server, FakeEngine(), FREE, stop=NoWaitEvent())
+    w.run_once()
+    assert (w.config.poll_interval, w.config.max_gpu_use, w.config.gpu_card) == (10.0, 50, "card1")  # card pinned
+    assert server.reported_configs[-1]["pinned"] == ["gpu_card"]
+    server.remote_config = {}  # the setting removed on the server: back to the local value
+    w.run_once()
+    assert (w.config.poll_interval, w.config.max_gpu_use) == (30.0, 30)
+
+
+def test_invalid_server_values_are_ignored():
+    base = CONFIG
+    assert base.with_remote({"gpu_check": "intel", "poll_interval": 1, "max_gpu_use": -5}) == base
+    assert base.with_remote("nonsense") == base

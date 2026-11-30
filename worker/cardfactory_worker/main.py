@@ -12,6 +12,7 @@ from collections.abc import Callable
 from typing import Any
 
 from cardfactory_worker import __version__, gpu
+from cardfactory_worker import config as config_mod
 from cardfactory_worker.config import Config, ConfigError
 from cardfactory_worker.engine import Engine, EngineError, RequestRejected
 from cardfactory_worker.http import TransportError
@@ -38,6 +39,7 @@ class Worker:
         gpu_check: GpuCheck,
         stop: threading.Event | None = None,
     ):
+        self.base_config = config  # the environment; self.config adds the server's settings
         self.config = config
         self.server = server
         self.engine = engine
@@ -70,12 +72,12 @@ class Worker:
         except (TransportError, EngineError) as exc:
             reason = f"moteur injoignable : {exc}"
             self._note_gpu(reason)
-            self.server.heartbeat(version=__version__, gpu_free=False, models=[], gpu=gpu.GpuState(False, reason))
+            self._heartbeat(gpu_free=False, models=[], state=gpu.GpuState(False, reason))
             return self.config.poll_interval
 
         state = self.gpu_check(engine_vram)
         self._note_gpu(None if state.free else state.reason)
-        self.server.heartbeat(version=__version__, gpu_free=state.free, models=models, gpu=state)
+        self._heartbeat(gpu_free=state.free, models=models, state=state)
         if not state.free and self._quick_checks > 0:
             self._quick_checks -= 1
             return min(QUICK_CHECK_DELAY, self.config.poll_interval)
@@ -92,6 +94,16 @@ class Worker:
             self.process(job)
         self._quick_checks = QUICK_CHECKS
         return 0.0
+
+    def _heartbeat(self, *, gpu_free: bool, models: list[str], state: gpu.GpuState) -> None:
+        answer = self.server.heartbeat(version=__version__, gpu_free=gpu_free, models=models, gpu=state,
+                                       config=self.config.remote_view())
+        remote = answer.get("config") if isinstance(answer, dict) else None
+        new = self.base_config.with_remote(remote or {})
+        if new != self.config:
+            changed = {k: getattr(new, k) for k in config_mod.REMOTE if getattr(new, k) != getattr(self.config, k)}
+            log.info("settings from the server: %s", ", ".join(f"{k}={v}" for k, v in changed.items()))
+            self.config = new
 
     # -- one job ------------------------------------------------------------
 
@@ -159,14 +171,21 @@ def resolve_vendor(setting: str, detect: Callable[[], str | None] = gpu.detect) 
 
 
 def build(config: Config, stop: threading.Event | None = None) -> Worker:
-    vendor = resolve_vendor(config.gpu_check)
-    if vendor is None:
-        log.error("GPU_CHECK=auto: neither rocm-smi nor nvidia-smi is installed; no job will be taken "
-                  "(install one, or set GPU_CHECK=off)")
-    else:
-        log.info("GPU check: %s", vendor)
+    vendors: dict[str, str | None] = {}  # GPU_CHECK setting → vendor, resolved once per value
+
+    def vendor_for(setting: str) -> str | None:
+        if setting not in vendors:
+            vendors[setting] = resolve_vendor(setting)
+            if vendors[setting] is None:
+                log.error("GPU_CHECK=auto: neither rocm-smi nor nvidia-smi is installed; no job will be taken "
+                          "(install one, or set GPU_CHECK=off)")
+            else:
+                log.info("GPU check: %s", vendors[setting])
+        return vendors[setting]
 
     def gpu_check(engine_vram: int) -> gpu.GpuState:
+        current = worker.config  # the settings in force, possibly changed by the server
+        vendor = vendor_for(current.gpu_check)
         if vendor == "off":
             return gpu.GpuState(True, "contrôle GPU désactivé", "off")
         if vendor is None:
@@ -174,13 +193,15 @@ def build(config: Config, stop: threading.Event | None = None) -> Worker:
                                        "installez-en un ou réglez GPU_CHECK=off")
         return gpu.check(
             vendor=vendor,
-            card_name=config.gpu_card,
-            min_free_vram_mb=config.min_free_vram_mb,
-            max_gpu_use=config.max_gpu_use,
+            card_name=current.gpu_card,
+            min_free_vram_mb=current.min_free_vram_mb,
+            max_gpu_use=current.max_gpu_use,
             engine_vram=engine_vram,
         )
 
-    return Worker(config, ServerAPI(config), Engine(config.engine_url, config.engine_timeout), gpu_check, stop)
+    worker = Worker(config, ServerAPI(config), Engine(config.engine_url, config.engine_timeout), gpu_check, stop)
+    vendor_for(config.gpu_check)
+    return worker
 
 
 def main() -> int:

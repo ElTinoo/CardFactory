@@ -36,9 +36,12 @@ class ServerAPI:
             raise ServerError(resp)
         return resp.body
 
-    def heartbeat(self, *, version: str, gpu_free: bool, models: list[str], gpu=None) -> Any:
-        """`gpu`: the GpuState of this round (vendor, card, and why the card is busy), shown in the UI."""
+    def heartbeat(self, *, version: str, gpu_free: bool, models: list[str], gpu=None, config=None) -> Any:
+        """`gpu`: the GpuState of this round (vendor, card, and why the card is busy), shown in the UI.
+        `config`: the worker's settings in force and its pinned keys. Answers {"ok", "config": server settings}."""
         body = {"worker_id": self._config.worker_id, "version": version, "gpu_free": gpu_free, "models": models}
+        if config is not None:
+            body["config"] = config
         if gpu is not None:
             body.update(gpu_vendor=gpu.vendor or None, gpu_card=gpu.card or None,
                         gpu_reason=None if gpu.free else gpu.reason[:300])

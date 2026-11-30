@@ -70,7 +70,7 @@ def test_health_needs_no_token(client):
 
 def test_heartbeat_upserts_worker_status(client, db, clock):
     body = {"worker_id": "gpu-box", "version": "0.1", "gpu_free": True, "models": [MODEL]}
-    assert client.post("/api/worker/heartbeat", json=body, headers=AUTH).json() == {"ok": True}
+    assert client.post("/api/worker/heartbeat", json=body, headers=AUTH).json() == {"ok": True, "config": {}}
     clock.advance(30)
     body.update(gpu_free=False, models=[])
     client.post("/api/worker/heartbeat", json=body, headers=AUTH)
@@ -160,7 +160,7 @@ def test_unknown_job_is_404(client):
 def test_heartbeat_stores_the_gpu_state_shown_in_the_overview(client):
     body = {"worker_id": "gpu-box", "gpu_free": False, "gpu_vendor": "nvidia", "gpu_card": "0",
             "gpu_reason": "GPU utilisé par : steam"}
-    assert client.post("/api/worker/heartbeat", json=body, headers=AUTH).json() == {"ok": True}
+    assert client.post("/api/worker/heartbeat", json=body, headers=AUTH).json()["ok"] is True
     from tests.conftest import PASSWORD
     client.post("/api/auth/login", json={"password": PASSWORD})
     w = client.get("/api/overview").json()["worker"]
@@ -169,4 +169,20 @@ def test_heartbeat_stores_the_gpu_state_shown_in_the_overview(client):
 
 def test_heartbeat_without_gpu_details_still_works(client):
     """An older worker sends no GPU details."""
-    assert client.post("/api/worker/heartbeat", json={"worker_id": "old"}, headers=AUTH).json() == {"ok": True}
+    assert client.post("/api/worker/heartbeat", json={"worker_id": "old"}, headers=AUTH).json()["ok"] is True
+
+
+def test_heartbeat_answers_the_worker_settings_and_stores_its_pins(client):
+    from tests.conftest import PASSWORD
+    client.post("/api/auth/login", json={"password": PASSWORD})
+    client.put("/api/settings", json={"worker_gpu_check": "nvidia", "worker_poll_interval": 15})
+    config = {"pinned": ["gpu_card"], "effective": {"gpu_check": "nvidia", "gpu_card": "1", "poll_interval": 15.0}}
+    r = client.post("/api/worker/heartbeat", json={"worker_id": "gpu-box", "config": config}, headers=AUTH)
+    assert r.json()["config"] == {"gpu_check": "nvidia", "poll_interval": 15}
+    page = client.get("/api/settings").json()["worker"]
+    assert (page["id"], page["pinned"], page["effective"]["gpu_card"]) == ("gpu-box", ["gpu_card"], "1")
+
+
+def test_heartbeat_config_is_bounded(client):
+    big = {"pinned": [], "effective": {"x": "y" * 5000}}
+    assert client.post("/api/worker/heartbeat", json={"worker_id": "w", "config": big}, headers=AUTH).status_code == 422
