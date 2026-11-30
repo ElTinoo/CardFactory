@@ -30,8 +30,12 @@ def _note_types(request: Request):
 
 
 @protected.get("/profiles", tags=["generation"])
-def list_profiles(conn: Conn) -> list[dict]:
-    return [{"id": pid, **spec.model_dump()} for pid, spec in profiles.list_all(conn)]
+def list_profiles(conn: Conn, settings: AppSettings) -> list[dict]:
+    """`default`: the profile preselected in the UI (DEFAULT_PROFILE / settings page, else the first one)."""
+    found = profiles.list_all(conn)
+    names = [spec.name for _, spec in found]
+    default = settings.default_profile if settings.default_profile in names else (names[0] if names else None)
+    return [{"id": pid, **spec.model_dump(), "default": spec.name == default} for pid, spec in found]
 
 
 @protected.post("/documents/{doc_id}/generate", tags=["generation"])

@@ -34,7 +34,8 @@ Hash routing; `route()` clears the polling timer and the keyboard handler of the
 | `#/` | `documentsView` | documents list (status badge, counts, "Relire" link), upload panel with progress; polls while something is in progress |
 | `#/doc/<id>` | `documentView` | pages, chunks, generation (profile choice, per-chunk progress bar, what runs and waits, worker state, retry), drafts panel with bulk selection, "Envoyer vers Anki", re-extraction, deletion, purge information |
 | `#/review/<id>` | `reviewView` | card-by-card review of `to_review` drafts |
-| `#/status` | `statusView` | worker, Anki status and "Synchroniser maintenant", profiles, logout |
+| `#/status` | `statusView` | worker (GPU state and why it is busy), Anki status and "Synchroniser maintenant", profiles, logout |
+| `#/settings` | `settingsView` | the [settings page](settings.md): one form per section (inputs built from the API: number bounds, choices), origin of each value, "Rétablir", pins of the worker's own machine; read-only server configuration (secrets as configured / absent only) |
 
 `poll(fn, ms=4000)` schedules a refresh while a view waits for background work. During a generation only the
 progress panel is refreshed (`refreshGeneration`, from `/generation` and `/overview`), so the cards list and its

@@ -56,7 +56,8 @@ Without configuration, data goes to `server/data/` (ignored by Git).
 ### UI
 
 The UI is a PWA served on `/` after login: documents, PDF upload, generation, card-by-card review
-(keyboard: `G`/`→` keep, `M` edit, `R`/`←` reject, `U` undo) and the worker and Anki status. Its tests drive a real browser:
+(keyboard: `G`/`→` keep, `M` edit, `R`/`←` reject, `U` undo), the worker and Anki status, and a settings page
+(GPU check, generation, documents, queue, sessions; secrets and paths stay in `.env`). Its tests drive a real browser:
 
 ```sh
 cd server

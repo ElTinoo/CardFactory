@@ -15,7 +15,7 @@ from app.anki_bridge.bridge import Deck, Snapshot
 from app.config import Settings
 from app.main import create_app
 from tests.anki_server import free_port
-from tests.conftest import AUTH, PASSWORD
+from tests.conftest import AUTH, PASSWORD, TOKEN
 from tests.gen_helpers import NOTE_TYPES, pretend_downloaded, raw
 from tests.pdf_factory import PageSpec, build, to_bytes
 
@@ -321,3 +321,40 @@ def test_fast_double_press_does_not_skip_a_card(page, live, tmp_path):
     page.keyboard.press("g")  # pressed before the next card is shown: ignored
     expect(question(page)).to_have_text(re.compile(r"^Trap"))
     expect(page.locator(".card .meta")).to_contain_text("2 / 4")
+
+
+def setting(page, base, key):
+    """Read a setting through the API, with the page's session."""
+    return next(x for x in page.request.get(f"{base}/api/settings").json()["settings"] if x["key"] == key)
+
+
+def test_settings_page(page, live):
+    login(page)
+    page.click("header nav a:has-text('Paramètres')")
+    page.wait_for_selector("h1:has-text('Paramètres')")
+    documents = page.locator("form[data-section=documents]")
+    expect(documents.locator("text=Taille maximale d'un PDF")).to_be_visible()
+
+    # change a setting: it is saved, marked as changed here, and applies at once
+    documents.locator("input[name=max_upload_mb]").fill("7")
+    documents.locator("button:has-text('Enregistrer')").click()
+    expect(page.locator("text=Paramètres enregistrés.")).to_be_visible()
+    expect(documents.locator("text=modifié ici")).to_be_visible()
+    assert setting(page, live, "max_upload_mb")["value"] == 7
+
+    # back to the default
+    documents.locator("button:has-text('Rétablir')").click()
+    expect(documents.locator("text=modifié ici")).to_have_count(0)
+    assert setting(page, live, "max_upload_mb")["value"] == 100
+
+    # an invalid value is refused with the server's message
+    documents.locator("input[name=max_pages]").evaluate("el => el.removeAttribute('min')")
+    documents.locator("input[name=max_pages]").fill("0")
+    documents.locator("button:has-text('Enregistrer')").click()
+    expect(page.locator(".toast-error", has_text="Nombre maximal de pages")).to_be_visible()
+
+    # worker settings offer the vendors; secrets are shown as present, never their values
+    expect(page.locator("form[data-section=worker] select[name=worker_gpu_check] option")).to_have_count(5)
+    expect(page.locator("text=WORKER_TOKEN configuré")).to_be_visible()
+    assert TOKEN not in page.content()
+    assert page.errors == []

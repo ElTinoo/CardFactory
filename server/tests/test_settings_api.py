@@ -94,3 +94,11 @@ def test_purge_delay_comes_from_the_settings(db):
                " VALUES (?, 'Basic', '{}', 'accepted', 'synced')", (chunk,))
     anki_export.refresh_status(db, doc, 1000, purge_days=5)
     assert db.execute("SELECT status, purge_after FROM documents").fetchone()[:] == ("in_anki", 1000 + 5 * 86400)
+
+
+def test_default_profile_is_marked(auth_client):
+    profiles = auth_client.get("/api/profiles").json()
+    assert [p["default"] for p in profiles].count(True) == 1 and profiles[0]["default"]
+    other = profiles[-1]["name"]
+    auth_client.put("/api/settings", json={"default_profile": other})
+    assert next(p for p in auth_client.get("/api/profiles").json() if p["default"])["name"] == other

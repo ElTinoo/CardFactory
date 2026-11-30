@@ -13,6 +13,7 @@ const routes = [
   [/^#\/doc\/(\d+)$/, documentView],
   [/^#\/review\/(\d+)$/, reviewView],
   [/^#\/status$/, statusView],
+  [/^#\/settings$/, settingsView],
 ];
 
 function route() {
@@ -140,7 +141,7 @@ async function documentView(id) {
   const gp = el("div", { class: "panel" }, el("h2", {}, "Génération"));
   if (status === "chunked") {
     const select = el("select", { "aria-label": "Profil" },
-      profiles.map((p) => el("option", { value: p.id }, `${p.name} — ${p.description || p.deck}`)));
+      profiles.map((p) => el("option", { value: p.id, selected: p.default }, `${p.name} — ${p.description || p.deck}`)));
     const go = el("button", { class: "primary", onclick: async () => {
       go.disabled = true;
       try {
@@ -459,3 +460,98 @@ async function statusView() {
 window.addEventListener("hashchange", route);
 route();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+
+// --- settings ------------------------------------------------------------------------------
+
+const ORIGINS = { default: "par défaut", env: "variable d'environnement", ui: "modifié ici" };
+
+function settingInput(s) {
+  const value = s.value ?? "";
+  if (s.choices.length) {
+    const options = (s.value === null ? [""] : []).concat(s.choices);
+    return el("select", { name: s.key, "aria-label": s.label },
+      options.map((c) => el("option", { value: c, selected: c === value }, c === "" ? "(valeur du worker)" : c)));
+  }
+  const attrs = { name: s.key, "aria-label": s.label, value };
+  if (s.type === "int") {
+    Object.assign(attrs, { type: "number", step: 1, inputmode: "numeric" });
+    if (s.ge !== undefined) attrs.min = s.ge;
+    if (s.gt !== undefined) attrs.min = s.gt + 1;
+    if (s.le !== undefined) attrs.max = s.le;
+    if (s.lt !== undefined) attrs.max = s.lt - 1;
+  } else {
+    attrs.type = "text";
+  }
+  if (s.value === null) attrs.placeholder = s.key.startsWith("worker_") ? "valeur du worker" : "—";
+  return el("input", attrs);
+}
+
+function readInput(input, s) {
+  const raw = input.value.trim();
+  if (raw === "") return null;
+  return s.type === "int" ? Number(raw) : raw;
+}
+
+function settingRow(s, workerInfo, onReset) {
+  const short = s.key.replace(/^worker_/, "");
+  const pinned = s.key.startsWith("worker_") && workerInfo && workerInfo.pinned.includes(short);
+  const notes = [ORIGINS[s.origin]];
+  if (s.origin === "ui" && s.default !== null) notes.push(`défaut : ${s.default}`);
+  if (pinned) notes.push(`fixé sur la machine du worker « ${workerInfo.id} » (${workerInfo.effective[short]}) : ce réglage ne s'y applique pas`);
+  return el("div", { class: "setting" },
+    el("label", { class: "setting-label" }, s.label, s.unit ? el("span", { class: "muted" }, ` (${s.unit})`) : null),
+    el("div", { class: "row" }, settingInput(s),
+      s.origin === "ui" ? el("button", { type: "button", class: "small", onclick: () => onReset(s.key) }, "Rétablir") : null),
+    s.help ? el("p", { class: "muted small" }, s.help) : null,
+    el("p", { class: `small ${pinned ? "warn" : "muted"}` }, notes.join(" · ")));
+}
+
+async function settingsView() {
+  const data = await get("/settings");
+  const save = async (changes) => {
+    try { await api("PUT", "/settings", changes); toast("Paramètres enregistrés."); settingsView().catch(showError); }
+    catch (e) { toast(e.message, "error"); }
+  };
+  const reset = (key) => save({ [key]: null });
+
+  const sections = new Map();
+  for (const s of data.settings) {
+    if (!sections.has(s.section)) sections.set(s.section, { label: s.section_label, items: [] });
+    sections.get(s.section).items.push(s);
+  }
+  const panels = [];
+  for (const [key, section] of sections) {
+    const form = el("form", { class: "panel settings-form", "data-section": key },
+      el("h2", {}, section.label),
+      key === "worker" ? el("p", { class: "muted small" },
+        "Envoyés au worker à chaque passage. Une valeur fixée dans son worker.env reste prioritaire.") : null,
+      section.items.map((s) => settingRow(s, data.worker, reset)),
+      el("div", { class: "row" }, el("span", { class: "spacer" }), el("button", { class: "primary", type: "submit" }, "Enregistrer")));
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const changes = {};
+      for (const s of section.items) {
+        const value = readInput(form.elements[s.key], s);
+        if (value !== s.value) changes[s.key] = value;
+      }
+      if (!Object.keys(changes).length) return toast("Aucun changement.");
+      save(changes);
+    });
+    panels.push(form);
+  }
+
+  const i = data.info;
+  const line = (label, value) => el("p", { class: "small" }, el("span", { class: "muted" }, `${label} : `), String(value ?? "—"));
+  const info = el("div", { class: "panel" }, el("h2", {}, "Configuration du serveur (lecture seule)"),
+    el("p", { class: "muted small" }, "Ces valeurs viennent du fichier .env du serveur et ne se modifient pas ici."),
+    line("Base de données", `${i.paths.database} (journal ${i.journal_mode})`),
+    line("Fichiers", i.paths.files),
+    line("Copie de la collection Anki", i.paths.collection),
+    line("Profils", i.paths.profiles),
+    line("Serveur de synchro Anki", i.anki.endpoint ? `${i.anki.endpoint} (compte ${i.anki.username})` : "non configuré"),
+    line("Moteur LLM", i.engine),
+    line("Secrets", Object.entries(i.secrets).map(([k, ok]) => `${k} ${ok ? "configuré" : "absent"}`).join(" · ")),
+    line("Versions", `CardFactory ${i.versions.cardfactory} · Anki ${i.versions.anki} · pymupdf ${i.versions.pymupdf}`));
+
+  clear(main, el("h1", {}, "Paramètres"), panels, info);
+}

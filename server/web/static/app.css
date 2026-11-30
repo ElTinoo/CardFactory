@@ -108,3 +108,9 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; }
 .login h1 { margin: 0 0 8px; }
 .login .msg { min-height: 1.4em; margin: 0; color: var(--reject); }
 .nowrap { white-space: nowrap; }
+.setting { padding: 10px 0; border-top: 1px solid var(--line); }
+.setting:first-of-type { border-top: 0; }
+.setting-label { display: block; font-weight: 600; margin-bottom: 4px; }
+.setting p { margin: 4px 0 0; }
+.setting input[type="number"] { width: 10em; }
+.setting input[type="text"] { width: 18em; }

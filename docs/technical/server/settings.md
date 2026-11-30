@@ -38,6 +38,13 @@ hooks). Called at startup (lifespan, after the migrations) and after each `PUT`.
 `info` is read-only: data paths, journal mode, Anki endpoint and user name, **presence** of the secrets (`true`/`false`,
 never the values), engine, versions.
 
+## The page (`#/settings`)
+One form per section, built from `GET /api/settings` (input type, bounds, choices, unit). "Enregistrer" sends
+the changed values of that section; an emptied field goes back to the default; "Rétablir" removes one override.
+Each setting shows its origin, its default when changed here, and for worker settings whether the worker's machine
+pins it. A read-only panel shows the server configuration. `default_profile` marks one profile `default` in
+`GET /api/profiles`, preselected on the document page.
+
 ## Editable settings
 | Section | Keys |
 |---|---|

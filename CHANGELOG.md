@@ -16,6 +16,9 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 - **Worker**: no more 30 s pause between jobs when the GPU still looks busy from the previous answer.
 
 ### Added
+- **Settings page** (Paramètres): worker and GPU, generation, documents, job queue and sessions settings can be changed
+  from the UI and apply at once; the environment gives the defaults; secrets, paths and the Anki account stay in
+  `.env` (shown read-only). Worker settings reach the worker with each heartbeat; its own `worker.env` wins.
 - **NVIDIA GPU check** (`nvidia-smi`) with the same rules as AMD, and `GPU_CHECK=auto` (default) to use whichever
   tool is installed. The worker reports why the GPU is busy ("GPU utilisé par : steam"), shown in the UI.
 
