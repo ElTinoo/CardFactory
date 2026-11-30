@@ -62,6 +62,18 @@ Pipeline, page by page then document-wide:
 Images and diagrams are ignored in v0.1 (pages flagged `needs_ocr`
 await v0.3).
 
+## Preparation (the user's rules)
+`pdf.Rules` (from `documents.prep_rules_json`, migration 0010) is passed to the child (`--rules`) and **wins over the
+automatic rules**: `pages` forces a page out (`excluded = "user"`) or in (no TOC or blank detection); `zones` (PDF
+points, a line belongs to a zone when its center is inside): `exclude` drops the lines, `keep` keeps only the lines in
+the page's keep zones, `restore` keeps lines the automatic rules would remove (repeated, page numbers).
+
+The extraction also returns a **layout** per page (`layout_page`: size, exclusion reason, chunks, and each line's box,
+decision — `kept`, `repeated`, `page_number`, `user`, or `page` when the whole page is out — and heading level). The
+extractor writes it to `FILES_DIR/layout/<sha256>.json`; page images are rendered on demand by
+`app.pipeline.render_child` (same isolation as the extraction) and cached in `FILES_DIR/pages/<sha256>/`. Both are
+deleted with the PDF (purge, deletion: `extractor.remove_derived`). The rules can change until cards exist.
+
 ## Calibrating
 `python -m app.cli extract file.pdf --target-tokens N` prints removed lines, excluded pages, headings and chunks
 ([CLI](cli.md)). Unit tests build PDFs with `tests/pdf_factory.py`.

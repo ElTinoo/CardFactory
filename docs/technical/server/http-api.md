@@ -43,6 +43,9 @@ Error bodies are `{"detail": "…"}`; many messages are in French because the UI
 | GET | `/api/documents/{id}/chunks` | chunks with an estimated `tokens` |
 | POST | `/api/documents/{id}/reextract` | `{"target_tokens"?}`; 409 while extracting, once purged, or once drafts exist |
 | PATCH | `/api/documents/{id}` | `{"title"}` (1–200 chars, spaces normalized): the displayed name; cards already generated keep their source field and `src::` tag |
+| GET | `/api/documents/{id}/layout` | the preparation: `{rules, pages: [{page, width, height, excluded, needs_ocr, chunks, lines: [{x0, y0, x1, y1, text, decision, heading}]}], locked, status}` |
+| PUT | `/api/documents/{id}/preparation` | `{pages: {"3": "exclude"|"include"}, zones: [{page, mode: exclude|keep|restore, x0, y0, x1, y1}]}` (PDF points) → saved, document re-chunked; 409 while extracting, once purged or once cards exist; 422 invalid rules |
+| GET | `/api/documents/{id}/pages/{n}/image?w=` | the page as PNG (width 480, 960 or 1440), rendered in a child process and cached; 410 once the PDF is purged |
 | DELETE | `/api/documents/{id}` | 204; 409 while extracting or once drafts exist; deletes the PDF file |
 
 `DocumentOut`: `id, filename, title, status, error, pages, size_bytes, chunk_target_tokens, created_at,

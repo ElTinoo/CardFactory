@@ -41,7 +41,7 @@ Hash routing; `route()` clears the polling timer and the keyboard handler of the
 | Hash | View | Does |
 |---|---|---|
 | `#/` | `documentsView` | grid of document cards (`docCard`): stage, title, a big number (cards to review, chunks done, cards to send, cards in Anki) and **one** action for the stage (Générer les cartes, Relire, Envoyer vers Anki); upload button and drop anywhere on the page; polls while something runs |
-| `#/doc/<id>[/<section>]` | `documentView` | left: the document card (`docFiche`: name editable in place with "Renommer", steps Déposé → Découpé → Généré → Relu → Dans Anki, main and secondary actions) and the section menu; right: the section — `cards` (default: filter chips, mini cards, selection and bulk bar), `generation` (profile choice and "Lancer la génération", or per-chunk progress), `text` (chunks), `advanced` (pages excluded or for OCR, purge, re-chunking, deletion) |
+| `#/doc/<id>[/<section>]` | `documentView` | left: the document card (`docFiche`: name editable in place with "Renommer", steps Déposé → Découpé → Généré → Relu → Dans Anki, main and secondary actions) and the section menu; right: the section — `cards` (default: filter chips, mini cards, selection and bulk bar), `generation` (profile choice and "Lancer la génération", or per-chunk progress), `text` (chunks), `advanced` (pages excluded or for OCR, purge, re-chunking, deletion), and `prepare` (below); without a section in the address, `prepare` until cards exist, then `cards` |
 | `#/review/<id>` | `reviewView` | review of **one document**, one card at a time |
 | `#/settings` | `settingsView` | the [settings page](settings.md) |
 
@@ -52,6 +52,15 @@ still shows what needs attention (jobs waiting for an absent worker, Anki sync e
 
 While a document generates, only the progress (`#generation-panel` and the current step) refreshes
 (`refreshGenerating`); the page is rebuilt once when the generation ends.
+
+### Preparation (`prepareSection`)
+The pages as images (`loading="lazy"`), with an overlay drawn from `GET /layout`: lines removed by the extraction in
+red, headings in blue, the user's zones dashed (red exclude, green keep only, violet restore) with a × to remove them;
+pages out are greyed and hatched, with their reason. Tools: Consulter, Exclure une zone, Ne garder que, Réintégrer une
+zone (draw with mouse or finger: `touch-action: none` only while a drawing tool is on), page toggle (exclude, force
+in, undo the rule), "Ne garder que les pages a à b". Changes stay local until "Enregistrer et redécouper"
+(`PUT /preparation`), then the view follows the re-chunking. Read-only once cards exist. Overlay positions are set in %
+through the CSSOM.
 
 ### Review view
 - Header: back button, document title, "Relecture · carte N sur M", progress bar.

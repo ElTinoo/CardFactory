@@ -392,3 +392,47 @@ def test_settings_page(page, live):
     expect(page.locator("text=WORKER_TOKEN configuré")).to_be_visible()
     assert TOKEN not in page.content()
     assert page.errors == []
+
+
+def test_preparation(page, live, tmp_path):
+    login(page)
+    specs = []
+    for i in range(3):
+        p = PageSpec()
+        p.heading(f"{i + 1}. Part P{i}", 16).paragraph(4, tag=f"PREP{i}")
+        specs.append(p)
+    from tests.pdf_factory import with_footer
+    pdf_path = tmp_path / "prep.pdf"
+    pdf_path.write_bytes(to_bytes(build(with_footer(specs, "Confidential training material"))))
+    page.set_input_files("#file-input", str(pdf_path))
+    # a new document opens on its preparation, once chunked
+    page.wait_for_selector(".prep-page", timeout=30000)
+    expect(page.locator(".prep-page")).to_have_count(3)
+    expect(page.locator(".prep-page img").first).to_have_js_property("complete", True)
+    assert page.locator(".prep-page img").first.evaluate("i => i.naturalWidth") > 0  # rendered by the server
+    assert page.locator(".prep-line.removed").count() >= 3  # the repeated footer, page after page
+    assert page.locator(".prep-line.heading").count() >= 3
+
+    # exclude page 2, draw an excluded zone on page 3
+    page.locator(".prep-page").nth(1).locator("button:has-text('Exclure la page')").click()
+    page.click("button.chip:has-text('Exclure une zone')")
+    sheet = page.locator(".prep-page").nth(2).locator(".prep-overlay")
+    sheet.evaluate("el => el.scrollIntoView({block: 'center'})")  # clear of the sticky tools and save bar
+    b = sheet.bounding_box()
+    page.mouse.move(b["x"] + b["width"] * 0.1, b["y"] + b["height"] * 0.45)
+    page.mouse.down()
+    page.mouse.move(b["x"] + b["width"] * 0.9, b["y"] + b["height"] * 0.62, steps=5)
+    page.mouse.up()
+    expect(page.locator(".prep-zone.exclude")).to_have_count(1)
+    expect(page.locator(".prep-bar")).to_contain_text("non enregistré")
+    page.click("button:has-text('Enregistrer et redécouper')")
+
+    # re-chunked with the rules: page 2 excluded, the zone kept
+    expect(page.locator(".prep-page").nth(1).locator(".tag")).to_have_text("exclue par vous", timeout=30000)
+    expect(page.locator(".prep-zone.exclude")).to_have_count(1)
+    expect(page.locator(".prep-bar")).not_to_contain_text("non enregistré")
+    page.click(".section-nav a:has-text('Texte découpé')")
+    page.wait_for_selector(".chunk-text", state="attached")
+    texts = " ".join(page.locator(".chunk-text").all_text_contents())
+    assert "PREP1" not in texts and "PREP0" in texts
+    assert page.errors == []

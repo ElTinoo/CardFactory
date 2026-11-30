@@ -13,7 +13,7 @@ let keyHandler = null;
 
 const routes = [
   [/^#?\/?$/, () => documentsView()],
-  [/^#\/doc\/(\d+)(?:\/(cards|generation|text|advanced))?$/, (id, section) => documentView(Number(id), section || "cards")],
+  [/^#\/doc\/(\d+)(?:\/(cards|prepare|generation|text|advanced))?$/, (id, section) => documentView(Number(id), section || null)],
   [/^#\/review\/(\d+)$/, (id) => reviewView(Number(id))],
   [/^#\/settings$/, () => settingsView()],
   [/^#\/status$/, () => { location.hash = "#/"; openStatus(); return Promise.resolve(); }],  // the old status page
@@ -262,13 +262,16 @@ document.addEventListener("drop", (e) => {
 
 // --- one document -------------------------------------------------------------------------------
 
-const SECTIONS = [["cards", "Cartes"], ["generation", "Génération"], ["text", "Texte découpé"], ["advanced", "Avancé"]];
+const SECTIONS = [["cards", "Cartes"], ["prepare", "Préparation"], ["generation", "Génération"], ["text", "Texte découpé"], ["advanced", "Avancé"]];
+const BEFORE_CARDS = ["uploaded", "extracting", "chunked", "error"];
 
 async function documentView(id, section) {
   const [doc, gen, review, overview] = await Promise.all([
     get(`/documents/${id}`), get(`/documents/${id}/generation`), get(`/documents/${id}/review`), refreshStatus(),
   ]);
   const status = gen.status;
+  // No section in the address: preparation until there are cards, then the cards.
+  section = section || (BEFORE_CARDS.includes(status) ? "prepare" : "cards");
   const title = doc.title || doc.filename;
   const counts = review.counts;
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
@@ -286,7 +289,7 @@ async function documentView(id, section) {
     el("a", { href: "#/", class: "small" }, "← Vos documents"),
     el("div", { class: "doc-layout" }, el("aside", { class: "doc-side" }, docFiche(ctx), nav), panel));
   await renderSection(section, ctx, panel);
-  if (["uploaded", "extracting"].includes(status)) poll(() => documentView(id, section));
+  if (["uploaded", "extracting"].includes(status)) poll(() => documentView(id, location.hash.includes("/prepare") ? "prepare" : null));
   if (status === "generating") poll(() => refreshGenerating(ctx, section, panel));
 }
 
@@ -306,7 +309,10 @@ function docFiche(c) {
       el("span", {}, label), cls === "current" ? el("span", { class: "visually-hidden" }, " (étape en cours)") : null);
   }));
   const actions = [];
-  if (c.status === "chunked") actions.push(el("button", { type: "button", class: "primary", onclick: () => { location.hash = `#/doc/${c.id}/generation`; } }, "Générer les cartes"));
+  if (c.status === "chunked") {
+    actions.push(el("button", { type: "button", class: "primary", onclick: () => { location.hash = `#/doc/${c.id}/generation`; } }, "Générer les cartes"));
+    actions.push(el("button", { type: "button", onclick: () => { location.hash = `#/doc/${c.id}/prepare`; } }, "Préparer le texte"));
+  }
   if (c.counts.to_review) actions.push(el("button", { type: "button", class: "primary", onclick: () => { location.hash = `#/review/${c.id}`; } },
     `Relire ${plural(c.counts.to_review, "carte", "cartes")}`));
   if (c.toSend) actions.push(sendButton(c, !c.counts.to_review));
@@ -360,6 +366,7 @@ function sendButton(c, primary) {
 async function renderSection(section, c, panel) {
   if (section === "generation") return clear(panel, await generationSection(c));
   if (section === "text") return clear(panel, await textSection(c));
+  if (section === "prepare") return clear(panel, await prepareSection(c));
   if (section === "advanced") return clear(panel, advancedSection(c));
   return clear(panel, cardsSection(c));
 }
@@ -514,6 +521,188 @@ async function refreshGenerating(c, section, panel) {
   const steps = document.querySelector(".steps li.current span:nth-child(2)");
   if (steps) steps.textContent = `Génération (${gen.chunks.done} / ${gen.chunks_total})`;
   poll(() => refreshGenerating(c, section, panel));
+}
+
+// Preparation: the pages as images, what the extraction did drawn over them, and the user's corrections
+// (exclude or force in a page; draw zones to exclude, to keep only, or to restore). Saved rules re-chunk.
+const PREP_MODES = [
+  ["view", "Consulter"],
+  ["exclude", "Exclure une zone"],
+  ["keep", "Ne garder que"],
+  ["restore", "Réintégrer une zone"],
+];
+const PAGE_REASONS = { toc: "sommaire", blank: "page vide", user: "exclue par vous" };
+const DECISION_LABEL = { repeated: "en-tête ou pied de page répété", page_number: "numéro de page", user: "zone exclue par vous" };
+
+async function prepareSection(c) {
+  if (["uploaded", "extracting"].includes(c.status)) {
+    return [el("h2", {}, "Préparation"), el("div", { class: "empty" }, "Découpage en cours… la préparation s'affichera ensuite.")];
+  }
+  const data = await get(`/documents/${c.id}/layout`);
+  if (!data.pages.length) {
+    return [el("h2", {}, "Préparation"), el("div", { class: "empty" }, "Aperçu indisponible : relancez le découpage (section Avancé).")];
+  }
+  const saved = JSON.stringify(data.rules);
+  const rules = JSON.parse(saved);
+  const locked = data.locked;
+  let mode = "view";
+  const pageNodes = new Map();
+
+  const dirty = () => JSON.stringify(rules) !== saved;
+  const save = el("button", { type: "button", class: "primary", disabled: true, onclick: async () => {
+    save.disabled = true;
+    try {
+      await api("PUT", `/documents/${c.id}/preparation`, rules);
+      toast("Règles enregistrées : redécoupage en cours.");
+      route();
+    } catch (e) { toast(e.message, "error"); refreshBar(); }
+  } }, "Enregistrer et redécouper");
+  const reset = el("button", { type: "button", class: "quiet", disabled: true, onclick: () => {
+    Object.assign(rules, JSON.parse(saved));
+    for (const n of pageNodes.keys()) drawPage(n);
+    refreshBar();
+  } }, "Annuler les changements");
+  const changes = el("span", { class: "small muted" });
+  const refreshBar = () => {
+    const d = dirty();
+    save.disabled = reset.disabled = !d || !!locked;
+    const nPages = Object.keys(rules.pages).length, nZones = rules.zones.length;
+    changes.textContent = `${plural(nPages, "règle de page", "règles de page")} · ${plural(nZones, "zone", "zones")}${d ? " · non enregistré" : ""}`;
+  };
+
+  const modeChips = el("div", { class: "row", role: "group", "aria-label": "Outil" });
+  const drawModes = () => clear(modeChips, PREP_MODES.map(([key, label]) => el("button", { type: "button", class: "chip",
+    "aria-pressed": String(mode === key), disabled: !!locked && key !== "view",
+    onclick: () => { mode = key; drawModes(); document.body.classList.toggle("prep-drawing", mode !== "view"); } }, label)));
+  drawModes();
+
+  const from = el("input", { type: "number", min: 1, max: data.pages.length, id: "keep-from", class: "page-input", placeholder: "1" });
+  const to = el("input", { type: "number", min: 1, max: data.pages.length, id: "keep-to", class: "page-input", placeholder: String(data.pages.length) });
+  const range = el("div", { class: "row small" }, el("label", { for: "keep-from" }, "Ne garder que les pages"), from,
+    el("label", { for: "keep-to" }, "à"), to,
+    el("button", { type: "button", class: "small", disabled: !!locked, onclick: () => {
+      const a = Number(from.value || 1), b = Number(to.value || data.pages.length);
+      if (!(a >= 1 && b >= a && b <= data.pages.length)) return toast("Plage de pages invalide.", "error");
+      for (const p of data.pages) {
+        if (p.page < a || p.page > b) rules.pages[p.page] = "exclude";
+        else if (rules.pages[p.page] === "exclude") delete rules.pages[p.page];
+        drawPage(p.page);
+      }
+      refreshBar();
+    } }, "Appliquer"));
+
+  function pageState(p) {
+    const rule = rules.pages[p.page];
+    if (rule === "exclude") return { out: true, reason: PAGE_REASONS.user };
+    if (rule === "include") return { out: false, reason: "réintégrée par vous" };
+    if (p.excluded && p.excluded !== "user") return { out: true, reason: PAGE_REASONS[p.excluded] };
+    if (p.needs_ocr) return { out: true, reason: "image sans texte (OCR en v0.3)" };
+    return { out: false, reason: "" };
+  }
+
+  function drawPage(n) {
+    const node = pageNodes.get(n);
+    const p = data.pages[n - 1];
+    const state = pageState(p);
+    const rule = rules.pages[n];
+    let toggle = null;
+    if (!locked) {
+      if (rule) toggle = el("button", { type: "button", class: "small quiet", onclick: () => { delete rules.pages[n]; drawPage(n); refreshBar(); } }, "Annuler la règle");
+      else if (state.out) toggle = el("button", { type: "button", class: "small", onclick: () => { rules.pages[n] = "include"; drawPage(n); refreshBar(); } }, "Réintégrer la page");
+      else toggle = el("button", { type: "button", class: "small", onclick: () => { rules.pages[n] = "exclude"; drawPage(n); refreshBar(); } }, "Exclure la page");
+    }
+    const overlay = el("div", { class: "prep-overlay" });
+    for (const line of p.lines) {
+      let cls = null, title = null;
+      if (DECISION_LABEL[line.decision]) { cls = `removed ${line.decision}`; title = DECISION_LABEL[line.decision]; }
+      else if (line.heading && !state.out) { cls = "heading"; title = `titre de niveau ${line.heading}`; }
+      if (!cls) continue;
+      overlay.append(box(el("div", { class: `prep-line ${cls}`, title }), line, p));
+    }
+    rules.zones.forEach((z, i) => {
+      if (z.page !== n) return;
+      const zone = box(el("div", { class: `prep-zone ${z.mode}` },
+        el("span", { class: "zone-label" }, { exclude: "exclue", keep: "gardée seule", restore: "réintégrée" }[z.mode]),
+        locked ? null : el("button", { type: "button", class: "zone-remove", "aria-label": "Supprimer la zone", onclick: (e) => {
+          e.stopPropagation(); rules.zones.splice(i, 1); drawPage(n); refreshBar();
+        } }, "×")), z, p);
+      overlay.append(zone);
+    });
+    drawing(overlay, p, n);
+    const img = el("img", { src: `/api/documents/${c.id}/pages/${n}/image?w=960`, alt: `Page ${n}`, loading: "lazy",
+      width: 960, height: Math.round(960 * p.height / p.width) });
+    clear(node,
+      el("div", { class: "row prep-head" }, el("strong", {}, `Page ${n}`),
+        state.reason ? el("span", { class: `tag${state.out ? " warn-tag" : ""}` }, state.reason) : null,
+        p.chunks.length ? el("span", { class: "small muted" }, `morceau${p.chunks.length > 1 ? "x" : ""} ${p.chunks.map((k) => k + 1).join(", ")}`) : null,
+        el("span", { class: "spacer" }), toggle),
+      el("div", { class: `prep-sheet${state.out ? " out" : ""}` }, img, overlay));
+  }
+
+  function box(node, b, p) {  // position in % of the page, through the CSSOM (no inline style attribute)
+    node.style.left = `${(b.x0 / p.width) * 100}%`;
+    node.style.top = `${(b.y0 / p.height) * 100}%`;
+    node.style.width = `${((b.x1 - b.x0) / p.width) * 100}%`;
+    node.style.height = `${((b.y1 - b.y0) / p.height) * 100}%`;
+    return node;
+  }
+
+  function drawing(overlay, p, n) {
+    let start = null, temp = null;
+    const at = (e) => {
+      const r = overlay.getBoundingClientRect();
+      return [Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * p.width,
+        Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)) * p.height];
+    };
+    overlay.addEventListener("pointerdown", (e) => {
+      if (mode === "view" || locked || e.button !== 0 || e.target.closest("button")) return;
+      e.preventDefault();
+      start = at(e);
+      temp = el("div", { class: `prep-zone ${mode} drawing` });
+      overlay.append(temp);
+      overlay.setPointerCapture(e.pointerId);
+    });
+    overlay.addEventListener("pointermove", (e) => {
+      if (!start) return;
+      const [x, y] = at(e);
+      box(temp, { x0: Math.min(start[0], x), y0: Math.min(start[1], y), x1: Math.max(start[0], x), y1: Math.max(start[1], y) }, p);
+    });
+    const end = (e) => {
+      if (!start) return;
+      const [x, y] = at(e);
+      const z = { page: n, mode, x0: Math.min(start[0], x), y0: Math.min(start[1], y), x1: Math.max(start[0], x), y1: Math.max(start[1], y) };
+      start = null;
+      temp.remove();
+      if (z.x1 - z.x0 < 4 || z.y1 - z.y0 < 4) return;  // a click, not a zone
+      for (const k of ["x0", "y0", "x1", "y1"]) z[k] = Math.round(z[k] * 10) / 10;
+      rules.zones.push(z);
+      drawPage(n);
+      refreshBar();
+    };
+    overlay.addEventListener("pointerup", end);
+    overlay.addEventListener("pointercancel", () => { if (temp) temp.remove(); start = null; });
+  }
+
+  const list = el("div", { class: "prep-pages" });
+  for (const p of data.pages) {
+    const node = el("section", { class: "prep-page", "aria-label": `Page ${p.page}` });
+    pageNodes.set(p.page, node);
+    list.append(node);
+    drawPage(p.page);
+  }
+  refreshBar();
+  return [
+    el("h2", {}, "Préparation"),
+    locked ? el("div", { class: "panel small" }, `Préparation verrouillée : ${locked}.`) : el("p", { class: "small muted" },
+      "Ce que l'outil retire est surligné en rouge, les titres repérés en bleu. Excluez des pages, ou choisissez un outil puis dessinez une zone sur la page. Les règles s'appliquent au prochain découpage."),
+    el("div", { class: "panel stack prep-tools" }, modeChips, range,
+      el("div", { class: "row small prep-legend" },
+        el("span", { class: "legend removed" }, "retiré par l'outil"), el("span", { class: "legend heading" }, "titre"),
+        el("span", { class: "legend zone-exclude" }, "zone exclue"), el("span", { class: "legend zone-keep" }, "zone gardée seule"),
+        el("span", { class: "legend zone-restore" }, "zone réintégrée"))),
+    list,
+    locked ? null : el("div", { class: "bulk-bar prep-bar" }, changes, el("span", { class: "spacer" }), reset, save),
+  ];
 }
 
 async function textSection(c) {

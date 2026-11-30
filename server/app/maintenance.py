@@ -9,7 +9,7 @@ import threading
 
 from app.config import Settings
 from app.db.connection import connect
-from app.pipeline.extractor import file_path
+from app.pipeline.extractor import file_path, remove_derived
 
 log = logging.getLogger("cardfactory.maintenance")
 
@@ -26,6 +26,7 @@ def purge_due(conn, settings: Settings, now: int) -> list[int]:
     for row in rows:
         try:
             file_path(settings, row["sha256"]).unlink(missing_ok=True)
+            remove_derived(settings, row["sha256"])
         except OSError as exc:
             log.warning("document %d: PDF not purged: %s", row["id"], exc)
             continue

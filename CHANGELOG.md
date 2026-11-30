@@ -16,6 +16,9 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 - **Worker**: no more 30 s pause between jobs when the GPU still looks busy from the previous answer.
 
 ### Added
+- **Document preparation**: the pages shown as images with what the extraction removed (headers, footers, page
+  numbers, tables of contents) and the headings it found; exclude or force in pages, draw zones to exclude, to keep
+  only or to restore, keep a page range; the document is re-chunked with these rules (until cards exist).
 - Documents can be renamed (the displayed name; the PDF file name is kept).
 - **New interface** ("fiches"): documents as cards with their stage and one main action, a document page with
   steps and sections (cards, generation, text, advanced), review document by document with swipe gestures on phones,

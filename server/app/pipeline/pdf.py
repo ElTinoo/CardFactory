@@ -50,6 +50,7 @@ class Line:
     x0: float = 0.0
     y0: float = 0.0
     y1: float = 0.0
+    x1: float = 0.0
     top: bool = False  # in the top band of the page (slide titles)
     margin: bool = False  # in the top or bottom margin (running headers, footers)
 
@@ -60,7 +61,7 @@ class PageInfo:
     char_count: int
     image_count: int
     needs_ocr: bool = False
-    excluded: str | None = None  # "toc" | "blank"
+    excluded: str | None = None  # "toc" | "blank" | "user"
 
 
 @dataclass
@@ -92,9 +93,76 @@ class Extraction:
     headings: list[Heading] = field(default_factory=list)
     removed_lines: list[str] = field(default_factory=list)
     body_style: str = ""
+    # What the extraction did, page by page, for the preparation viewer (see layout_page()).
+    layout: list[dict] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+# --- user rules (preparation) -----------------------------------------------------------------
+
+ZONE_MODES = ("exclude", "keep", "restore")
+MAX_ZONES = 500
+
+
+@dataclass(frozen=True)
+class Zone:
+    page: int
+    mode: str  # exclude: drop what is inside; keep: on this page keep only what is inside; restore: keep even if auto-removed
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+
+    def contains(self, line: "Line") -> bool:
+        cx, cy = (line.x0 + line.x1) / 2, (line.y0 + line.y1) / 2
+        return self.x0 <= cx <= self.x1 and self.y0 <= cy <= self.y1
+
+
+@dataclass(frozen=True)
+class Rules:
+    """The user's corrections, in PDF points; they win over the automatic rules."""
+
+    pages: dict[int, str] = field(default_factory=dict)  # page → "exclude" | "include"
+    zones: tuple[Zone, ...] = ()
+
+    @classmethod
+    def parse(cls, data) -> "Rules":
+        """Validate rules coming from the API or the database; ValueError with a UI-ready message."""
+        if not data:
+            return cls()
+        if not isinstance(data, dict):
+            raise ValueError("règles invalides")
+        pages = {}
+        for key, value in (data.get("pages") or {}).items():
+            try:
+                n = int(key)
+            except (TypeError, ValueError):
+                raise ValueError(f"numéro de page invalide : {key!r}") from None
+            if n < 1 or value not in ("exclude", "include"):
+                raise ValueError(f"règle de page invalide : {key} → {value!r}")
+            pages[n] = value
+        zones = []
+        raw_zones = data.get("zones") or []
+        if not isinstance(raw_zones, list) or len(raw_zones) > MAX_ZONES:
+            raise ValueError("zones invalides")
+        for z in raw_zones:
+            try:
+                zone = Zone(int(z["page"]), z["mode"], *(float(z[k]) for k in ("x0", "y0", "x1", "y1")))
+            except (KeyError, TypeError, ValueError):
+                raise ValueError("zone invalide") from None
+            if zone.page < 1 or zone.mode not in ZONE_MODES or zone.x1 <= zone.x0 or zone.y1 <= zone.y0:
+                raise ValueError("zone invalide")
+            zones.append(zone)
+        return cls(pages, tuple(zones))
+
+    def to_dict(self) -> dict:
+        return {"pages": {str(k): v for k, v in sorted(self.pages.items())},
+                "zones": [asdict(z) for z in self.zones]}
+
+    def zones_on(self, page: int, mode: str) -> list[Zone]:
+        return [z for z in self.zones if z.page == page and z.mode == mode]
 
 
 def estimate_tokens(text: str) -> int:
@@ -124,7 +192,7 @@ def read_lines(page: pymupdf.Page, page_no: int) -> list[Line]:
                 continue
             text = re.sub(r"\s+", " ", "".join(s["text"] for s in line["spans"])).strip()
             main = max(spans, key=lambda s: len(s["text"].strip()))
-            x0, y0, _, y1 = line["bbox"]
+            x0, y0, x1, y1 = line["bbox"]
             lines.append(
                 Line(
                     page=page_no,
@@ -136,6 +204,7 @@ def read_lines(page: pymupdf.Page, page_no: int) -> list[Line]:
                     x0=x0,
                     y0=y0,
                     y1=y1,
+                    x1=x1,
                     top=y0 < TOP_BAND * page.rect.height,
                     margin=y0 < MARGIN_BAND * page.rect.height or y1 > (1 - MARGIN_BAND) * page.rect.height,
                 )
@@ -156,10 +225,12 @@ def merge_fragments(lines: list[Line]) -> list[Line]:
             if NUMBER_ONLY.match(prev.text) and line.size == prev.size and not PAGE_NUMBER.match(line.text):
                 prev.text = f"{prev.text} {line.text}"
                 prev.family, prev.bold, prev.y1 = line.family, line.bold or prev.bold, line.y1
+                prev.x1 = max(prev.x1, line.x1)
                 continue
             if BULLET_ONLY.match(prev.text):
                 prev.text = f"• {line.text}"
                 prev.size, prev.family, prev.bold, prev.y1 = line.size, line.family, line.bold, line.y1
+                prev.x1 = max(prev.x1, line.x1)
                 continue
             same_row = (
                 prev.block == line.block
@@ -169,6 +240,7 @@ def merge_fragments(lines: list[Line]) -> list[Line]:
             )
             if same_row:
                 prev.text = f"{prev.text} | {line.text}"
+                prev.x1 = max(prev.x1, line.x1)
                 continue
         out.append(line)
     return out
@@ -511,51 +583,71 @@ def guess_title(doc: pymupdf.Document, first_page_lines: list[Line], fallback: s
     return fallback
 
 
-def extract(doc: pymupdf.Document, *, target_tokens: int, fallback_title: str = "Document") -> Extraction:
+def extract(doc: pymupdf.Document, *, target_tokens: int, fallback_title: str = "Document",
+            rules: Rules | None = None) -> Extraction:
     if doc.needs_pass:
         raise ExtractionError("PDF protégé par mot de passe")
     if not doc.is_pdf:
         raise ExtractionError("ce fichier n'est pas un PDF")
 
+    rules = rules or Rules()
     raw: dict[int, list[Line]] = {}
     infos: dict[int, PageInfo] = {}
+    sizes: dict[int, tuple[float, float]] = {}
     for page in doc:
         n = page.number + 1
         raw[n] = read_lines(page, n)
         infos[n] = PageInfo(n, 0, len(page.get_images(full=False)))
+        sizes[n] = (page.rect.width, page.rect.height)
 
     repeated = repeated_lines(raw)
     removed: collections.Counter = collections.Counter()
     kept: list[Line] = []
+    decisions: dict[int, list[tuple[Line, str]]] = {}
     for n, lines in raw.items():
-        not_repeated = []
+        keep_zones, exclude_zones = rules.zones_on(n, "keep"), rules.zones_on(n, "exclude")
+        restore_zones = rules.zones_on(n, "restore")
+        page_decisions: list[tuple[Line, str]] = []
+        not_repeated, page_lines = [], []
         for line in lines:
+            restored = any(z.contains(line) for z in restore_zones)
+            if (keep_zones and not any(z.contains(line) for z in keep_zones)) or any(z.contains(line) for z in exclude_zones):
+                page_decisions.append((line, "user"))
+                continue
             # Page numbers normalize to "#" and look repeated: they are counted apart, below.
-            if line in repeated and not PAGE_NUMBER.match(line.text):
+            if not restored and line in repeated and not PAGE_NUMBER.match(line.text):
                 removed[line.text] += 1
-            else:
-                not_repeated.append(line)
-        page_lines = []
-        for line in not_repeated:
-            if PAGE_NUMBER.match(line.text):
+                page_decisions.append((line, "repeated"))
+                continue
+            not_repeated.append(line)
+            if not restored and PAGE_NUMBER.match(line.text):
                 removed["(numéros de page)"] += 1
-            else:
-                page_lines.append(line)
+                page_decisions.append((line, "page_number"))
+                continue
+            page_lines.append(line)
+            page_decisions.append((line, "kept"))
         info = infos[n]
         info.char_count = sum(len(line.text) for line in page_lines)
-        if is_toc_page(not_repeated):  # bare page numbers are what gives a TOC away
-            info.excluded = "toc"
-        elif info.char_count < NEEDS_OCR_MAX_CHARS:
-            if info.image_count:
-                info.needs_ocr = True
-            elif not page_lines:
-                info.excluded = "blank"
+        forced = rules.pages.get(n)
+        if forced == "exclude":
+            info.excluded = "user"
+        elif forced != "include":
+            if is_toc_page(not_repeated):  # bare page numbers are what gives a TOC away
+                info.excluded = "toc"
+            elif info.char_count < NEEDS_OCR_MAX_CHARS:
+                if info.image_count:
+                    info.needs_ocr = True
+                elif not page_lines:
+                    info.excluded = "blank"
         if not info.excluded and not info.needs_ocr:
             kept.extend(page_lines)
+        decisions[n] = page_decisions
 
     body = body_style(kept)
     sections, headings = build_sections(kept, body, doc.page_count)
     chunks = build_chunks(sections, target_tokens)
+    heading_level = {(h.page, h.text): h.level for h in headings}
+    layout = [layout_page(n, sizes[n], infos[n], decisions[n], heading_level, chunks) for n in raw]
     return Extraction(
         title=guess_title(doc, raw.get(1, []), fallback_title),
         page_count=doc.page_count,
@@ -564,10 +656,32 @@ def extract(doc: pymupdf.Document, *, target_tokens: int, fallback_title: str = 
         headings=headings,
         removed_lines=[f"{text} (×{n})" for text, n in removed.most_common(20)],
         body_style=f"{body[1]} {body[0]} pt",
+        layout=layout,
     )
 
 
-def extract_file(path: str, *, target_tokens: int, max_pages: int, fallback_title: str = "Document") -> Extraction:
+def layout_page(n: int, size: tuple[float, float], info: PageInfo, decisions: list[tuple[Line, str]],
+                heading_level: dict[tuple[int, str], int], chunks: list[Chunk]) -> dict:
+    """One page for the preparation viewer: its size (points), why it is excluded, each line's box and
+    decision (kept, repeated, page_number, user; "page" when the whole page is set aside), headings,
+    and the chunks it belongs to."""
+    page_out = bool(info.excluded or info.needs_ocr)
+    return {
+        "page": n, "width": round(size[0], 1), "height": round(size[1], 1),
+        "excluded": info.excluded, "needs_ocr": info.needs_ocr,
+        "chunks": [c.idx for c in chunks if c.page_start <= n <= c.page_end],
+        "lines": [
+            {"x0": round(line.x0, 1), "y0": round(line.y0, 1), "x1": round(max(line.x1, line.x0 + 1), 1),
+             "y1": round(line.y1, 1), "text": line.text[:200],
+             "decision": "page" if (page_out and d == "kept") else d,
+             "heading": heading_level.get((n, line.text)) if d == "kept" and not page_out else None}
+            for line, d in decisions
+        ],
+    }
+
+
+def extract_file(path: str, *, target_tokens: int, max_pages: int, fallback_title: str = "Document",
+                 rules: Rules | None = None) -> Extraction:
     try:
         doc = pymupdf.open(path, filetype="pdf")
     except Exception as exc:  # pymupdf raises several exception types on broken files
@@ -577,4 +691,4 @@ def extract_file(path: str, *, target_tokens: int, max_pages: int, fallback_titl
             raise ExtractionError(f"trop de pages ({doc.page_count} > {max_pages})")
         if doc.page_count == 0:
             raise ExtractionError("PDF vide")
-        return extract(doc, target_tokens=target_tokens, fallback_title=fallback_title)
+        return extract(doc, target_tokens=target_tokens, fallback_title=fallback_title, rules=rules)

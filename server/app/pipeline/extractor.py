@@ -27,7 +27,26 @@ def file_path(settings: Settings, sha256: str) -> Path:
     return settings.files_dir / f"{sha256}.pdf"
 
 
-def run_extraction(path: Path, *, target_tokens: int, settings: Settings, title: str = "Document") -> dict[str, Any]:
+def layout_path(settings: Settings, sha256: str) -> Path:
+    """What the extraction did, page by page (the preparation viewer reads it)."""
+    return settings.files_dir / "layout" / f"{sha256}.json"
+
+
+def cache_dir(settings: Settings, sha256: str) -> Path:
+    """Rendered page images."""
+    return settings.files_dir / "pages" / sha256
+
+
+def remove_derived(settings: Settings, sha256: str) -> None:
+    """Layout and page images of a document (deleted with its PDF)."""
+    import shutil
+
+    layout_path(settings, sha256).unlink(missing_ok=True)
+    shutil.rmtree(cache_dir(settings, sha256), ignore_errors=True)
+
+
+def run_extraction(path: Path, *, target_tokens: int, settings: Settings, title: str = "Document",
+                   rules: str | None = None) -> dict[str, Any]:
     """Run the extraction in a child process; any failure becomes an ExtractionError."""
     cmd = [
         sys.executable,
@@ -43,6 +62,8 @@ def run_extraction(path: Path, *, target_tokens: int, settings: Settings, title:
         "--title",
         title,
     ]
+    if rules:
+        cmd += ["--rules", rules]
     try:
         proc = subprocess.run(
             cmd, cwd=SERVER_DIR, capture_output=True, text=True, timeout=settings.extract_timeout, check=False
@@ -89,11 +110,15 @@ class Extractor:
                         target_tokens=target,
                         settings=self.settings,
                         title=Path(doc["filename"]).stem,
+                        rules=doc["prep_rules_json"],
                     )
                 except ExtractionError as exc:
                     documents.mark_error(conn, doc["id"], str(exc))
                     log.warning("document %d: extraction failed: %s", doc["id"], exc)
                 else:
+                    layout = layout_path(self.settings, doc["sha256"])
+                    layout.parent.mkdir(parents=True, exist_ok=True)
+                    layout.write_text(json.dumps(result.pop("layout", []), ensure_ascii=False), encoding="utf-8")
                     documents.store_extraction(conn, doc["id"], result)
                     log.info("document %d: %d pages, %d chunks", doc["id"], result["page_count"], len(result["chunks"]))
                 return doc["id"]

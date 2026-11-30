@@ -22,6 +22,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-pages", type=int, required=True)
     parser.add_argument("--max-memory-mb", type=int, default=0)
     parser.add_argument("--title", default="Document")
+    parser.add_argument("--rules", default="", help="the user's preparation rules (JSON)")
     args = parser.parse_args(argv)
 
     if args.max_memory_mb > 0:
@@ -29,10 +30,12 @@ def main(argv: list[str] | None = None) -> int:
         resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
 
     try:
+        rules = pdf.Rules.parse(json.loads(args.rules)) if args.rules else None
         result = pdf.extract_file(
-            args.file, target_tokens=args.target_tokens, max_pages=args.max_pages, fallback_title=args.title
+            args.file, target_tokens=args.target_tokens, max_pages=args.max_pages, fallback_title=args.title,
+            rules=rules,
         )
-    except pdf.ExtractionError as exc:
+    except (pdf.ExtractionError, ValueError) as exc:
         out = {"ok": False, "error": str(exc)}
     except MemoryError:
         out = {"ok": False, "error": f"mémoire insuffisante (limite {args.max_memory_mb} Mo)"}

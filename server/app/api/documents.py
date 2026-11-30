@@ -1,7 +1,10 @@
 """Documents API: upload, extraction state, chunks (session required)."""
 
 import hashlib
+import json
 import logging
+import subprocess
+import sys
 import os
 import secrets
 import sqlite3
@@ -9,14 +12,15 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, File, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from app import documents
 from app.api import protected
 from app.config import Settings
 from app.deps import Clock, db_conn, get_app_settings, get_clock
-from app.pipeline.extractor import file_path
+from app.pipeline import pdf
+from app.pipeline.extractor import SERVER_DIR, cache_dir, file_path, layout_path, remove_derived
 
 log = logging.getLogger("cardfactory.documents")
 
@@ -68,6 +72,24 @@ class ChunkOut(BaseModel):
     heading_path: str | None
     tokens: int
     text: str
+
+
+class Zone(BaseModel):
+    page: int = Field(ge=1)
+    mode: str = Field(pattern="^(exclude|keep|restore)$")
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+
+
+class PrepBody(BaseModel):
+    """The user's corrections; pages: {"3": "exclude", "4": "include"}; zones in PDF points."""
+    pages: dict[str, str] = {}
+    zones: list[Zone] = Field(default=[], max_length=pdf.MAX_ZONES)
+
+
+RENDER_WIDTHS = (480, 960, 1440)
 
 
 class RenameBody(BaseModel):
@@ -221,6 +243,73 @@ def rename_document(doc_id: int, body: RenameBody, conn: Conn) -> DocumentOut:
     return DocumentOut(**_doc_out(documents.get(conn, doc_id)))
 
 
+def _prep_lock(conn: sqlite3.Connection, row: sqlite3.Row) -> str | None:
+    """Why the preparation can no longer change (None: it can)."""
+    if row["purged_at"]:
+        return "le PDF d'origine a été purgé"
+    if documents.has_drafts(conn, row["id"]):
+        return "des cartes ont déjà été générées à partir de ce document"
+    return None
+
+
+@protected.get("/documents/{doc_id}/layout", tags=["documents"])
+def get_layout(doc_id: int, conn: Conn, settings: AppSettings) -> dict:
+    """What the extraction did page by page (line boxes and decisions), and the user's rules."""
+    row = _get_or_404(conn, doc_id)
+    path = layout_path(settings, row["sha256"])
+    pages = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    return {"rules": json.loads(row["prep_rules_json"]) if row["prep_rules_json"] else {"pages": {}, "zones": []},
+            "pages": pages, "locked": _prep_lock(conn, row), "status": row["status"]}
+
+
+@protected.put("/documents/{doc_id}/preparation", tags=["documents"])
+def set_preparation(doc_id: int, body: PrepBody, request: Request, conn: Conn) -> DocumentOut:
+    """Save the rules and chunk the document again with them."""
+    row = _get_or_404(conn, doc_id)
+    if row["status"] == documents.EXTRACTING:
+        raise HTTPException(409, "extraction in progress")
+    locked = _prep_lock(conn, row)
+    if locked:
+        raise HTTPException(409, locked)
+    try:
+        rules = pdf.Rules.parse(body.model_dump())
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    if row["pages"] and (any(n > row["pages"] for n in rules.pages) or any(z.page > row["pages"] for z in rules.zones)):
+        raise HTTPException(422, "page hors du document")
+    conn.execute("UPDATE documents SET prep_rules_json = ? WHERE id = ?", (json.dumps(rules.to_dict()), doc_id))
+    documents.requeue(conn, doc_id, None)
+    request.app.state.extractor.wake()
+    return DocumentOut(**_doc_out(documents.get(conn, doc_id)))
+
+
+@protected.get("/documents/{doc_id}/pages/{page}/image", tags=["documents"])
+def page_image(doc_id: int, page: int, conn: Conn, settings: AppSettings, w: int = 960):
+    """A page rendered to PNG in a child process (untrusted PDF), cached on disk."""
+    row = _get_or_404(conn, doc_id)
+    if row["purged_at"] or not file_path(settings, row["sha256"]).exists():
+        raise HTTPException(410, "le PDF d'origine n'est plus disponible")
+    if row["pages"] and not 1 <= page <= row["pages"]:
+        raise HTTPException(404, "page inconnue")
+    width = min(RENDER_WIDTHS, key=lambda x: abs(x - w))
+    out = cache_dir(settings, row["sha256"]) / f"{page}-{width}.png"
+    if not out.exists():
+        out.parent.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_suffix(f".{secrets.token_hex(4)}.part")
+        cmd = [sys.executable, "-m", "app.pipeline.render_child", str(file_path(settings, row["sha256"])),
+               str(page), str(width), str(tmp), "--max-memory-mb", str(settings.extract_max_memory_mb)]
+        try:
+            proc = subprocess.run(cmd, cwd=SERVER_DIR, capture_output=True, text=True, timeout=60, check=False)
+        except subprocess.TimeoutExpired:
+            tmp.unlink(missing_ok=True)
+            raise HTTPException(500, "rendu de la page trop long") from None
+        if proc.returncode != 0 or not tmp.exists():
+            tmp.unlink(missing_ok=True)
+            raise HTTPException(500, (proc.stderr.strip().splitlines() or ["rendu impossible"])[-1][:200])
+        os.replace(tmp, out)
+    return FileResponse(out, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
+
+
 @protected.delete("/documents/{doc_id}", status_code=204, tags=["documents"])
 def delete_document(doc_id: int, conn: Conn, settings: AppSettings) -> None:
     row = _get_or_404(conn, doc_id)
@@ -230,4 +319,5 @@ def delete_document(doc_id: int, conn: Conn, settings: AppSettings) -> None:
         raise HTTPException(409, "cards were already generated from this document")
     documents.delete(conn, doc_id)
     file_path(settings, row["sha256"]).unlink(missing_ok=True)
+    remove_derived(settings, row["sha256"])
     log.info("document %d deleted", doc_id)
