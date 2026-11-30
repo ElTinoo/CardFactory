@@ -256,3 +256,55 @@ def test_a_pending_note_is_not_marked_synced(db, bridge, desktop):
     assert state(db, draft)["anki_state"] == "added_local"
     bridge.sync()  # a real push: now it is synced
     assert state(db, draft)["anki_state"] == "synced"
+
+
+def generated_for(db, draft_id, name="Basic", stock_kind=1, fields=("Front", "Back")):
+    """Attach a job whose context records the note type the card was generated for."""
+    ctx = {"note_types": [{"id": 1, "name": name, "kind": "standard", "fields": list(fields), "sort_field": fields[0],
+                           "stock_kind": stock_kind, "has_source_field": False}]}
+    job = db.execute("INSERT INTO jobs (kind, model, payload_json, status, created_at, context_json)"
+                     " VALUES ('generate', 'm', '{}', 'done', 0, ?)", (json.dumps(ctx),)).lastrowid
+    db.execute("UPDATE card_drafts SET job_id = ? WHERE id = ?", (job, draft_id))
+
+
+def localize_basic(desktop, bridge):
+    """The desktop's Basic becomes a French "Basique" (Recto, Verso); the app downloads it."""
+    nt = desktop.col.models.by_name("Basic")
+    nt["name"] = "Basique"
+    desktop.col.models.rename_field(nt, nt["flds"][0], "Recto")
+    desktop.col.models.rename_field(nt, nt["flds"][1], "Verso")
+    desktop.col.models.update_dict(nt)
+    desktop.sync()
+    bridge.reset()  # a fresh download of the localized collection
+    names = {n.name for n in bridge.snapshot().notetypes}
+    assert "Basique" in names and "Basic" not in names
+
+
+def test_note_type_found_again_by_stock_kind(db, bridge, desktop):
+    """Reported case: cards generated for "Basic" while the collection names it "Basique"."""
+    localize_basic(desktop, bridge)
+    doc, (basic,) = add_document(db, [BASIC])
+    generated_for(db, basic)
+    result = anki_export.send_document(db, bridge, doc, NOW)
+    assert (result.added, result.errors) == (1, [])
+    note = desktop_notes(desktop)[state(db, basic)["anki_guid"]]
+    assert note.note_type()["name"] == "Basique"
+    assert (note["Recto"], note["Verso"]) == ("Which calls? (2)", "<ul><li>Joker</li><li>Bingo</li></ul>")
+
+
+def test_note_type_without_generation_context_is_not_guessed(db, bridge, desktop):
+    localize_basic(desktop, bridge)
+    doc, (basic,) = add_document(db, [BASIC])
+    result = anki_export.send_document(db, bridge, doc, NOW)
+    assert result.added == 0 and "Basic" in result.errors[0]["reason"]
+
+
+def test_unpushed_card_missing_from_the_copy_is_re_added(db, bridge, desktop):
+    """added_local but absent from the collection (it never reached the server): the next send adds it."""
+    doc, (basic,) = add_document(db, [BASIC])
+    guid = anki_export.guid_for(anki_export.instance_id(db), basic)
+    db.execute("UPDATE card_drafts SET anki_state = 'added_local', anki_guid = ? WHERE id = ?", (guid, basic))
+    result = anki_export.send_document(db, bridge, doc, NOW)
+    assert result.added == 1
+    assert state(db, basic)["anki_state"] == "synced"
+    assert guid in desktop_notes(desktop)

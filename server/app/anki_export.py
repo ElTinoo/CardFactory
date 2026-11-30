@@ -6,7 +6,9 @@
 - before adding, the guid is looked up: add_note() itself accepts a duplicate guid;
 - after a full download, notes still `added_local` are re-added; `synced` notes missing
   from the collection were deleted by the user in Anki and are left alone;
-- fields become HTML: text escaped, "- " lines as <ul><li>, other line breaks as <br>.
+- fields become HTML: text escaped, "- " lines as <ul><li>, other line breaks as <br>;
+- a note type missing under its name (renamed, or another language: "Basic" / "Basique") is found again
+  by its stock kind, recorded in the job context, and the fields are mapped in order (Front → Recto).
 """
 
 import html
@@ -79,13 +81,55 @@ def to_html(text: str) -> str:
     return "".join(out)
 
 
-def build_note(col: Collection, draft: sqlite3.Row, guid: str):
+def _generated_for(conn: sqlite3.Connection | None, draft: sqlite3.Row) -> dict | None:
+    """The note type the card was generated for, as recorded in its job's context (with its stock kind)."""
+    if conn is None or draft["job_id"] is None:
+        return None
+    row = conn.execute("SELECT context_json FROM jobs WHERE id = ?", (draft["job_id"],)).fetchone()
+    if row is None or not row["context_json"]:
+        return None
+    return next((n for n in json.loads(row["context_json"]).get("note_types", []) if n["name"] == draft["note_type"]),
+                None)
+
+
+def _target_model(col: Collection, conn: sqlite3.Connection | None, draft: sqlite3.Row) -> dict:
+    """By name; else the unique note type of the collection with the same stock kind (Basic → Basique)."""
     model = col.models.by_name(draft["note_type"])
-    if model is None:
-        raise ExportError(f"type de note « {draft['note_type']} » absent de la collection")
+    if model is not None:
+        return model
+    missing = f"type de note « {draft['note_type']} » absent de la collection"
+    generated = _generated_for(conn, draft)
+    kind = (generated or {}).get("stock_kind") or 0
+    if not kind:
+        raise ExportError(missing)
+    candidates = [m for m in (col.models.get(e.id) for e in col.models.all_names_and_ids())
+                  if int(m.get("originalStockKind") or 0) == kind]
+    if len(candidates) != 1:
+        found = ", ".join(f"« {m['name']} »" for m in candidates) or "aucun type du même modèle d'origine"
+        raise ExportError(f"{missing} ({found})")
+    return candidates[0]
+
+
+def _map_fields(fields: dict[str, str], targets: list[str], note_type: str) -> dict[str, str]:
+    """Same names first; the others in order onto the target's remaining fields (Front, Back → Recto, Verso)."""
+    out = {name: value for name, value in fields.items() if name in targets}
+    unmatched = [name for name in fields if name not in targets]
+    free = [name for name in targets if name not in fields]
+    if len(unmatched) > len(free):
+        raise ExportError(f"champ « {unmatched[len(free)]} » absent du type de note « {note_type} »")
+    out.update({target: fields[name] for name, target in zip(unmatched, free)})
+    return out
+
+
+def build_note(col: Collection, draft: sqlite3.Row, guid: str, conn: sqlite3.Connection | None = None):
+    model = _target_model(col, conn, draft)
     note = col.new_note(model)
+    fields = json.loads(draft["fields_json"])
+    if model["name"] != draft["note_type"]:
+        log.info("card %d: note type « %s » found as « %s »", draft["id"], draft["note_type"], model["name"])
+        fields = _map_fields(fields, list(note.keys()), model["name"])
     names = set(note.keys())
-    for name, value in json.loads(draft["fields_json"]).items():
+    for name, value in fields.items():
         if name not in names:
             raise ExportError(f"champ « {name} » absent du type de note « {draft['note_type']} »")
         note[name] = to_html(value)
@@ -98,10 +142,12 @@ def build_note(col: Collection, draft: sqlite3.Row, guid: str):
 
 
 def _drafts_to_send(conn: sqlite3.Connection, doc_id: int) -> list[sqlite3.Row]:
+    """Kept cards not in Anki yet, and those added locally but never pushed (they may be missing from the copy)."""
     return conn.execute(
         "SELECT d.*, doc.deck FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id"
         " JOIN documents doc ON doc.id = c.document_id"
-        " WHERE c.document_id = ? AND d.status IN ('accepted', 'edited') AND d.anki_state = 'none' ORDER BY d.id",
+        " WHERE c.document_id = ? AND d.status IN ('accepted', 'edited') AND d.anki_state IN ('none', 'added_local')"
+        " ORDER BY d.id",
         (doc_id,),
     ).fetchall()
 
@@ -128,12 +174,13 @@ def refresh_status(conn: sqlite3.Connection, doc_id: int, now: int) -> None:
         )
 
 
-def _add_or_find(col: Collection, draft: sqlite3.Row, guid: str) -> tuple[int, bool]:
+def _add_or_find(col: Collection, draft: sqlite3.Row, guid: str,
+                 conn: sqlite3.Connection | None = None) -> tuple[int, bool]:
     """(note id, added?) — a note already carrying the guid is not added again."""
     existing = find_note_by_guid(col, guid)
     if existing:
         return existing, False
-    note = build_note(col, draft, guid)
+    note = build_note(col, draft, guid, conn)
     col.add_note(note, col.decks.id(draft["deck"] or "Default"))  # creates the deck if missing
     return note.id, True
 
@@ -144,9 +191,9 @@ def send_document(conn: sqlite3.Connection, bridge: AnkiBridge, doc_id: int, now
 
     def action(col: Collection) -> None:
         for draft in _drafts_to_send(conn, doc_id):
-            guid = guid_for(instance, draft["id"])
+            guid = draft["anki_guid"] or guid_for(instance, draft["id"])
             try:
-                note_id, added = _add_or_find(col, draft, guid)
+                note_id, added = _add_or_find(col, draft, guid, conn)
             except ExportError as exc:
                 result.errors.append({"draft_id": draft["id"], "reason": str(exc)})
                 continue
@@ -200,7 +247,7 @@ def readd_missing(conn: sqlite3.Connection, col: Collection) -> int:
     added = 0
     for draft in rows:
         try:
-            note_id, was_added = _add_or_find(col, draft, draft["anki_guid"])
+            note_id, was_added = _add_or_find(col, draft, draft["anki_guid"], conn)
         except ExportError as exc:
             log.warning("card %d could not be re-added: %s", draft["id"], exc)
             continue

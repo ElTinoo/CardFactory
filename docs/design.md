@@ -274,6 +274,7 @@ Card type rules (v0.3): definition or list → Cloze; term ↔ meaning → Basic
 - **No duplicates**: before each addition, the `guid` is looked up in the collection. The `added_local` state is written right after the addition, so a stop between the addition and the second sync is harmless.
 - **States**: `none` → `added_local` → `synced`. After each successful sync, the `added_local` notes that Anki has sent become `synced` (`after_sync` hook). If the second sync fails, the next one catches up.
 - **After a full download**: missing `added_local` cards are re-added and sent right away. Missing `synced` cards are **not**: the user deleted them in Anki, and the app does not resurrect them.
+- **Note type renamed or localized**: a card generated for "Basic" goes into the collection's unique note type of the same stock kind ("Basique"), its fields mapped in order (Front → Recto). Kept cards added to the copy but never pushed are re-added by the next send.
 - **Fields as HTML**: text is escaped, `- …` lines become `<ul><li>`, other line breaks `<br>`, and Cloze syntax stays intact. Tags come from the draft. The profile's deck is created if missing (a deck is not a note type). A card whose note type or field has disappeared from the collection is set aside with an error, and the others go.
 - **Document**: `validated` → **`in_anki`** when all its kept cards are `synced`, with `purge_after` = +30 days. Reconsidering a rejected card sends it back to review, then to `in_anki`.
 

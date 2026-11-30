@@ -17,7 +17,8 @@ updated: 2026-11-30
 
 ## Sending a document — `send_document(conn, bridge, doc_id, now)`
 `POST /api/documents/{id}/send-to-anki`. Inside `bridge.between_syncs` (sync → action → sync, one lock):
-for each draft with status `accepted`/`edited` and `anki_state = 'none'`:
+for each draft with status `accepted`/`edited` and `anki_state` `none` **or `added_local`** (added to the copy but never
+pushed: it may be missing from it, e.g. after a refused sync; the GUID check makes it safe):
 1. `_add_or_find`: `find_note_by_guid` first; if absent, `build_note` and `col.add_note(note, col.decks.id(deck))`
    (the deck is created if missing; a deck is not a note type);
 2. **immediately** write `anki_state = 'added_local'`, `anki_guid`, `anki_note_id`, so a stop before the second sync
@@ -27,7 +28,11 @@ for each draft with status `accepted`/`edited` and `anki_state = 'none'`:
 Returns `SendResult(added, already_present, errors, second_sync_error)`; then `refresh_status`.
 
 ## Fields — `build_note`, `to_html`
-`col.models.by_name(draft.note_type)` → `col.new_note`; every stored field must exist in the note type. Values go
+`_target_model`: the note type **by name**; if it is missing (renamed, or another language: "Basic" / "Basique"),
+the **unique** note type of the collection with the same stock kind as the one recorded in the job context
+(`_generated_for`); no context or several candidates → `ExportError`. When the name differs, `_map_fields` keeps the
+fields of the same name and maps the others **in order** onto the remaining ones (Front, Back → Recto, Verso).
+Every resulting field must exist in the note type. Values go
 through `to_html(text)`: consecutive `- ` lines → `<ul><li>…</li></ul>`, other lines joined with `<br>`, everything
 HTML-escaped (`quote=False`), Cloze markers `{{c1::…}}` left intact. Tags = `draft.tags.split()`.
 
