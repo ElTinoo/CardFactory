@@ -1,0 +1,16 @@
+# Example override for rootless Podman (podman compose / podman-compose):
+#   cp deploy/compose.podman.example.yml compose.override.yml
+# - keep-id maps your own user into the containers: files in ${CARDFACTORY_DATA} stay yours
+#   (set APP_UID / APP_GID in .env to `id -u` / `id -g`);
+# - label=disable lets the containers use the bind-mounted data directory under SELinux
+#   (alternatively, relabel the volumes with :Z).
+x-podman: &podman
+  userns_mode: keep-id
+  security_opt:
+    - no-new-privileges:true
+    - label=disable
+
+services:
+  app: *podman
+  sync: *podman
+  backup: *podman

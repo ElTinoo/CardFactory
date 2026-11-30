@@ -44,6 +44,15 @@ The `sync` endpoint check of `selfcheck` is only a warning before `up`.
 
 `APP_DB_JOURNAL_MODE=DELETE` is the safe default. On a local filesystem (ext4, XFS, ZFS without virtualization), `selfcheck` tells whether `WAL` works too.
 
+### Rootless Podman
+`podman compose` (with `podman-compose` installed) works with the same files. Add the override that maps your user
+into the containers and handles SELinux:
+```sh
+cp deploy/compose.podman.example.yml compose.override.yml
+```
+To restart the stack after a reboot, enable Podman's restart service for your user:
+`systemctl --user enable podman-restart.service` (and `loginctl enable-linger $USER` if it must run without a session).
+
 ### Reverse proxy
 The app listens on `127.0.0.1:8000` and the sync server on `127.0.0.1:8080` (see `APP_BIND`, `APP_PORT`, `SYNC_BIND`, `SYNC_PORT_PUBLISHED`).
 With a proxy running in Docker, use the override instead of published ports:

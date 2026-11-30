@@ -1,7 +1,7 @@
 ---
 title: Image and Compose
 tags: [deployment, docker]
-sources: [server/Dockerfile, .dockerignore, deploy/lock.sh, deploy/check_lock.py, deploy/requirements.lock, docker-compose.yml, deploy/compose.proxy.example.yml, deploy/backup.sh, deploy/systemd/]
+sources: [server/Dockerfile, .dockerignore, deploy/lock.sh, deploy/check_lock.py, deploy/requirements.lock, docker-compose.yml, deploy/compose.proxy.example.yml, deploy/compose.podman.example.yml, deploy/backup.sh, deploy/systemd/]
 updated: 2026-11-30
 ---
 
@@ -47,6 +47,8 @@ Ports are published on `${APP_BIND}:${APP_PORT}` and `${SYNC_BIND}:${SYNC_PORT_P
 The `internal` network (no outside access) carries the app → sync traffic (`ANKI_SYNC_ENDPOINT=http://sync:8080/`).
 
 `deploy/compose.proxy.example.yml`: removes the ports (`!reset`, Compose ≥ 2.24) and joins an external `proxy` network.
+`deploy/compose.podman.example.yml`: rootless Podman (`userns_mode: keep-id`, `label=disable`). Either is copied to
+`compose.override.yml` (ignored by Git), which Compose loads automatically.
 
 ## `deploy/backup.sh` and `deploy/systemd/`
 See [Operations](../server/operations.md#backup--opsbackupsettings-dest-keep7). `STACK` and `COMPOSE` are overridable

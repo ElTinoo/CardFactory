@@ -32,6 +32,8 @@ collection/
 *.swp
 .claude/settings.local.json
 CLAUDE.local.md
+# Local Compose overrides (see deploy/compose.*.example.yml)
+compose.override.yml
 .obsidian/
 
 # Test documents: often copyrighted, never versioned
