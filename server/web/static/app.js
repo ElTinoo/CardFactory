@@ -116,8 +116,9 @@ function uploadPanel() {
 // --- one document -------------------------------------------------------------------------
 
 async function documentView(id) {
-  const [doc, gen, data, profiles] = await Promise.all([
+  const [doc, gen, data, profiles, overview] = await Promise.all([
     get(`/documents/${id}`), get(`/documents/${id}/generation`), get(`/documents/${id}/review`), get("/profiles"),
+    get("/overview"),
   ]);
   const status = gen.status;
   const title = doc.title || doc.filename;
@@ -149,14 +150,8 @@ async function documentView(id) {
       } catch (e) { toast(e.message, "error"); go.disabled = false; }
     } }, "Générer les cartes");
     gp.append(el("div", { class: "row" }, select, go));
-  } else if (["generating", "in_review", "validated"].includes(status)) {
-    gp.append(el("p", {}, `Jobs en attente : ${gen.jobs_pending} · terminés : ${gen.jobs_done} · échoués : ${gen.jobs_failed} · cartes : ${gen.drafts}`));
-    if (gen.jobs_failed && !gen.jobs_pending) {
-      gp.append(el("button", { onclick: async () => {
-        try { const r = await post(`/documents/${id}/retry-failed`); toast(`${r.jobs} morceau(x) relancé(s).`); route(); }
-        catch (e) { toast(e.message, "error"); }
-      } }, "Relancer les morceaux en échec"));
-    }
+  } else if (["generating", "in_review", "validated", "in_anki"].includes(status) && gen.chunks_total) {
+    gp.append(...generationProgress(id, gen, overview));
   } else {
     gp.append(el("p", { class: "muted" }, status === "error" ? "L'extraction a échoué." : "Extraction en cours…"));
   }
@@ -196,8 +191,58 @@ async function documentView(id) {
   parts.push(maint);
 
   clear(main, parts);
-  if (["uploaded", "extracting", "generating"].includes(status)) poll(() => documentView(id).catch(showError));
+  if (["uploaded", "extracting"].includes(status)) poll(() => documentView(id).catch(showError));
+  // While generating, only the progress panel is refreshed: the cards list and its selection stay put.
+  if (status === "generating") poll(() => refreshGeneration(id, gp).catch(showError));
   refreshBanner();
+}
+
+const STAGES = { facts: "passe 1 (faits)", cards: "passe 2 (cartes)", single: "génération" };
+
+function workerLine(overview, gen) {
+  const w = overview.worker;
+  if (!w) return "Aucun worker ne s'est encore présenté : les morceaux attendent.";
+  if (w.seconds_ago > 120) return `Worker « ${w.id} » absent, dernier passage ${ago(w.seconds_ago)} : les morceaux attendent son retour.`;
+  if (gen.running.length) return `Worker « ${w.id} » au travail.`;
+  if (w.gpu_free === false) return `Worker « ${w.id} » : GPU occupé, il attend qu'il se libère.`;
+  return `Worker « ${w.id} » disponible, passage ${ago(w.seconds_ago)}.`;
+}
+
+function generationProgress(id, gen, overview) {
+  const c = gen.chunks;
+  const nodes = [
+    el("div", { class: "row" },
+      el("progress", { max: gen.chunks_total, value: c.done, "aria-label": "Morceaux terminés" }),
+      el("span", { class: "small nowrap" }, `${c.done} / ${gen.chunks_total} morceaux`)),
+  ];
+  const lines = [];
+  for (const r of gen.running) {
+    lines.push(`En cours : morceau ${r.chunk}, ${STAGES[r.stage] || r.stage}${r.attempt > 1 ? ` (essai ${r.attempt})` : ""}.`);
+  }
+  if (gen.waiting.length) {
+    const second = gen.waiting.filter((w) => w.stage === "cards").length;
+    lines.push(`En attente : ${gen.waiting.length} morceau(x)${second ? `, dont ${second} prêt(s) pour la passe 2` : ""}.`);
+  }
+  if (c.failed) lines.push(`En échec : ${c.failed} morceau(x), après plusieurs essais.`);
+  lines.push(`Cartes générées : ${gen.drafts}.`);
+  if (gen.status === "generating") lines.push(workerLine(overview, gen));
+  else lines.push(c.failed ? "Génération terminée, avec des morceaux en échec." : "Génération terminée.");
+  nodes.push(...lines.map((t) => el("p", { class: "small" }, t)));
+  if (c.failed && !gen.jobs_pending) {
+    nodes.push(el("button", { onclick: async () => {
+      try { const r = await post(`/documents/${id}/retry-failed`); toast(`${r.jobs} morceau(x) relancé(s).`); route(); }
+      catch (e) { toast(e.message, "error"); }
+    } }, "Relancer les morceaux en échec"));
+  }
+  return nodes;
+}
+
+async function refreshGeneration(id, panel) {
+  if (!panel.isConnected) return;  // the user left the page
+  const [gen, overview] = await Promise.all([get(`/documents/${id}/generation`), get("/overview")]);
+  if (gen.status !== "generating") return documentView(id);  // finished: show the cards
+  clear(panel, el("h2", {}, "Génération"), ...generationProgress(id, gen, overview));
+  poll(() => refreshGeneration(id, panel).catch(showError));
 }
 
 function draftsPanel(id, data) {

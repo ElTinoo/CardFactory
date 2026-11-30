@@ -639,11 +639,26 @@ def progress(conn: sqlite3.Connection, doc_id: int) -> dict[str, int]:
     drafts = conn.execute(
         "SELECT COUNT(*) FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id WHERE c.document_id = ?", (doc_id,)
     ).fetchone()[0]
+    chunks = conn.execute(
+        "SELECT c.idx, j.status, json_extract(j.context_json, '$.stage') AS stage, j.attempts FROM chunks c"
+        " LEFT JOIN jobs j ON j.id = (SELECT MAX(id) FROM jobs WHERE chunk_id = c.id)"
+        " WHERE c.document_id = ? ORDER BY c.idx",
+        (doc_id,),
+    ).fetchall()
+    # A chunk is as far as its latest job: the facts job creates the cards job in the same transaction.
+    state = {"done": "done", "failed": "failed", "pending": "waiting", "leased": "running"}
+    per_chunk = collections.Counter(state.get(r["status"], "not_started") for r in chunks)
     return {
         "jobs_pending": counts.get("pending", 0) + counts.get("leased", 0),
         "jobs_done": counts.get("done", 0),
         "jobs_failed": counts.get("failed", 0),
         "drafts": drafts,
+        "chunks_total": len(chunks),
+        "chunks": {k: per_chunk.get(k, 0) for k in ("done", "running", "waiting", "failed", "not_started")},
+        # What the worker is on, and what waits: chunk number (1-based), pass, attempt.
+        "running": [{"chunk": r["idx"] + 1, "stage": r["stage"], "attempt": r["attempts"]}
+                    for r in chunks if r["status"] == "leased"],
+        "waiting": [{"chunk": r["idx"] + 1, "stage": r["stage"]} for r in chunks if r["status"] == "pending"],
     }
 
 

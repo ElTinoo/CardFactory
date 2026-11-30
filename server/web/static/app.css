@@ -107,3 +107,4 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; }
 .login form { width: min(320px, 100%); display: grid; gap: 12px; }
 .login h1 { margin: 0 0 8px; }
 .login .msg { min-height: 1.4em; margin: 0; color: var(--reject); }
+.nowrap { white-space: nowrap; }

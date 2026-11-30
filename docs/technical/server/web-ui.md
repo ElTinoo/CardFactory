@@ -32,11 +32,14 @@ Hash routing; `route()` clears the polling timer and the keyboard handler of the
 | Hash | View | Does |
 |---|---|---|
 | `#/` | `documentsView` | documents list (status badge, counts, "Relire" link), upload panel with progress; polls while something is in progress |
-| `#/doc/<id>` | `documentView` | pages, chunks, generation (profile choice, progress via `GET /documents/{id}/generation`, retry), drafts panel with bulk selection, "Envoyer vers Anki", re-extraction, deletion, purge information |
+| `#/doc/<id>` | `documentView` | pages, chunks, generation (profile choice, per-chunk progress bar, what runs and waits, worker state, retry), drafts panel with bulk selection, "Envoyer vers Anki", re-extraction, deletion, purge information |
 | `#/review/<id>` | `reviewView` | card-by-card review of `to_review` drafts |
 | `#/status` | `statusView` | worker, Anki status and "Synchroniser maintenant", profiles, logout |
 
-`poll(fn, ms=4000)` schedules a refresh while a view waits for background work. `refreshBanner()` shows
+`poll(fn, ms=4000)` schedules a refresh while a view waits for background work. During a generation only the
+progress panel is refreshed (`refreshGeneration`, from `/generation` and `/overview`), so the cards list and its
+selection stay put; when the status leaves `generating`, the whole view is rebuilt once to show the cards.
+`workerLine` tells why chunks wait: no worker yet, worker absent for more than 2 min, GPU busy, or available. `refreshBanner()` shows
 "N job(s) en attente du worker, dernier passage …" when jobs wait and no worker was seen in the last 2 min, and the
 last Anki sync error.
 

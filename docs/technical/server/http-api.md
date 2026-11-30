@@ -53,7 +53,7 @@ chunk_count, ocr_pages, drafts_total, drafts_to_review, purge_after, purged_at`.
 | GET | `/api/profiles` | `[{id, …ProfileSpec}]` |
 | POST | `/api/documents/{id}/generate` | `{"profile_id"}` → `{"jobs", jobs_pending, jobs_done, jobs_failed, drafts}`; 409 if no collection copy, wrong status, already generated, unknown note type |
 | POST | `/api/documents/{id}/retry-failed` | relaunch failed chunks; same answer |
-| GET | `/api/documents/{id}/generation` | `{status, …progress}`; also refreshes the status (lease-expiry failures) |
+| GET | `/api/documents/{id}/generation` | `{status, …progress}` (per-chunk progress, see [Generation](generation.md#progress-and-status)); also refreshes the status (lease-expiry failures) |
 | GET | `/api/documents/{id}/drafts` | drafts of the document |
 
 ## Review — `api/review.py`

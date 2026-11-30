@@ -119,6 +119,27 @@ def test_two_pass_chains_the_second_pass(app_client):
     assert app_client.get(f"/api/documents/{doc}/generation").json()["status"] == "in_review"
 
 
+def test_progress_is_reported_per_chunk(app_client):
+    doc = chunked_doc(app_client, sections=2)
+    app_client.post(f"/api/documents/{doc}/generate", json={"profile_id": profile_id(app_client, "two")})
+    prog = lambda: app_client.get(f"/api/documents/{doc}/generation").json()  # noqa: E731
+    total = prog()["chunks_total"]
+    assert total >= 1
+    assert prog()["chunks"] == {"done": 0, "running": 0, "waiting": total, "failed": 0, "not_started": 0}
+    assert {w["stage"] for w in prog()["waiting"]} == {"facts"}
+
+    [job] = app_client.post("/api/worker/lease?max=1", json={"worker_id": "w"}, headers=AUTH).json()["jobs"]
+    p = prog()
+    assert p["running"] == [{"chunk": 1, "stage": "facts", "attempt": 1}] and p["chunks"]["waiting"] == total - 1
+
+    app_client.post(f"/api/worker/jobs/{job['id']}/result", json=facts_answer(), headers=AUTH)
+    p = prog()  # chunk 1 now waits for its second pass
+    assert p["running"] == [] and {"chunk": 1, "stage": "cards"} in p["waiting"]
+
+    run_worker(app_client, {"facts": facts_answer(), "cards": cards_for_facts()}.__getitem__)
+    assert prog()["chunks"]["done"] == total
+
+
 def test_no_fact_above_the_threshold_ends_without_cards(app_client):
     doc = chunked_doc(app_client, sections=1)
     app_client.post(f"/api/documents/{doc}/generate", json={"profile_id": profile_id(app_client, "two")})

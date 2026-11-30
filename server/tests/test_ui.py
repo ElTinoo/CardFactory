@@ -139,9 +139,11 @@ def test_upload_generate_and_review(page, live, tmp_path):
 
     # generate with the profile; a fake worker answers
     page.click("button:has-text('Générer les cartes')")
-    page.wait_for_selector("text=Jobs en attente")
+    expect(page.locator("text=/0 \\/ \\d+ morceaux/")).to_be_visible()
+    expect(page.locator("text=/En attente : \\d+ morceau/")).to_be_visible()
     worker_answers(live, cards_answer())
-    page.reload()
+    # no reload: the progress panel notices the end and the page shows the cards
+    expect(page.locator("text=Génération terminée.")).to_be_visible(timeout=15000)
     page.wait_for_selector("button:has-text('Relire')")
     assert page.locator(".badge", has_text="À relire").count() >= 1
 
@@ -201,7 +203,7 @@ def test_bulk_selection_and_status_page(page, live, tmp_path):
     page.set_input_files("#file-input", str(pdf_path))
     page.wait_for_selector("button:has-text('Générer les cartes')", timeout=30000)
     page.click("button:has-text('Générer les cartes')")
-    page.wait_for_selector("text=Jobs en attente")
+    page.wait_for_selector("text=/\\d+ \\/ \\d+ morceaux/")
     worker_answers(live, cards_answer())
     page.reload()
     page.wait_for_selector("tbody tr")
@@ -276,7 +278,7 @@ def test_send_reviewed_cards_to_anki(ui_browser, live_anki, tmp_path):
     page.set_input_files("#file-input", str(pdf_path))
     page.wait_for_selector("button:has-text('Générer les cartes')", timeout=30000)
     page.click("button:has-text('Générer les cartes')")
-    page.wait_for_selector("text=Jobs en attente")
+    page.wait_for_selector("text=/\\d+ \\/ \\d+ morceaux/")
     worker_answers(base, cards_answer())
     page.reload()
     page.click("button:has-text('Relire')")
@@ -310,7 +312,7 @@ def test_fast_double_press_does_not_skip_a_card(page, live, tmp_path):
     page.set_input_files("#file-input", str(pdf_path))
     page.wait_for_selector("button:has-text('Générer les cartes')", timeout=30000)
     page.click("button:has-text('Générer les cartes')")
-    page.wait_for_selector("text=Jobs en attente")
+    page.wait_for_selector("text=/\\d+ \\/ \\d+ morceaux/")
     worker_answers(live, cards_answer())
     page.reload()
     page.click("button:has-text('Relire')")

@@ -86,7 +86,10 @@ Fields stored as plain text; the profile's `source_field` filled with "title —
 tags = profile tags + `src::<slug of the document title>`; status `to_review`.
 
 ## Progress and status
-- `progress(conn, doc_id)` → `jobs_pending` (pending + leased), `jobs_done`, `jobs_failed`, `drafts`.
+- `progress(conn, doc_id)` → `jobs_pending` (pending + leased), `jobs_done`, `jobs_failed`, `drafts`, and **per
+  chunk**: `chunks_total`, `chunks` {done, running, waiting, failed, not_started} — a chunk is as far as its latest
+  job, since the `facts` job creates the `cards` job in the same transaction — `running` [{chunk (1-based), stage,
+  attempt}] and `waiting` [{chunk, stage}].
 - `refresh_document_status`: `generating` → `review_state()` once no job is active
   ([Life cycles](../overview/lifecycles.md)).
 - `document_id_of_job` links a job to its document (used by the worker API after failures).
