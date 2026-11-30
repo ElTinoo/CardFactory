@@ -20,7 +20,10 @@ UI tests need `python -m playwright install chromium`. Tests against a real LLM 
 
 - Write tests with the code. A bug fix comes with a test that fails without it.
 - Database changes: a new migration in `server/app/db/migrations/`, never an edit of a released one.
-- After a dependency change: `deploy/lock.sh`, and check that the image's test stage passes.
+- After a dependency change: `deploy/lock.sh` (`deploy/check_lock.py` verifies the lock), and check that the image's
+  test stage passes.
+- Continuous integration (`.github/workflows/ci.yml`) runs all of this on every push and pull request; tests that need
+  Ollama, a GPU or private PDFs (`e2e`, `ollama`, `eval`) are for you to run locally when you touch those parts.
 - Update `docs/design.md` when a design decision changes, and the pages of [`docs/technical/`](docs/technical/README.md) that
   describe the code you changed (same commit; see [`maintaining.md`](docs/technical/maintaining.md)).
 - Commits: one logical change each, with a clear message.

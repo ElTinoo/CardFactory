@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "cardfactory-worker"
 version = "0.1.0"
-description = "CardFactory worker : relaie vers le LLM local les requêtes préparées par le serveur"
+description = "CardFactory worker: relays the requests prepared by the server to the local LLM"
 license = "AGPL-3.0-only"
 requires-python = ">=3.12"
 # Standard library only: nothing to install on the GPU machine.

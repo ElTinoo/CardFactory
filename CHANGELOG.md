@@ -2,6 +2,12 @@
 
 All notable changes are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+- Continuous integration (GitHub Actions): server tests on Python 3.12 and 3.14, including the real Anki sync
+  server and the browser UI; worker tests; dependency lock check (`deploy/check_lock.py`); the test suite inside the
+  image and a read-only, non-root smoke test of the runtime image.
+
 ## [0.1.0] — 2026-11-30
 
 First version: the full cycle for a single user.

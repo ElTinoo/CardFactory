@@ -1,5 +1,7 @@
 # CardFactory
 
+[![CI](https://github.com/ElTinoo/CardFactory/actions/workflows/ci.yml/badge.svg)](https://github.com/ElTinoo/CardFactory/actions/workflows/ci.yml)
+
 Self-hosted tool that turns documents (PDF for now) into Anki cards with a **local** LLM,
 with a human review before the cards enter Anki through a self-hosted sync server.
 

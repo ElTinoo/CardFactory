@@ -1,7 +1,7 @@
 ---
 title: Image and Compose
 tags: [deployment, docker]
-sources: [server/Dockerfile, .dockerignore, deploy/lock.sh, deploy/requirements.lock, docker-compose.yml, deploy/compose.proxy.example.yml, deploy/backup.sh, deploy/systemd/]
+sources: [server/Dockerfile, .dockerignore, deploy/lock.sh, deploy/check_lock.py, deploy/requirements.lock, docker-compose.yml, deploy/compose.proxy.example.yml, deploy/backup.sh, deploy/systemd/]
 updated: 2026-11-30
 ---
 
@@ -30,7 +30,8 @@ Build context: the repository root (`.dockerignore` keeps out `.git`, venvs, dat
 ## `deploy/lock.sh` and `requirements.lock`
 `lock.sh` installs `server/` in the **same base image** (Podman or Docker, source mounted read-only) and writes
 `pip freeze --exclude cardfactory-server` to `deploy/requirements.lock`. Run it after any dependency change in
-`server/pyproject.toml`; commit both.
+`server/pyproject.toml`; commit both. `deploy/check_lock.py` (run in CI) fails when a dependency declared in
+`pyproject.toml` is missing from the lock or not satisfied by its pinned version.
 
 ## `docker-compose.yml`
 Project `cardfactory`; anchor `x-common`: image `cardfactory:${CARDFACTORY_IMAGE_TAG}`, `user: ${APP_UID}:${APP_GID}`,

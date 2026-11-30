@@ -1,7 +1,7 @@
 ---
 title: Testing
 tags: [tests]
-sources: [server/tests/, worker/tests/, server/pyproject.toml, worker/pyproject.toml]
+sources: [server/tests/, worker/tests/, server/pyproject.toml, worker/pyproject.toml, .github/workflows/ci.yml]
 updated: 2026-11-30
 ---
 
@@ -53,6 +53,20 @@ Tests drive the extractor by hand (`app.state.extractor.process_next()`), and ti
 ## Worker
 `worker/tests/`: `test_config.py`, `test_http.py`, `test_gpu.py` (real `rocm-smi` captures), `test_loop.py`
 (`FakeServer`, `FakeEngine`, `NoWaitEvent` so retry delays cost nothing).
+
+## Continuous integration — `.github/workflows/ci.yml`
+On every push and pull request, read-only permissions, actions pinned by commit SHA:
+| Job | Runs |
+|---|---|
+| `server` (Python 3.12, 3.14) | `pip install -e '.[dev]'`, Chromium for Playwright, `deploy/check_lock.py`, `pytest` (default markers: UI and the real sync server included) |
+| `worker` (Python 3.12, 3.14) | `pytest` |
+| `image` | builds the `test` stage and runs the suite inside (Python 3.13), builds `runtime`, starts it read-only as UID 10001 and waits for `/health` |
+
+Not in CI: `e2e`, `ollama` (need Ollama and a GPU) and `eval` (private documents). Run them locally when touching
+the worker, the engine adapters, generation or chunking.
+
+Updating a pinned action: look up the commit of the new tag (`git ls-remote --tags https://github.com/actions/checkout`)
+and replace the SHA and its `# vX.Y.Z` comment.
 
 ## In the image
 ```sh

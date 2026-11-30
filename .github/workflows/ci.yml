@@ -1,0 +1,92 @@
+# Continuous integration: server and worker tests, the dependency lock, and the image.
+# Tests that need Ollama, a GPU or private PDFs (markers e2e, ollama, eval) stay opt-in, run by hand.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    name: Server (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.14"]
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: server/pyproject.toml
+      - name: Install
+        run: |
+          python -m pip install -e '.[dev]'
+          python -m playwright install --with-deps chromium
+      - name: Dependency lock matches pyproject.toml
+        run: python ../deploy/check_lock.py
+      - name: Tests (including the real Anki sync server and the browser UI)
+        run: python -m pytest -q -ra
+
+  worker:
+    name: Worker (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.14"]
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: python -m pip install -e '.[dev]'
+      - name: Tests
+        run: python -m pytest -q -ra
+
+  image:
+    name: Container image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the test stage
+        run: docker build -f server/Dockerfile --target test -t cardfactory:ci-test .
+      - name: Test suite inside the image
+        run: docker run --rm cardfactory:ci-test
+      - name: Build the runtime stage
+        run: docker build -f server/Dockerfile --target runtime --build-arg GIT_REVISION="${GITHUB_SHA::7}" -t cardfactory:ci .
+      - name: Runtime smoke test (read-only, non-root, /health)
+        run: |
+          mkdir -p data/app data/files data/tmp
+          chmod -R 777 data
+          docker run -d --name cf --read-only --tmpfs /tmp --user 10001:10001 \
+            -e APP_DB_PATH=/data/app/app.db -e APP_COLLECTION_DIR=/data/app/collection \
+            -e FILES_DIR=/data/files -e TMPDIR=/data/tmp -e MAINTENANCE_ENABLED=false \
+            -v "$PWD/data:/data" -p 127.0.0.1:8000:8000 cardfactory:ci
+          for i in $(seq 30); do curl -fsS http://127.0.0.1:8000/health && exit 0; sleep 1; done
+          docker logs cf; exit 1
