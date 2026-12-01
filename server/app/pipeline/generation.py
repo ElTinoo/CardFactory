@@ -619,6 +619,10 @@ def insert_drafts(conn, job_id: int, chunk: ChunkInput, ctx: dict, drafts: list[
 
 def handle_generate_result(conn: sqlite3.Connection, job: sqlite3.Row, raw: Any, now: int) -> None:
     """Result hook of `generate` jobs (runs inside queue.complete()'s transaction)."""
+    if job["context_json"] and '"trial"' in job["context_json"] and "trial" in json.loads(job["context_json"]):
+        from app import lab  # a Laboratory trial: same validation, output to the trial
+
+        return lab.handle_trial_result(conn, job, raw, now)
     if not job["context_json"] or job["chunk_id"] is None:
         return  # a generate job created by hand (tests, CLI): nothing to process
     ctx = json.loads(job["context_json"])

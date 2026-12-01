@@ -17,6 +17,7 @@ from app.api import documents as _documents_routes  # noqa: F401
 from app.api import generation as _generation_routes  # noqa: F401
 from app.api import review as _review_routes  # noqa: F401
 from app.api import settings as _settings_routes  # noqa: F401
+from app.api import lab as _lab_routes  # noqa: F401
 from app.api import is_public, protected
 from app.api.auth import public as auth_router
 from app.auth import sessions
