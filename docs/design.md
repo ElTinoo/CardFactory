@@ -214,6 +214,8 @@ Card type rules (v0.3): definition or list → Cloze; term ↔ meaning → Basic
 
 **Laboratory** (2026-12-01): the blind comparison is now in the UI: test sets, profile drafts, base prompt versions as Markdown files (`prompts/<version>/`), A/B trials through the ordinary queue (results kept apart from documents), rating, scores and adoption. See `docs/technical/server/laboratory.md`.
 
+**Laboratory (2026-12-02)**: the blind comparison moved into the UI. Test sets copy chunks (random or hand-picked); a trial runs one or two variants — profiles, drafts, base prompt versions (`prompts/<version>/`) — through the queue, into separate outputs; the user rates blind, then reveals the scores and adopts a draft. See `docs/technical/server/lab.md`.
+
 **Card language: a per-profile choice** (`fr`, `en` or `source` = the document's language). Technical terms stay in their original language.
 
 ## 7 bis. Access to the UI
