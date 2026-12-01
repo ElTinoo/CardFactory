@@ -117,4 +117,10 @@ def has_drafts(conn: sqlite3.Connection, doc_id: int) -> bool:
 
 
 def delete(conn: sqlite3.Connection, doc_id: int) -> None:
-    conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
+    """The document, its pages and chunks, its card drafts and its jobs (pending ones included: a late
+    worker answer then gets a 404). Notes already in Anki stay there: the app never deletes notes."""
+    with immediate(conn):
+        chunks = "SELECT id FROM chunks WHERE document_id = ?"
+        conn.execute(f"DELETE FROM card_drafts WHERE chunk_id IN ({chunks})", (doc_id,))
+        conn.execute(f"DELETE FROM jobs WHERE chunk_id IN ({chunks})", (doc_id,))
+        conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,))

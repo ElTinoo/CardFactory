@@ -108,13 +108,12 @@ def test_reextract_with_another_target(auth_client):
     assert auth_client.post(f"/api/documents/{doc['id']}/reextract", json={"target_tokens": 10}).status_code == 422
 
 
-def test_reextract_and_delete_refused_once_cards_exist(auth_client, db):
+def test_reextract_refused_once_cards_exist(auth_client, db):
     doc = upload(auth_client, pdf_bytes()).json()
     extract_all(auth_client)
     chunk_id = db.execute("SELECT id FROM chunks WHERE document_id = ?", (doc["id"],)).fetchone()[0]
     db.execute("INSERT INTO card_drafts (chunk_id, note_type, fields_json) VALUES (?, 'Basic', '{}')", (chunk_id,))
     assert auth_client.post(f"/api/documents/{doc['id']}/reextract", json={}).status_code == 409
-    assert auth_client.delete(f"/api/documents/{doc['id']}").status_code == 409
 
 
 def test_delete(auth_client, settings, db):
@@ -170,3 +169,17 @@ def test_rename(auth_client):
     assert auth_client.patch(f"/api/documents/{doc['id']}", json={"title": "   "}).status_code == 422
     assert auth_client.patch(f"/api/documents/{doc['id']}", json={"title": ""}).status_code == 422
     assert auth_client.patch("/api/documents/999", json={"title": "x"}).status_code == 404
+
+
+def test_delete_after_generation_removes_cards_and_jobs(auth_client, db):
+    doc = upload(auth_client, pdf_bytes("D")).json()
+    extract_all(auth_client)
+    chunk = db.execute("SELECT id FROM chunks WHERE document_id = ?", (doc["id"],)).fetchone()[0]
+    job = db.execute("INSERT INTO jobs (kind, model, payload_json, created_at, chunk_id) VALUES ('generate', 'm', '{}', 0, ?)",
+                     (chunk,)).lastrowid
+    db.execute("INSERT INTO card_drafts (chunk_id, job_id, note_type, fields_json, anki_state) VALUES (?, ?, 'Basic', '{}', 'synced')",
+               (chunk, job))
+    assert auth_client.delete(f"/api/documents/{doc['id']}").status_code == 204
+    assert db.execute("SELECT COUNT(*) FROM card_drafts").fetchone()[0] == 0
+    assert db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
+    assert auth_client.get(f"/api/documents/{doc['id']}").status_code == 404

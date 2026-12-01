@@ -71,5 +71,5 @@ erDiagram
 `jobs.error` is also used for **informative notes** on successful jobs ("12 fait(s) retenu(s) sur 15",
 "3 carte(s) écartée(s) : doublon ×2, …").
 
-Deleting a document cascades to its pages and chunks; it is refused once drafts exist (drafts reference chunks
-without cascade).
+Deleting a document cascades to its pages and chunks; `documents.delete` first removes its card drafts and jobs
+(they reference chunks without cascade), in one transaction.

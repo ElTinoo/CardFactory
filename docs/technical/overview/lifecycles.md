@@ -37,7 +37,7 @@ stateDiagram-v2
 | `validated` → `in_anki` | `anki_export.refresh_status`: at least one kept card and all kept cards `synced`; sets `purge_after = now + 30 days` |
 | PDF purge | `maintenance.purge_due`: `in_anki` and `purge_after <= now` → file deleted, `purged_at` set (status unchanged) |
 
-Guards: `reextract` and `DELETE` refuse while `extracting` or once drafts exist; `reextract` also refuses a purged document.
+Guards: `reextract` refuses while `extracting`, once drafts exist, or once purged; `DELETE` refuses only while `extracting` (it removes the drafts and jobs too).
 
 ## Job (`jobs.status`)
 

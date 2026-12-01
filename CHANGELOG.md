@@ -16,6 +16,7 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 - **Worker**: no more 30 s pause between jobs when the GPU still looks busy from the previous answer.
 
 ### Added
+- A document can be deleted after its cards were generated (its cards and jobs go with it; notes already in Anki stay).
 - **Document preparation**: the pages shown as images with what the extraction removed (headers, footers, page
   numbers, tables of contents) and the headings it found; exclude or force in pages, draw zones to exclude, to keep
   only or to restore, keep a page range; the document is re-chunked with these rules (until cards exist).

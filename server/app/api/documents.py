@@ -315,8 +315,6 @@ def delete_document(doc_id: int, conn: Conn, settings: AppSettings) -> None:
     row = _get_or_404(conn, doc_id)
     if row["status"] == documents.EXTRACTING:
         raise HTTPException(409, "extraction in progress")
-    if documents.has_drafts(conn, doc_id):
-        raise HTTPException(409, "cards were already generated from this document")
     documents.delete(conn, doc_id)
     file_path(settings, row["sha256"]).unlink(missing_ok=True)
     remove_derived(settings, row["sha256"])

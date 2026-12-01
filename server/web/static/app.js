@@ -737,9 +737,14 @@ function advancedSection(c) {
         } catch (e) { toast(e.message, "error"); }
       } }, "Redécouper"))),
     el("div", { class: "panel stack" }, el("h3", {}, "Supprimer le document"),
-      el("p", { class: "small muted" }, "Possible tant qu'aucune carte n'a été générée."),
+      el("p", { class: "small muted" }, c.total
+        ? `Supprime le PDF, le texte et les ${c.total} cartes de l'outil. Les cartes déjà envoyées restent dans Anki.`
+        : "Supprime le PDF et son texte découpé."),
       el("div", {}, el("button", { type: "button", class: "danger", onclick: async () => {
-        if (!confirm(`Supprimer « ${c.title} » ?`)) return;
+        const inAnki = c.review.drafts.filter((d) => d.anki_state !== "none").length;
+        const warn = c.total ? `\n\n${plural(c.total, "carte sera supprimée", "cartes seront supprimées")} de l'outil` +
+          (inAnki ? ` (${plural(inAnki, "carte reste", "cartes restent")} dans Anki).` : ".") : "";
+        if (!confirm(`Supprimer « ${c.title} » ?${warn}`)) return;
         try { await del(`/documents/${c.id}`); toast("Document supprimé."); location.hash = "#/"; }
         catch (e) { toast(e.message, "error"); }
       } }, "Supprimer")))];
