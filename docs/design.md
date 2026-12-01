@@ -212,6 +212,8 @@ Card type rules (v0.3): definition or list → Cloze; term ↔ meaning → Basic
 
 → **Prompt `2026-11-28.2` is adopted.** A few preambles remain (11 %), and some missing expected counts, harmlessly. Part of the rejections reflect the reviewer's choices, not model errors. List answers have one line per item; Anki displays HTML, so lines are converted at insertion (§8), and the review PWA shows them as lines.
 
+**Laboratory** (2026-12-01): the blind comparison is now in the UI: test sets, profile drafts, base prompt versions as Markdown files (`prompts/<version>/`), A/B trials through the ordinary queue (results kept apart from documents), rating, scores and adoption. See `docs/technical/server/laboratory.md`.
+
 **Card language: a per-profile choice** (`fr`, `en` or `source` = the document's language). Technical terms stay in their original language.
 
 ## 7 bis. Access to the UI

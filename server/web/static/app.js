@@ -18,6 +18,11 @@ const routes = [
   [/^#\/settings$/, () => settingsView()],
   [/^#\/profiles$/, () => profilesView()],
   [/^#\/profiles\/(new|\d+)$/, (id) => profileEditor(id === "new" ? null : Number(id))],
+  [/^#\/lab(?:\/(trials|sets|drafts))?$/, (tab) => labView(tab || "trials")],
+  [/^#\/lab\/trials\/(\d+)$/, (id) => trialView(Number(id))],
+  [/^#\/lab\/sets\/new$/, () => testSetEditor()],
+  [/^#\/lab\/sets\/(\d+)$/, (id) => testSetView(Number(id))],
+  [/^#\/lab\/drafts\/(\d+)$/, (id) => profileEditor(null, Number(id))],
   [/^#\/status$/, () => { location.hash = "#/"; openStatus(); return Promise.resolve(); }],  // the old status page
 ];
 
@@ -26,7 +31,7 @@ function route() {
   if (keyHandler) document.removeEventListener("keydown", keyHandler);
   keyHandler = null;
   const hash = location.hash || "#/";
-  const section = hash.startsWith("#/settings") ? "#/settings" : hash.startsWith("#/profiles") ? "#/profiles" : "#/";
+  const section = ["#/settings", "#/profiles", "#/lab"].find((h) => hash.startsWith(h)) || "#/";
   for (const link of document.querySelectorAll("header.top nav a")) {
     const active = link.getAttribute("href") === section;
     link.classList.toggle("active", active);
@@ -1101,9 +1106,11 @@ function promptSelect(p, info) {
   return s;
 }
 
-async function profileEditor(id) {
+async function profileEditor(id, draftId = null) {
+  const draft = draftId ? await get(`/lab/drafts/${draftId}`) : null;
   const [profile, decks, notetypes, promptInfo] = await Promise.all([
-    id ? get(`/profiles/${id}`) : Promise.resolve(structuredClone(EMPTY_PROFILE)),
+    draft ? Promise.resolve({ ...structuredClone(EMPTY_PROFILE), ...draft.spec })
+      : id ? get(`/profiles/${id}`) : Promise.resolve(structuredClone(EMPTY_PROFILE)),
     get("/anki/decks").catch(() => []), get("/anki/notetypes").catch(() => []),
     get("/prompts").catch(() => ({ versions: [], current: "" })),
   ]);
@@ -1187,9 +1194,11 @@ async function profileEditor(id) {
   }
   drawExamples();
 
-  const save = el("button", { type: "submit", class: "primary" }, id ? "Enregistrer" : "Créer le profil");
+  const save = el("button", { type: "submit", class: "primary" }, id || draft ? "Enregistrer" : "Créer le profil");
+  const label = el("input", { id: "pf-label", value: draft ? draft.label : "", maxlength: 120 });
   const form = el("form", { class: "stack" },
     el("div", { class: "panel" }, el("h2", {}, "Identité"),
+      draft ? field("Nom du brouillon", label, "Le nom de profil ci-dessous est celui du profil qui recevra le brouillon s'il est adopté.") : null,
       field("Nom (minuscules, chiffres, - et _)", text("name", { required: true, pattern: "[a-z0-9][a-z0-9_\\-]{0,63}", maxlength: 64 })),
       field("Description", text("description")),
       field("Paquet Anki", text("deck", { list: "deck-list", required: true }), "Un paquet existant ou un nouveau ; « :: » pour un sous-paquet."), deckList,
@@ -1208,20 +1217,334 @@ async function profileEditor(id) {
       field("Version du prompt de base", promptSelect(p, promptInfo), "Les fichiers de prompts/<version>/ ; par défaut, la version actuelle.")),
     el("div", { class: "panel" }, el("h2", {}, "Exemples de bonnes cartes"),
       el("p", { class: "small muted" }, "Ils montrent la forme attendue. Ne les prenez pas dans les documents que vous évaluez."), examples),
-    el("div", { class: "bulk-bar" }, el("span", { class: "small" }, id ? `Profil ${profile.origin === "ui" ? "personnel" : "fourni (deviendra personnel)"}` : "Nouveau profil"),
+    el("div", { class: "bulk-bar" }, el("span", { class: "small" }, draft ? "Brouillon : le profil ne change pas avant l'adoption"
+        : id ? `Profil ${profile.origin === "ui" ? "personnel" : "fourni (deviendra personnel)"}` : "Nouveau profil"),
       el("span", { class: "spacer" }),
-      el("button", { type: "button", onclick: () => { location.hash = "#/profiles"; } }, "Annuler"), save));
+      el("button", { type: "button", onclick: () => { location.hash = draft ? "#/lab/drafts" : "#/profiles"; } }, "Annuler"), save));
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const body = Object.fromEntries(Object.keys(EMPTY_PROFILE).map((k) => [k, p[k]]));
     body.examples = (p.examples || []).map((x) => ({ note_type: x.note_type, importance: x.importance ?? 4, fields: x.fields }));
+    body.prompt_version = p.prompt_version || null;
     save.disabled = true;
     try {
+      if (draft) {
+        const out = await api("PUT", `/lab/drafts/${draft.id}`, { label: label.value, spec: body });
+        toast(`Brouillon « ${out.label} » enregistré.`);
+        location.hash = "#/lab/drafts";
+        return;
+      }
       const out = id ? await api("PUT", `/profiles/${id}`, body) : await post("/profiles", body);
       toast(`Profil « ${out.name} » enregistré.`);
       location.hash = "#/profiles";
     } catch (err) { toast(err.message, "error"); save.disabled = false; }
   });
-  clear(main, el("a", { href: "#/profiles", class: "small" }, "← Profils"),
-    el("h1", { class: "editor-title" }, id ? `Profil ${profile.name}` : "Nouveau profil"), form);
+  clear(main, el("a", { href: draft ? "#/lab/drafts" : "#/profiles", class: "small" }, draft ? "← Brouillons" : "← Profils"),
+    el("h1", { class: "editor-title" }, draft ? `Brouillon ${draft.label}` : id ? `Profil ${profile.name}` : "Nouveau profil"), form);
+}
+
+
+// --- laboratory ---------------------------------------------------------------------------------
+
+const LAB_TABS = [["trials", "Essais"], ["sets", "Jeux d'essai"], ["drafts", "Brouillons"]];
+
+function labHead(tab, action) {
+  return [el("div", { class: "page-head" },
+    el("div", {}, el("h1", {}, "Laboratoire"),
+      el("p", { class: "muted" }, "Comparez des profils, des brouillons et des versions du prompt sur des jeux d'essai, à l'aveugle, avant de les adopter.")),
+    action),
+  el("div", { class: "row lab-tabs", role: "tablist" }, LAB_TABS.map(([key, label]) =>
+    el("a", { href: `#/lab/${key}`, class: `chip${key === tab ? " active-chip" : ""}`, role: "tab", "aria-selected": String(key === tab) }, label)))];
+}
+
+async function labView(tab) {
+  if (tab === "sets") return labSets();
+  if (tab === "drafts") return labDrafts();
+  const [trials, sets, profiles, drafts] = await Promise.all([get("/lab/trials"), get("/lab/sets"), get("/profiles"), get("/lab/drafts")]);
+  const form = trialForm(sets, profiles, drafts);
+  const list = trials.length ? el("div", { class: "doc-grid" }, trials.map((t) => {
+    const p = t.progress;
+    const state = !p.finished ? ["stage-running", `Génération ${p.done} / ${p.total}`]
+      : t.n_variants === 2 && !t.revealed ? ["stage-review", `À noter : ${t.preferences} / ${t.items} morceaux`]
+      : ["stage-anki", "Résultats"];
+    return el("div", { class: "doc-card" }, fiche(state[0],
+      el("span", { class: "eyebrow" }, state[1]),
+      el("a", { class: "title", href: `#/lab/trials/${t.id}` }, t.name),
+      el("p", { class: "small muted" }, t.labels ? t.labels.join(" contre ") : "A contre B, à l'aveugle"),
+      p.failed ? el("p", { class: "small warn" }, `${p.failed} échec(s)`) : null,
+      el("div", { class: "grow" }),
+      el("button", { type: "button", onclick: () => { location.hash = `#/lab/trials/${t.id}`; } }, p.finished ? "Ouvrir" : "Suivre")));
+  })) : el("div", { class: "empty" }, "Aucun essai pour l'instant.");
+  clear(main, ...labHead("trials"), form, el("h2", { class: "lab-sub" }, "Essais"), list);
+  if (trials.some((t) => !t.progress.finished)) poll(() => labView("trials"), 6000);
+}
+
+function variantSelect(id, profiles, drafts, optional) {
+  return el("select", { id },
+    optional ? el("option", { value: "" }, "(aucune : tester une seule variante)") : null,
+    el("optgroup", { label: "Profils" }, profiles.map((p) => el("option", { value: `profile:${p.id}` }, p.name))),
+    drafts.length ? el("optgroup", { label: "Brouillons" }, drafts.map((d) => el("option", { value: `draft:${d.id}` }, d.label))) : null);
+}
+
+function trialForm(sets, profiles, drafts) {
+  if (!sets.length) {
+    return el("div", { class: "panel" }, el("p", {}, "Pour lancer un essai, créez d'abord un jeu d'essai."),
+      el("div", {}, el("button", { type: "button", class: "primary", onclick: () => { location.hash = "#/lab/sets/new"; } }, "Créer un jeu d'essai")));
+  }
+  const name = el("input", { id: "trial-name", required: true, maxlength: 120, placeholder: "ex. Consignes plus courtes" });
+  const set = el("select", { id: "trial-set" }, sets.map((s) => el("option", { value: s.id }, `${s.name} (${plural(s.size, "morceau", "morceaux")})`)));
+  const a = variantSelect("trial-a", profiles, drafts, false);
+  const b = variantSelect("trial-b", profiles, drafts, true);
+  const go = el("button", { type: "submit", class: "primary" }, "Lancer l'essai");
+  const form = el("form", { class: "panel stack" }, el("h2", {}, "Nouvel essai"),
+    el("div", { class: "grid-2" },
+      el("label", { class: "stack-tight small" }, "Nom", name), el("label", { class: "stack-tight small" }, "Jeu d'essai", set),
+      el("label", { class: "stack-tight small" }, "Variante 1", a), el("label", { class: "stack-tight small" }, "Variante 2 (comparaison à l'aveugle)", b)),
+    el("p", { class: "small muted" }, "Les cartes de l'essai sont générées par le worker comme une vraie génération, mais ne vont ni dans vos documents ni dans Anki."),
+    el("div", {}, go));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const ref = (v) => { const [kind, id] = v.split(":"); return { kind, id: Number(id) }; };
+    const variants = [ref(a.value)].concat(b.value ? [ref(b.value)] : []);
+    if (variants.length === 2 && a.value === b.value) return toast("Choisissez deux variantes différentes.", "error");
+    go.disabled = true;
+    try {
+      const t = await post("/lab/trials", { name: name.value, test_set_id: Number(set.value), variants });
+      toast(`Essai « ${t.name} » lancé.`);
+      location.hash = `#/lab/trials/${t.id}`;
+    } catch (err) { toast(err.message, "error"); go.disabled = false; }
+  });
+  return form;
+}
+
+const RATING_LABELS = [["keep", "Garder"], ["edit", "À retoucher"], ["reject", "Rejeter"]];
+
+async function trialView(id) {
+  const t = await get(`/lab/trials/${id}`);
+  const p = t.progress;
+  const head = [el("a", { href: "#/lab", class: "small" }, "← Laboratoire"),
+    el("div", { class: "page-head lab-trial-head" },
+      el("div", {}, el("h1", {}, t.name),
+        el("p", { class: "muted small" }, t.blind ? "Comparaison à l'aveugle : les jeux sont présentés dans un ordre tiré au hasard pour chaque morceau."
+          : t.variants.map((v, i) => `${t.n_variants === 2 ? `Variante ${i + 1} : ` : ""}${v.label} (prompt ${v.prompt_version})`).join(" · "))),
+      el("button", { type: "button", class: "danger small", onclick: async () => {
+        if (!confirm(`Supprimer l'essai « ${t.name} » et ses notes ?`)) return;
+        try { await del(`/lab/trials/${id}`); toast("Essai supprimé."); location.hash = "#/lab"; } catch (e) { toast(e.message, "error"); }
+      } }, "Supprimer"))];
+  const parts = [...head];
+  if (!p.finished) {
+    parts.push(el("div", { class: "panel stack" },
+      el("div", { class: "row" }, el("progress", { max: p.total, value: p.done, class: "grow-bar", "aria-label": "Résultats reçus" }),
+        el("strong", {}, `${p.done} / ${p.total}`)),
+      el("p", { class: "small" }, p.running ? "Le worker génère les cartes de l'essai…" : "En attente du worker…"),
+      p.failed ? el("p", { class: "small warn" }, `${p.failed} échec(s) après plusieurs essais.`) : null));
+  } else if (p.failed) {
+    parts.push(el("p", { class: "small warn" }, `${p.failed} résultat(s) manquant(s) : génération en échec.`));
+  }
+  if (t.scores) parts.push(scoresPanel(t));
+  if (t.blind && p.finished) {
+    const rated = t.items.filter((it) => it.preference).length;
+    parts.push(el("div", { class: "panel row" }, el("span", { class: "small" }, `${rated} / ${t.items.length} morceaux notés`),
+      el("span", { class: "spacer" }),
+      el("button", { type: "button", class: "primary", onclick: async () => {
+        if (rated < t.items.length && !confirm("Tous les morceaux ne sont pas notés. Lever l'aveugle quand même ?")) return;
+        try { await post(`/lab/trials/${id}/reveal`); route(); } catch (e) { toast(e.message, "error"); }
+      } }, "Lever l'aveugle")));
+  }
+  parts.push(...t.items.map((it, i) => trialItem(t, it, i)));
+  clear(main, parts);
+  if (!p.finished) poll(() => trialView(id), 5000);
+}
+
+function columnName(t, position, output) {
+  if (t.blind) return `Jeu ${position + 1}`;
+  if (t.n_variants === 1) return "Cartes";
+  return `${t.variants[output.variant].label}`;
+}
+
+function trialItem(t, it, index) {
+  const save = (path, body) => api("PUT", `/lab/trials/${t.id}/${path}`, body).catch((e) => toast(e.message, "error"));
+  const columns = it.outputs.map((o, position) => {
+    const cards = o.cards === null ? [el("p", { class: "small muted" }, "Pas encore de résultat.")]
+      : !o.cards.length ? [el("p", { class: "small muted" }, "Aucune carte : rien de retenu dans ce morceau.")]
+      : o.cards.map((c, j) => {
+        const group = el("div", { class: "row rating", role: "group", "aria-label": "Note de la carte" });
+        const draw = (value) => clear(group, RATING_LABELS.map(([key, label]) => el("button", { type: "button",
+          class: `chip small rate-${key}`, "aria-pressed": String(value === key), onclick: () => {
+            const next = value === key ? null : key;
+            save("rating", { item_id: it.id, variant: o.variant, card: j, rating: next });
+            o.ratings[j] = next;
+            draw(next);
+          } }, label)));
+        draw(o.ratings[j]);
+        const fields = Object.values(c.fields);
+        const cloze = isCloze(c.fields);
+        return el("article", { class: "mini" },
+          el("div", { class: "meta" }, el("span", {}, c.note_type), el("span", { class: "spacer" }), el("span", {}, `importance ${c.importance}`)),
+          el("div", { class: "q" }, cloze ? clozeNodes(fields[0] || "") : fields[0] || ""),
+          fields.slice(1).filter(Boolean).length ? el("div", { class: "a" }, fields.slice(1).filter(Boolean).join("\n")) : null,
+          c.excerpt_found === false ? el("span", { class: "tag warn-tag" }, "extrait non retrouvé") : null,
+          group);
+      });
+    const dropped = Object.values(o.dropped || {}).reduce((a, b) => a + b, 0);
+    return el("section", { class: "lab-column stack" },
+      el("h3", {}, columnName(t, position, o), o.cards ? el("span", { class: "muted small" }, ` · ${plural(o.cards.length, "carte", "cartes")}`) : null),
+      dropped ? el("p", { class: "tiny muted" }, `${plural(dropped, "carte écartée", "cartes écartées")} par la validation`) : null,
+      ...cards);
+  });
+  const prefs = el("div", { class: "row", role: "group", "aria-label": "Préférence" });
+  const drawPrefs = () => clear(prefs, el("span", { class: "small" }, "Préférence :"),
+    [...it.outputs.map((o, position) => [String(o.variant), columnName(t, position, o)]), ["tie", "Égalité"]].map(([value, label]) =>
+      el("button", { type: "button", class: "chip small", "aria-pressed": String(it.preference === value), onclick: () => {
+        it.preference = it.preference === value ? null : value;
+        save("preference", { item_id: it.id, preference: it.preference, note: note.value });
+        drawPrefs();
+      } }, label)));
+  const note = el("textarea", { rows: 2, "aria-label": "Commentaire", placeholder: "Commentaire (faits manquants, défauts…)" });
+  note.value = it.note || "";
+  note.addEventListener("change", () => save("preference", { item_id: it.id, preference: it.preference, note: note.value }));
+  if (t.n_variants === 2) drawPrefs();
+  return el("article", { class: "panel stack lab-item" },
+    el("div", { class: "row" }, el("strong", {}, `Morceau ${index + 1}`),
+      el("span", { class: "small muted" }, `${it.doc_title} · ${it.heading_path || "—"} · p. ${it.pages[0]}${it.pages[1] && it.pages[1] !== it.pages[0] ? `–${it.pages[1]}` : ""}`)),
+    el("details", {}, el("summary", { class: "small" }, "Texte du morceau"), el("pre", { class: "chunk-text" }, it.text)),
+    el("div", { class: `lab-columns cols-${t.n_variants}` }, columns),
+    t.n_variants === 2 ? prefs : null, t.n_variants === 2 ? note : null);
+}
+
+function scoresPanel(t) {
+  const pct = (x) => (x === null || x === undefined ? "—" : `${Math.round(x * 100)} %`);
+  const rows = [
+    ["Cartes gardées par morceau", (s) => s.keep_per_item],
+    ["Gardées ou à retoucher par morceau", (s) => s.useful_per_item],
+    ["Cartes produites par morceau", (s) => s.cards_per_item],
+    ["Garder / retoucher / rejeter", (s) => `${s.rated.keep} / ${s.rated.edit} / ${s.rated.reject}`],
+    ["Morceaux préférés (égalités)", (s) => `${s.preferred} (${s.ties})`],
+    ["Écartées par la validation", (s) => s.dropped],
+    ["Extraits retrouvés", (s) => pct(s.excerpt_found)],
+    ["Préambule nommant la source", (s) => pct(s.form.preamble)],
+    ["Questions doubles", (s) => pct(s.form.multi_question)],
+    ["Réponses en liste", (s) => pct(s.form.list_answers)],
+  ];
+  const adopt = t.variants ? t.variants.map((v, i) => v.kind === "draft" ? el("button", { type: "button", class: "small", onclick: async () => {
+    if (!confirm(`Adopter « ${v.label} » : le profil prendra ces réglages ?`)) return;
+    try { await post(`/lab/drafts/${v.id}/adopt`); toast("Brouillon adopté : le profil est à jour."); } catch (e) { toast(e.message, "error"); }
+  } }, `Adopter ${t.n_variants === 2 ? `la variante ${i + 1}` : "ce brouillon"}`) : null) : [];
+  return el("div", { class: "panel stack" }, el("h2", {}, "Résultats"),
+    el("div", { class: "table-wrap" }, el("table", { class: "scores" },
+      el("thead", {}, el("tr", {}, el("th", {}, ""), t.scores.map((s) => el("th", { scope: "col" }, s.label)))),
+      el("tbody", {}, rows.map(([label, f]) => el("tr", {}, el("th", { scope: "row" }, label), t.scores.map((s) => el("td", {}, String(f(s))))))))),
+    el("p", { class: "tiny muted" }, "Critère principal : les cartes gardées par morceau. Les morceaux non notés comptent pour zéro carte gardée."),
+    el("div", { class: "row" }, adopt));
+}
+
+async function labSets() {
+  const sets = await get("/lab/sets");
+  const list = sets.length ? el("div", { class: "doc-grid" }, sets.map((s) => el("div", { class: "doc-card" }, fiche("",
+    el("span", { class: "eyebrow" }, s.mode === "random" ? "Tirage au hasard" : "Sélection à la main"),
+    el("a", { class: "title", href: `#/lab/sets/${s.id}` }, s.name),
+    el("p", { class: "small" }, plural(s.size, "morceau", "morceaux")),
+    el("p", { class: "small muted" }, s.documents.join(" · ")),
+    el("div", { class: "grow" }),
+    el("div", { class: "row" },
+      el("button", { type: "button", class: "small", onclick: () => { location.hash = `#/lab/sets/${s.id}`; } }, "Voir"),
+      el("button", { type: "button", class: "small danger", onclick: async () => {
+        if (!confirm(`Supprimer le jeu d'essai « ${s.name} » ?`)) return;
+        try { await del(`/lab/sets/${s.id}`); toast("Jeu d'essai supprimé."); route(); } catch (e) { toast(e.message, "error"); }
+      } }, "Supprimer")))))) : el("div", { class: "empty" }, "Aucun jeu d'essai pour l'instant.");
+  clear(main, ...labHead("sets", el("button", { type: "button", class: "primary", onclick: () => { location.hash = "#/lab/sets/new"; } }, "+ Nouveau jeu d'essai")), list);
+}
+
+async function testSetView(id) {
+  const s = await get(`/lab/sets/${id}`);
+  clear(main, el("a", { href: "#/lab/sets", class: "small" }, "← Jeux d'essai"),
+    el("h1", { class: "editor-title" }, s.name),
+    el("p", { class: "muted small" }, `${s.mode === "random" ? "Tirage au hasard" : "Sélection à la main"} · ${plural(s.size, "morceau", "morceaux")}`),
+    ...s.items.map((it, i) => el("details", { class: "panel" },
+      el("summary", {}, el("strong", {}, `Morceau ${i + 1}`), ` · ${it.doc_title} · ${it.heading_path || "—"} · ${Math.round(it.text.length / 4)} tokens`),
+      el("pre", { class: "chunk-text" }, it.text))));
+}
+
+async function testSetEditor() {
+  const docs = (await get("/documents")).filter((d) => d.chunk_count);
+  const name = el("input", { id: "set-name", required: true, maxlength: 120, placeholder: "ex. Procédures, 8 morceaux" });
+  let mode = "random";
+  const size = el("input", { id: "set-size", type: "number", min: 1, max: 100, value: 8, class: "page-input" });
+  const chosen = new Set(), chunks = new Set();
+  const body = el("div", { class: "stack" });
+  const modes = el("div", { class: "row", role: "group", "aria-label": "Mode" });
+  const drawModes = () => clear(modes, [["random", "Tirage au hasard"], ["manual", "Sélection à la main"]].map(([key, label]) =>
+    el("button", { type: "button", class: "chip", "aria-pressed": String(mode === key), onclick: () => { mode = key; drawModes(); draw(); } }, label)));
+  async function draw() {
+    if (mode === "random") {
+      clear(body, el("label", { class: "row small", for: "set-size" }, "Nombre de morceaux", size),
+        el("p", { class: "small muted" }, "Répartis entre les documents cochés, en évitant les morceaux trop courts."),
+        ...docs.map((d) => {
+          const cb = el("input", { type: "checkbox", checked: chosen.has(d.id), id: `set-doc-${d.id}` });
+          cb.addEventListener("change", () => { if (cb.checked) chosen.add(d.id); else chosen.delete(d.id); });
+          return el("label", { class: "row small check", for: `set-doc-${d.id}` }, cb, `${d.title || d.filename} (${plural(d.chunk_count, "morceau", "morceaux")})`);
+        }));
+    } else {
+      clear(body, el("p", { class: "small muted" }, "Ouvrez un document et cochez les morceaux à inclure."),
+        ...docs.map((d) => {
+          const det = el("details", { class: "panel" }, el("summary", {}, `${d.title || d.filename} (${plural(d.chunk_count, "morceau", "morceaux")})`));
+          det.addEventListener("toggle", async () => {
+            if (!det.open || det.dataset.loaded) return;
+            det.dataset.loaded = "1";
+            for (const c of await get(`/documents/${d.id}/chunks`)) {
+              const cb = el("input", { type: "checkbox", checked: chunks.has(c.id), id: `set-chunk-${c.id}` });
+              cb.addEventListener("change", () => { if (cb.checked) chunks.add(c.id); else chunks.delete(c.id); });
+              det.append(el("label", { class: "row small check chunk-pick", for: `set-chunk-${c.id}` }, cb,
+                el("span", {}, el("strong", {}, `Morceau ${c.idx + 1}`), ` · ${c.heading_path || "—"} · ${c.tokens} tokens — ${c.text.slice(0, 140)}…`)));
+            }
+          });
+          return det;
+        }));
+    }
+  }
+  drawModes();
+  draw();
+  const go = el("button", { type: "submit", class: "primary" }, "Créer le jeu d'essai");
+  const form = el("form", { class: "panel stack" }, el("label", { class: "stack-tight small", for: "set-name" }, "Nom", name), modes, body, el("div", {}, go));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    go.disabled = true;
+    try {
+      const s = await post("/lab/sets", mode === "random"
+        ? { name: name.value, mode, size: Number(size.value), document_ids: [...chosen] }
+        : { name: name.value, mode, chunk_ids: [...chunks] });
+      toast(`Jeu d'essai « ${s.name} » créé : ${plural(s.size, "morceau", "morceaux")}.`);
+      location.hash = "#/lab/sets";
+    } catch (err) { toast(err.message, "error"); go.disabled = false; }
+  });
+  clear(main, el("a", { href: "#/lab/sets", class: "small" }, "← Jeux d'essai"), el("h1", { class: "editor-title" }, "Nouveau jeu d'essai"),
+    docs.length ? form : el("div", { class: "empty" }, "Déposez et découpez d'abord un document."));
+}
+
+async function labDrafts() {
+  const [drafts, profiles] = await Promise.all([get("/lab/drafts"), get("/profiles")]);
+  const byId = Object.fromEntries(profiles.map((p) => [p.id, p.name]));
+  const pick = el("select", { id: "draft-profile", "aria-label": "Profil de départ" }, profiles.map((p) => el("option", { value: p.id }, p.name)));
+  const create = el("div", { class: "row" }, pick, el("button", { type: "button", class: "primary", onclick: async () => {
+    try { const d = await post("/lab/drafts", { profile_id: Number(pick.value) }); location.hash = `#/lab/drafts/${d.id}`; }
+    catch (e) { toast(e.message, "error"); }
+  } }, "+ Nouveau brouillon"));
+  const list = drafts.length ? el("div", { class: "doc-grid" }, drafts.map((d) => el("div", { class: "doc-card" }, fiche("stage-ready",
+    el("span", { class: "eyebrow" }, `Brouillon de ${byId[d.profile_id] || "profil supprimé"}`),
+    el("a", { class: "title", href: `#/lab/drafts/${d.id}` }, d.label),
+    el("p", { class: "small muted" }, `Prompt ${d.spec.prompt_version || "actuel"} · ${STRATEGIES[d.spec.strategy] || d.spec.strategy}`),
+    el("div", { class: "grow" }),
+    el("div", { class: "row" },
+      el("button", { type: "button", class: "small", onclick: () => { location.hash = `#/lab/drafts/${d.id}`; } }, "Modifier"),
+      el("button", { type: "button", class: "small quiet", onclick: async () => {
+        if (!confirm(`Adopter « ${d.label} » : le profil ${byId[d.profile_id] || ""} prendra ces réglages ?`)) return;
+        try { await post(`/lab/drafts/${d.id}/adopt`); toast("Brouillon adopté : le profil est à jour."); } catch (e) { toast(e.message, "error"); }
+      } }, "Adopter"),
+      el("button", { type: "button", class: "small danger", onclick: async () => {
+        if (!confirm(`Supprimer le brouillon « ${d.label} » ?`)) return;
+        try { await del(`/lab/drafts/${d.id}`); route(); } catch (e) { toast(e.message, "error"); }
+      } }, "Supprimer")))))) : el("div", { class: "empty" }, "Aucun brouillon pour l'instant.");
+  clear(main, ...labHead("drafts", create),
+    el("p", { class: "small muted" }, "Un brouillon est une copie modifiable d'un profil (consignes, exemples, stratégie, version du prompt…). Le profil ne change qu'à l'adoption."),
+    list);
 }

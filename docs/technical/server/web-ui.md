@@ -44,6 +44,7 @@ Hash routing; `route()` clears the polling timer and the keyboard handler of the
 | `#/doc/<id>[/<section>]` | `documentView` | left: the document card (`docFiche`: name editable in place with "Renommer", steps Déposé → Découpé → Généré → Relu → Dans Anki, main and secondary actions) and the section menu; right: the section — `cards` (default: filter chips, mini cards, selection and bulk bar), `generation` (profile choice and "Lancer la génération", or per-chunk progress), `text` (chunks), `advanced` (pages excluded or for OCR, purge, re-chunking, deletion), and `prepare` (below); without a section in the address, `prepare` until cards exist, then `cards` |
 | `#/review/<id>` | `reviewView` | review of **one document**, one card at a time |
 | `#/profiles`, `#/profiles/<id|new>` | `profilesView`, `profileEditor` | [profiles](profiles.md#editing-in-the-ui): list, create, modify, duplicate, delete |
+| `#/lab[/trials|/sets|/drafts]`, `#/lab/trials/<id>`, `#/lab/sets/<new|id>`, `#/lab/drafts/<id>` | `labView`, `trialView`, `testSetEditor`, `testSetView`, `profileEditor(null, draftId)` | the [Laboratory](laboratory.md) |
 | `#/settings` | `settingsView` | the [settings page](settings.md) |
 
 **Status pills** (header, every page): Worker and Anki, colored dot (`ok`, `waiting`, `down`), refreshed every 20 s

@@ -37,6 +37,7 @@ and points to the source files. Keep it up to date with the code: see [Maintaini
 | [Operations](server/operations.md) | backup, selfcheck, purge, logging |
 | [Settings page](server/settings.md) | runtime settings: UI overrides of the environment |
 | [CLI](server/cli.md) | `python -m app.cli` commands |
+| [Laboratory](server/laboratory.md) | drafts, test sets, blind A/B trials, scores, adoption |
 | [Evaluation](server/evaluation.md) | blind comparison of strategies |
 
 ## Worker (`worker/cardfactory_worker/`)

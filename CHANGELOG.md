@@ -16,6 +16,9 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 - **Worker**: no more 30 s pause between jobs when the GPU still looks busy from the previous answer.
 
 ### Added
+- **Laboratory**: named test sets (random draw or manual pick), profile drafts (prompt version included), trials of
+  one variant or two compared blind, rating card by card with preferences, scores when the blind is lifted, and
+  adoption of a draft. Trial cards never reach documents or Anki.
 - **Base prompt in Markdown files** (`prompts/<version>/`), editable and versioned; a profile can choose its version.
 - **Profiles in the UI**: create, modify (also those from YAML files, which then become personal and are no longer
   reloaded from their file), duplicate and delete profiles, with an editor for every setting and the examples.

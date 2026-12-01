@@ -262,3 +262,28 @@ body.prep-drawing .prep-overlay { cursor: crosshair; touch-action: none; }
 .stack-tight { display: flex; flex-direction: column; gap: 4px; }
 .editor-title { margin: 12px 0 18px; }
 .setting textarea, .setting input:not([type=checkbox]):not([type=number]) { width: 100%; }
+
+/* laboratory */
+.lab-tabs { margin: -8px 0 20px; }
+.lab-tabs a.chip { display: inline-flex; align-items: center; text-decoration: none; }
+.active-chip { background: var(--ink); border-color: var(--ink); color: var(--ink-text); }
+.lab-sub { margin: 26px 0 12px; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.grid-2 select, .grid-2 input { width: 100%; }
+.lab-item { margin-top: 16px; }
+.lab-columns { display: grid; gap: 14px; }
+.lab-columns.cols-2 { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+.lab-column { background: var(--surface-2); border-radius: 12px; padding: 12px; }
+.rating { gap: 6px; }
+.rate-keep[aria-pressed="true"] { background: var(--keep); border-color: var(--keep); color: var(--keep-text); }
+.rate-edit[aria-pressed="true"] { background: var(--stage-review); border-color: var(--stage-review); color: #FFFFFF; }
+.rate-reject[aria-pressed="true"] { background: var(--reject); border-color: var(--reject); color: #FFFFFF; }
+.table-wrap { overflow-x: auto; }
+table.scores { border-collapse: collapse; width: 100%; font-size: 14px; }
+table.scores th, table.scores td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; }
+table.scores thead th { font-family: var(--display); }
+.chunk-pick { padding: 6px 0; border-top: 1px solid var(--line); }
+@media (max-width: 640px) {
+  header.top nav { overflow-x: auto; scrollbar-width: none; gap: 2px; }
+  header.top nav a { padding: 8px 11px; font-size: 14px; white-space: nowrap; flex: none; }
+}

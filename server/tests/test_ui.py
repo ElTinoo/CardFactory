@@ -480,3 +480,58 @@ def test_profiles(page, live, tmp_path):
     options = page.locator("#profile option").all_inner_texts()
     assert any(o.startswith("appontage —") for o in options) and any(o.startswith("appontage-copie") for o in options)
     assert page.errors == []
+
+
+def test_laboratory(page, live, tmp_path):
+    login(page)
+    p = PageSpec()
+    p.heading("1. Recovery", 16).paragraph(4, tag="LAB1")
+    p.heading("2. Launch", 16).paragraph(4, tag="LAB2")
+    pdf_path = tmp_path / "lab.pdf"
+    pdf_path.write_bytes(to_bytes(build([p])))
+    page.set_input_files("#file-input", str(pdf_path))
+    page.wait_for_selector(".prep-page", timeout=30000)  # chunked
+
+    # a test set, drawn at random
+    page.click("header nav a:has-text('Laboratoire')")
+    page.click('button:has-text("Créer un jeu d\'essai")')
+    page.fill("#set-name", "Appontage")
+    page.check("input[id^='set-doc-']")
+    page.fill("#set-size", "2")
+    page.click('button:has-text("Créer le jeu d\'essai")')
+    expect(page.locator(".doc-card .title", has_text="Appontage")).to_be_visible()
+
+    # a draft of the "ui" profile
+    page.click(".lab-tabs a:has-text('Brouillons')")
+    page.click("button:has-text('+ Nouveau brouillon')")
+    page.fill("#pf-label", "Consignes courtes")
+    page.fill("#pf-instructions", "Des réponses de trois mots au plus.")
+    page.click("button:has-text('Enregistrer')")
+    expect(page.locator(".doc-card .title", has_text="Consignes courtes")).to_be_visible()
+
+    # an A/B trial: the profile against the draft
+    page.click(".lab-tabs a:has-text('Essais')")
+    page.fill("#trial-name", "Courtes ou pas")
+    page.select_option("#trial-b", label="Consignes courtes")
+    page.click('button:has-text("Lancer l\'essai")')
+    page.wait_for_url(re.compile(r"#/lab/trials/\d+$"))
+    worker_answers(live, cards_answer())
+    expect(page.locator('button:has-text("Lever l\'aveugle")')).to_be_visible(timeout=15000)
+    expect(page.locator(".lab-column h3", has_text="Jeu 1").first).to_be_visible()
+    assert page.locator("text=Consignes courtes").count() == 0  # blind
+
+    # rate the first item: keep everything in column 1, reject in column 2, prefer column 1
+    item = page.locator(".lab-item").first
+    for button in item.locator(".lab-column").nth(0).locator(".rate-keep").all():
+        button.click()
+    for button in item.locator(".lab-column").nth(1).locator(".rate-reject").all():
+        button.click()
+    item.locator("button.chip:has-text('Jeu 1')").click()
+    expect(item.locator("button.chip:has-text('Jeu 1')")).to_have_attribute("aria-pressed", "true")
+    page.on("dialog", lambda d: d.accept())  # "not every item is rated: reveal anyway?"
+    page.click('button:has-text("Lever l\'aveugle")')
+    expect(page.locator("table.scores")).to_be_visible()
+    expect(page.locator("table.scores thead")).to_contain_text("Brouillon Consignes courtes")
+    page.click("button:has-text('Adopter la variante 2')")
+    expect(page.locator(".toast")).to_contain_text("Brouillon adopté")
+    assert page.errors == []
