@@ -1089,13 +1089,23 @@ async function profilesView() {
 
 const EMPTY_PROFILE = { name: "", description: "", deck: "CardFactory", language: "fr", goal: "", strategy: "two_pass",
   note_types: ["Basic", "Cloze"], source_field: null, tags: [], min_importance: 3, max_cards_per_chunk: 25,
-  temperature: 0.3, instructions: "", examples: [] };
+  temperature: 0.3, instructions: "", examples: [], prompt_version: null };
 const STOCK_FIELDS = { basic: ["Front", "Back"], cloze: ["Text", "Back Extra"] };
 
+function promptSelect(p, info) {
+  const values = [...new Set([...info.versions, ...(p.prompt_version ? [p.prompt_version] : [])])];
+  const s = el("select", { id: "pf-prompt_version" },
+    el("option", { value: "", selected: !p.prompt_version }, `actuelle (${info.current})`),
+    values.map((v) => el("option", { value: v, selected: p.prompt_version === v }, v)));
+  s.addEventListener("change", () => { p.prompt_version = s.value || null; });
+  return s;
+}
+
 async function profileEditor(id) {
-  const [profile, decks, notetypes] = await Promise.all([
+  const [profile, decks, notetypes, promptInfo] = await Promise.all([
     id ? get(`/profiles/${id}`) : Promise.resolve(structuredClone(EMPTY_PROFILE)),
     get("/anki/decks").catch(() => []), get("/anki/notetypes").catch(() => []),
+    get("/prompts").catch(() => ({ versions: [], current: "" })),
   ]);
   const p = structuredClone(profile);
   const usable = notetypes.filter((n) => n.stock_kind !== 6);
@@ -1194,7 +1204,8 @@ async function profileEditor(id) {
       field("Stratégie", select("strategy", STRATEGIES), "Deux passes : le modèle choisit d'abord les faits, puis écrit les cartes (meilleure qualité, mesurée)."),
       field("Importance minimale (1 à 5)", number("min_importance", 1, 5)),
       field("Cartes au plus par morceau", number("max_cards_per_chunk", 1, 60)),
-      field("Température", number("temperature", 0, 2, 0.1), "Plus bas : plus fidèle au texte.")),
+      field("Température", number("temperature", 0, 2, 0.1), "Plus bas : plus fidèle au texte."),
+      field("Version du prompt de base", promptSelect(p, promptInfo), "Les fichiers de prompts/<version>/ ; par défaut, la version actuelle.")),
     el("div", { class: "panel" }, el("h2", {}, "Exemples de bonnes cartes"),
       el("p", { class: "small muted" }, "Ils montrent la forme attendue. Ne les prenez pas dans les documents que vous évaluez."), examples),
     el("div", { class: "bulk-bar" }, el("span", { class: "small" }, id ? `Profil ${profile.origin === "ui" ? "personnel" : "fourni (deviendra personnel)"}` : "Nouveau profil"),

@@ -33,6 +33,15 @@ Built by `_base_context`, so a result can be processed without reading mutable s
 sort field, stock kind, `has_source_field`), `params` (`GenParams`: model, max_ctx, max_tokens, think_max_tokens),
 `document` {id, title}, `stage`, `chunk_id`, and for `cards` the kept `facts`.
 
+## The base prompt — `prompts/<version>/*.md`
+The wording of the prompts is **not in the code**: `app/prompts.py` reads `prompts/<version>/` (task per stage,
+card form, common rules, language rule, note type rules, instructions and examples wrappers, closing line), checks
+that every file is there and uses only its known `$placeholders`, and caches it until a file changes.
+`generation.system_prompt(stage, spec, note_types, version)` only fills the placeholders. A profile may choose its
+version (`prompt_version`, None = `PROMPT_VERSION`); the version used is stored in each job's context. To try a change:
+copy the folder under a new name, edit, compare blind in the Laboratory. Never edit a version already used for real
+cards. `tests/test_prompts.py` checks the files reproduce the former in-code prompt character for character.
+
 ## Requests — `build_request(stage, spec, note_types, chunk, params, facts)`
 - **System prompt** (`system_prompt`): the stage's task, then `_common_rules` (learner and goal, importance scale
   5…1, things never to use: legal notices, TOC, changelogs…, language rule `LANGUAGE_RULES`, verbatim

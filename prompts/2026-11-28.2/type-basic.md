@@ -1,0 +1,1 @@
+- "$name" (question/answer): for a precise question with a short answer (a term and its meaning, a number, a condition, a reason, who does what). Field "$first": the question.$answer$rest Never use {{c1::...}} in it.

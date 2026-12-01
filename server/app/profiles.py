@@ -46,6 +46,8 @@ class ProfileSpec(BaseModel):
     temperature: float = Field(default=0.3, ge=0, le=2)
     instructions: str = ""
     examples: list[Example] = []
+    # Version of the base prompt (prompts/<version>/); None: the current one.
+    prompt_version: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
 # For offline tools only (generate-preview, eval-run without an Anki copy).

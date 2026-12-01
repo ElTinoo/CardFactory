@@ -1,0 +1,1 @@
+- "$name" (cloze): for definitions, lists, sequences and key sentences. Field "$first": a short self-contained sentence where the information to recall is hidden as {{c1::...}} (number the deletions c1, c2, ...); hide what must be recalled, not trivial words. No preamble naming the source.$optional

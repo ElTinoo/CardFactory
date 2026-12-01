@@ -59,6 +59,14 @@ def _profile_out(conn, pid: int) -> dict:
             "documents": profiles.usage(conn, pid)}
 
 
+@protected.get("/prompts", tags=["generation"])
+def list_prompts() -> dict:
+    """Versions of the base prompt (prompts/<version>/), and the current one."""
+    from app import prompts as prompt_files
+
+    return {"versions": prompt_files.versions(generation.PROMPTS_DIR), "current": generation.PROMPT_VERSION}
+
+
 @protected.get("/profiles/{profile_id}", tags=["generation"])
 def get_profile(profile_id: int, conn: Conn) -> dict:
     return _profile_out(conn, profile_id)

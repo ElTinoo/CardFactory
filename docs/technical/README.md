@@ -29,7 +29,7 @@ and points to the source files. Keep it up to date with the code: see [Maintaini
 | [LLM requests](server/llm-requests.md) | neutral `LLMRequest`, Ollama adapter |
 | [Extraction and chunking](server/extraction.md) | upload, child process, PDF rules |
 | [Profiles](server/profiles.md) | YAML profiles, note type resolution |
-| [Generation](server/generation.md) | strategies, prompts, schemas, validation |
+| [Generation](server/generation.md) | strategies, base prompt files, schemas, validation |
 | [Review](server/review.md) | review actions, document status |
 | [Anki bridge](server/anki-bridge.md) | collection copy, lock, sync rules and pitfalls |
 | [Anki export](server/anki-export.md) | GUIDs, sending cards, sync hooks |

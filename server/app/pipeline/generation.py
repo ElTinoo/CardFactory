@@ -23,7 +23,9 @@ from dataclasses import asdict, dataclass, field
 from difflib import SequenceMatcher
 from typing import Any
 
-from app import documents, profiles, queue
+from pathlib import Path
+
+from app import documents, profiles, prompts, queue
 from app.anki_bridge.bridge import NoteType
 from app.config import Settings
 from app.llm import ollama
@@ -157,63 +159,25 @@ def facts_schema() -> dict:
 
 # --- prompts --------------------------------------------------------------------------------
 
-LANGUAGE_RULES = {
-    "fr": "Write everything in French. Keep technical terms, acronyms, radio calls and proper names "
-    "in their original language.",
-    "en": "Write everything in English. Keep technical terms, acronyms, radio calls and proper names "
-    "in their original language.",
-    "source": "Write everything in the language of the passage.",
-}
+# The wording of the prompts lives in prompts/<version>/*.md (app/prompts.py): the profile only fills them.
+PROMPTS_DIR = Path(__file__).resolve().parents[3] / "prompts"
 
 
-def _common_rules(spec: ProfileSpec) -> str:
-    return f"""Learner and goal: {spec.goal.strip()}
-
-Importance scale, relative to that goal:
-5 = must be known by heart to do the job; 4 = important, used regularly; 3 = useful to know;
-2 = detail; 1 = trivia or background. Be strict: few facts deserve a 5.
-
-Never use legal notices, copyright lines, tables of contents, acknowledgements, changelogs,
-contact details or document metadata.
-{LANGUAGE_RULES[spec.language]}
-"source_excerpt": copy verbatim, character for character, the shortest sentence(s) of the passage
-that support it. Never paraphrase it."""
+def prompt_set(version: str | None = None) -> prompts.PromptSet:
+    return prompts.load(PROMPTS_DIR, version or PROMPT_VERSION)
 
 
-CARD_FORM_RULES = """Card form:
-- Never name the document, the organisation or the source ("In <organisation>, ...", "According to
-  the SOP, ...", "In this manual, ..."): the learner knows where the cards come from. Add context only
-  when the question would be ambiguous without it, in as few words as possible.
-- One question per card. Never ask two things in one question: split it into two cards
-  (e.g. "What is the maximum speed, and at which altitude?" becomes two cards).
-- The answer is as short as possible: words, not sentences, when words suffice.
-- When several items must be recalled, give the expected count in parentheses at the end of the
-  question, e.g. "Which ...? (3)", and write the answer as a list, one item per line starting with "- ".
-- The answer never appears in the question, and every question has an answer.
-- Keep the examples the passage gives (a value, a call, a format) in the answer, e.g. "e.g. 100 | Redeye".
-- Several short cards are better than one overloaded card."""
-
-
-def _type_rules(note_types: list[NoteType]) -> str:
+def _type_rules(note_types: list[NoteType], ps: prompts.PromptSet) -> str:
     lines = []
     for nt in note_types:
         first, others = nt.fields[0], nt.fields[1:]
-        optional = f' Other fields ({", ".join(others)}) are optional: a short complement, or "".' if others else ""
         if nt.kind == "cloze":
-            lines.append(
-                f'- "{nt.name}" (cloze): for definitions, lists, sequences and key sentences. Field "{first}": '
-                "a short self-contained sentence where the information to recall is hidden as {{c1::...}} "
-                "(number the deletions c1, c2, ...); hide what must be recalled, not trivial words. "
-                "No preamble naming the source." + optional
-            )
+            optional = ps.render("type-cloze-optional", others=", ".join(others)) if others else ""
+            lines.append(ps.render("type-cloze", name=nt.name, first=first, optional=optional))
         else:
-            answer = f' Field "{others[0]}": the short answer.' if others else ""
-            rest = f' Other fields ({", ".join(others[1:])}) are optional, or "".' if len(others) > 1 else ""
-            lines.append(
-                f'- "{nt.name}" (question/answer): for a precise question with a short answer (a term and its '
-                f'meaning, a number, a condition, a reason, who does what). Field "{first}": the question.'
-                f"{answer}{rest} Never use {{{{c1::...}}}} in it."
-            )
+            answer = ps.render("type-basic-answer", answer_field=others[0]) if others else ""
+            rest = ps.render("type-basic-rest", others=", ".join(others[1:])) if len(others) > 1 else ""
+            lines.append(ps.render("type-basic", name=nt.name, first=first, answer=answer, rest=rest))
     return "\n".join(lines)
 
 
@@ -228,62 +192,30 @@ def _example_fields(example, note_types: list[NoteType]) -> tuple[str, dict[str,
     return nt.name, dict(zip(nt.fields, example.fields.values()))
 
 
-def _profile_extras(spec: ProfileSpec, note_types: list[NoteType]) -> str:
+def _profile_extras(spec: ProfileSpec, note_types: list[NoteType], ps: prompts.PromptSet) -> str:
     parts = []
     if spec.instructions.strip():
-        parts.append(f"Additional instructions:\n{spec.instructions.strip()}")
+        parts.append(ps.render("instructions", instructions=spec.instructions.strip()))
     if spec.examples:
         shown = []
         for e in spec.examples:
             name, fields = _example_fields(e, note_types)
             shown.append({"note_type": name, **fields, "importance": e.importance})
-        parts.append("Examples of good cards (for their form only):\n" + json.dumps(shown, ensure_ascii=False, indent=1))
+        parts.append(ps.render("examples", examples=json.dumps(shown, ensure_ascii=False, indent=1)))
     return "\n\n".join(parts)
 
 
-def system_prompt(stage: str, spec: ProfileSpec, note_types: list[NoteType]) -> str:
+def system_prompt(stage: str, spec: ProfileSpec, note_types: list[NoteType], version: str | None = None) -> str:
+    """The stage's task, the common rules, the profile's extras, the closing line (prompts/<version>/)."""
+    ps = prompt_set(version)
+    values = {"min_importance": spec.min_importance, "max_cards": spec.max_cards_per_chunk}
     if stage == "facts":
-        task = """You select, in a passage of a document, the facts worth memorizing with flashcards.
-Do not write cards: list facts.
-- Select what the learner must apply or recall to do the job (see the goal). Skip descriptive
-  background: history, motivation, statistics and figures that describe rather than prescribe
-  (e.g. "the year a rule was introduced", "how many people usually attend"), unless the goal
-  asks for them.
-- A fact states the context it needs (which procedure, role, phase...) but never the name of the
-  document or organisation. Keep exact numbers, units, names and quoted wording.
-- Keep the examples the passage gives (a call, a value, a format) in the fact.
-- Keep a list or a sequence together as one fact of kind "list" or "procedure".
-- kind: definition | list | procedure | number | rule | term | other.
-- List the facts of importance 2 or more and rate each honestly; an empty list is a valid answer."""
-    elif stage == "cards":
-        task = f"""You write Anki flashcards for facts selected beforehand from a passage of a document.
-The numbered facts are given with the passage; the passage is there for context and exact wording.
-- Write cards for every fact and set "fact" to its number.
-- Usually one card per fact. A fact of kind list or procedure may give several cards, or one cloze
-  card with one deletion per item.
-- Never write two cards that ask the same thing (in particular never both a question/answer card
-  and a cloze card for the same fact). At most {spec.max_cards_per_chunk} cards.
-- Atomic: one idea to recall per card.
-
-{CARD_FORM_RULES}
-
-Card types:
-{_type_rules(note_types)}"""
+        task = ps.render("task-facts", **values)
     else:
-        task = f"""You turn a passage of a document into Anki flashcards: select what is worth learning,
-then write the cards.
-- One card per fact. Never write two cards for the same fact (in particular never both a
-  question/answer card and a cloze card for it).
-- Only facts of importance {spec.min_importance} or more; at most {spec.max_cards_per_chunk} cards.
-  An empty list is a valid answer if nothing is worth learning.
-- Atomic: one idea to recall per card. A long list or sequence becomes several cards, or one cloze
-  card with one deletion per item.
-
-{CARD_FORM_RULES}
-
-Card types:
-{_type_rules(note_types)}"""
-    sections = [task, _common_rules(spec), _profile_extras(spec, note_types), "Answer with the JSON object only."]
+        task = ps.render("task-cards" if stage == "cards" else "task-single", **values,
+                         card_form=ps.render("card-form"), card_types=_type_rules(note_types, ps))
+    common = ps.render("common", goal=spec.goal.strip(), language_rule=ps.render(f"language-{spec.language}"))
+    sections = [task, common, _profile_extras(spec, note_types, ps), ps.render("closing")]
     return "\n\n".join(s for s in sections if s)
 
 
@@ -314,7 +246,7 @@ def build_request(
 ) -> LLMRequest:
     think = stage in ("single", "facts")
     max_output = params.think_max_tokens if think else params.max_tokens
-    system = system_prompt(stage, spec, note_types)
+    system = system_prompt(stage, spec, note_types, spec.prompt_version)
     user = user_prompt(chunk, facts if stage == "cards" else None)
     schema = facts_schema() if stage == "facts" else cards_schema(note_types, stage)
     return LLMRequest(
@@ -522,11 +454,12 @@ def _base_context(conn, doc: sqlite3.Row, profile_id: int, spec: ProfileSpec,
                   available: list[NoteType], params: GenParams) -> dict:
     try:
         resolved = profiles.resolve_note_types(spec, available)
-    except profiles.ProfileError as exc:
+        prompt_set(spec.prompt_version)  # the version exists and its files are valid
+    except (profiles.ProfileError, prompts.PromptError) as exc:
         raise GenerationError(str(exc)) from None
     full_fields = {n.name: n.fields for n in available}
     return {
-        "prompt_version": PROMPT_VERSION,
+        "prompt_version": spec.prompt_version or PROMPT_VERSION,
         "strategy": spec.strategy,
         "profile_id": profile_id,
         "profile": spec.model_dump(),

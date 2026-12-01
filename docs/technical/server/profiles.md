@@ -42,6 +42,7 @@ temperature, and an examples editor whose fields follow the chosen note type).
 | `max_cards_per_chunk` | 25 | cap per chunk (1–60) |
 | `temperature` | 0.3 | for `single` and `cards` (the `facts` pass uses 0.2) |
 | `instructions` | "" | extra instructions appended to the system prompt |
+| `prompt_version` | none | version of the base prompt (`prompts/<version>/`); none: the current one |
 | `examples` | [] | `{note_type, fields, importance}`; must not come from evaluated documents |
 
 ## Note type resolution

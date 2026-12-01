@@ -37,6 +37,7 @@ assert v['anki'] == os.environ['ANKI_VERSION'] and v['pymupdf'] == os.environ['P
 COPY server/app /app/server/app
 COPY server/web /app/server/web
 COPY profiles /app/profiles
+COPY prompts /app/prompts
 # The root filesystem is read-only at run time: compile now.
 RUN python -m compileall -q /app/server/app /usr/local/lib/python3.13
 
