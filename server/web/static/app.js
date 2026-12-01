@@ -715,6 +715,13 @@ async function textSection(c) {
       el("pre", { class: "chunk-text" }, k.text)))];
 }
 
+function ankiBox(c) {
+  const inAnki = c.review.drafts.filter((d) => d.anki_state !== "none").length;
+  if (!inAnki) return null;
+  return el("label", { class: "row small check" }, el("input", { type: "checkbox", id: "delete-anki" }),
+    `Supprimer aussi les ${plural(inAnki, "carte envoyée", "cartes envoyées")} dans Anki (y compris si vous les avez modifiées dans Anki)`);
+}
+
 function advancedSection(c) {
   const excluded = c.doc.page_info.filter((p) => p.excluded).map((p) => p.page_no);
   const ocr = c.doc.page_info.filter((p) => p.needs_ocr).map((p) => p.page_no);
@@ -740,12 +747,19 @@ function advancedSection(c) {
       el("p", { class: "small muted" }, c.total
         ? `Supprime le PDF, le texte et les ${c.total} cartes de l'outil. Les cartes déjà envoyées restent dans Anki.`
         : "Supprime le PDF et son texte découpé."),
+      ankiBox(c),
       el("div", {}, el("button", { type: "button", class: "danger", onclick: async () => {
         const inAnki = c.review.drafts.filter((d) => d.anki_state !== "none").length;
+        const withAnki = inAnki && document.getElementById("delete-anki")?.checked;
         const warn = c.total ? `\n\n${plural(c.total, "carte sera supprimée", "cartes seront supprimées")} de l'outil` +
-          (inAnki ? ` (${plural(inAnki, "carte reste", "cartes restent")} dans Anki).` : ".") : "";
+          (inAnki ? (withAnki ? `, et ${plural(inAnki, "carte", "cartes")} de votre collection Anki (définitif, sur tous vos appareils).`
+            : ` (${plural(inAnki, "carte reste", "cartes restent")} dans Anki).`) : ".") : "";
         if (!confirm(`Supprimer « ${c.title} » ?${warn}`)) return;
-        try { await del(`/documents/${c.id}`); toast("Document supprimé."); location.hash = "#/"; }
+        try {
+          await del(`/documents/${c.id}${withAnki ? "?anki=true" : ""}`);
+          toast(withAnki ? "Document et cartes Anki supprimés." : "Document supprimé.");
+          location.hash = "#/";
+        }
         catch (e) { toast(e.message, "error"); }
       } }, "Supprimer")))];
 }

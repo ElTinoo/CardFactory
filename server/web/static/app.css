@@ -258,3 +258,4 @@ body.prep-drawing .prep-overlay { cursor: crosshair; touch-action: none; }
 .prep-legend { gap: 14px; color: var(--muted); }
 @media (max-width: 640px) { .prep-tools { position: static; } }
 .bulk-bar .muted { color: var(--ink-text); opacity: .85; }
+.check { gap: 8px; align-items: flex-start; } .check input { width: 18px; height: 18px; margin-top: 3px; accent-color: var(--reject); }

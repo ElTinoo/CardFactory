@@ -46,7 +46,7 @@ Error bodies are `{"detail": "…"}`; many messages are in French because the UI
 | GET | `/api/documents/{id}/layout` | the preparation: `{rules, pages: [{page, width, height, excluded, needs_ocr, chunks, lines: [{x0, y0, x1, y1, text, decision, heading}]}], locked, status}` |
 | PUT | `/api/documents/{id}/preparation` | `{pages: {"3": "exclude"|"include"}, zones: [{page, mode: exclude|keep|restore, x0, y0, x1, y1}]}` (PDF points) → saved, document re-chunked; 409 while extracting, once purged or once cards exist; 422 invalid rules |
 | GET | `/api/documents/{id}/pages/{n}/image?w=` | the page as PNG (width 480, 960 or 1440), rendered in a child process and cached; 410 once the PDF is purged |
-| DELETE | `/api/documents/{id}` | 204; 409 while extracting. Deletes the PDF, its layout and images, chunks, card drafts and jobs; notes already in Anki stay there |
+| DELETE | `/api/documents/{id}[?anki=true]` | 204; 409 while extracting. Deletes the PDF, its layout and images, chunks, card drafts and jobs. Notes already in Anki stay there, unless `anki=true`: they are first removed from the collection (sync → remove → sync); if that fails (503 not configured, 409 busy, 502 sync error), nothing is deleted |
 
 `DocumentOut`: `id, filename, title, status, error, pages, size_bytes, chunk_target_tokens, created_at,
 chunk_count, ocr_pages, drafts_total, drafts_to_review, purge_after, purged_at`.

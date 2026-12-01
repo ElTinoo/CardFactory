@@ -215,6 +215,28 @@ def send_document(conn: sqlite3.Connection, bridge: AnkiBridge, doc_id: int, now
     return result
 
 
+def remove_document_notes(conn: sqlite3.Connection, bridge: AnkiBridge, doc_id: int, *, wait: bool = False) -> int:
+    """Delete from Anki the notes this app added for a document (only on the user's explicit request,
+    when deleting the document). Found by their guid; sync → remove → sync. Returns how many were removed."""
+    guids = [r[0] for r in conn.execute(
+        "SELECT d.anki_guid FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id"
+        " WHERE c.document_id = ? AND d.anki_guid IS NOT NULL", (doc_id,))]
+    if not guids:
+        return 0
+
+    def action(col: Collection) -> int:
+        ids = [nid for nid in (find_note_by_guid(col, g) for g in guids) if nid]
+        if ids:
+            col.remove_notes(ids)
+        return len(ids)
+
+    removed, second_sync_error = bridge.between_syncs(action, wait=wait)
+    if second_sync_error:
+        log.warning("document %d: %d note(s) removed locally, pushed at the next sync (%s)", doc_id, removed, second_sync_error)
+    log.info("document %d: %d note(s) removed from Anki", doc_id, removed)
+    return removed
+
+
 def pushed(col: Collection, guid: str) -> bool:
     """The note is in the collection and was sent to the server (Anki keeps usn = -1 until then)."""
     usn = col.db.scalar("SELECT usn FROM notes WHERE guid = ?", guid)

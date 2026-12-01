@@ -308,3 +308,39 @@ def test_unpushed_card_missing_from_the_copy_is_re_added(db, bridge, desktop):
     assert result.added == 1
     assert state(db, basic)["anki_state"] == "synced"
     assert guid in desktop_notes(desktop)
+
+
+def test_remove_document_notes_only_touches_that_document(db, bridge, desktop):
+    doc1, (a,) = add_document(db, [BASIC], deck="Deck::One")
+    doc2, (b,) = add_document(db, [EDITED], deck="Deck::Two")
+    anki_export.send_document(db, bridge, doc1, NOW)
+    anki_export.send_document(db, bridge, doc2, NOW)
+    guid_a, guid_b = state(db, a)["anki_guid"], state(db, b)["anki_guid"]
+    assert {guid_a, guid_b} <= set(desktop_notes(desktop))
+
+    assert anki_export.remove_document_notes(db, bridge, doc1) == 1
+    desktop.sync()
+    assert find_note_by_guid(desktop.col, guid_a) is None
+    assert find_note_by_guid(desktop.col, guid_b) is not None
+    assert desktop.col.find_notes("\"Front:Seed\"")  # the user's own notes untouched
+    assert anki_export.remove_document_notes(db, bridge, doc1) == 0  # already gone: nothing to do
+
+
+def test_delete_api_with_anki(anki_settings, desktop, db):
+    with TestClient(create_app(anki_settings)) as client:
+        client.post("/api/auth/login", json={"password": UI_PASSWORD})
+        doc, (a,) = add_document(db, [BASIC])
+        client.post(f"/api/documents/{doc}/send-to-anki")
+        guid = state(db, a)["anki_guid"]
+        assert client.delete(f"/api/documents/{doc}?anki=true").status_code == 204
+        assert client.get(f"/api/documents/{doc}").status_code == 404
+    desktop.sync()
+    assert find_note_by_guid(desktop.col, guid) is None
+
+
+def test_delete_api_with_anki_not_configured_deletes_nothing(settings, db):
+    with TestClient(create_app(settings)) as client:
+        client.post("/api/auth/login", json={"password": UI_PASSWORD})
+        doc, _ = add_document(db, [BASIC])
+        assert client.delete(f"/api/documents/{doc}?anki=true").status_code == 503
+        assert client.get(f"/api/documents/{doc}").status_code == 200

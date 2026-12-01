@@ -15,7 +15,11 @@ from fastapi import Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from app import documents
+from starlette.concurrency import run_in_threadpool
+
+from app import anki_export, documents
+from app.anki_bridge import AnkiError
+from app.anki_bridge import Busy as AnkiBusy
 from app.api import protected
 from app.config import Settings
 from app.deps import Clock, db_conn, get_app_settings, get_clock
@@ -311,10 +315,22 @@ def page_image(doc_id: int, page: int, conn: Conn, settings: AppSettings, w: int
 
 
 @protected.delete("/documents/{doc_id}", status_code=204, tags=["documents"])
-def delete_document(doc_id: int, conn: Conn, settings: AppSettings) -> None:
+async def delete_document(doc_id: int, request: Request, conn: Conn, settings: AppSettings, anki: bool = False) -> None:
+    """`?anki=true` also deletes from Anki the notes sent from this document (explicit choice of the user).
+    If that fails, nothing is deleted."""
     row = _get_or_404(conn, doc_id)
     if row["status"] == documents.EXTRACTING:
         raise HTTPException(409, "extraction in progress")
+    if anki:
+        bridge = request.app.state.anki
+        if not bridge.configured:
+            raise HTTPException(503, "Anki sync is not configured")
+        try:
+            await run_in_threadpool(anki_export.remove_document_notes, conn, bridge, doc_id)
+        except AnkiBusy:
+            raise HTTPException(409, "une opération Anki est déjà en cours") from None
+        except AnkiError as exc:
+            raise HTTPException(502, f"suppression dans Anki impossible : {exc}") from None
     documents.delete(conn, doc_id)
     file_path(settings, row["sha256"]).unlink(missing_ok=True)
     remove_derived(settings, row["sha256"])

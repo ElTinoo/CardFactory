@@ -46,6 +46,12 @@ Each hook opens its own database connection:
   number added; the bridge then syncs again. `synced` drafts missing from the collection are **not** re-added: the
   user deleted them in Anki.
 
+## Removing a document's notes — `remove_document_notes(conn, bridge, doc_id)`
+Only on the user's explicit choice when deleting a document (`DELETE /documents/{id}?anki=true`). The notes are found
+by the GUIDs of the document's drafts (so only notes this app added for this document), removed with
+`col.remove_notes` inside `between_syncs`, and the removal reaches every device with the next syncs. This is the only
+place where the app deletes anything from the collection.
+
 ## Document status — `refresh_status(conn, doc_id, now)`
 `validated` → `in_anki` when the document has at least one kept card and all of them are `synced`;
 `purge_after = now + 30 days` (`PURGE_AFTER_DAYS`). See [Operations](operations.md) for the purge.
