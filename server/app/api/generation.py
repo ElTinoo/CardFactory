@@ -4,8 +4,8 @@ import json
 import sqlite3
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, Request
-from pydantic import BaseModel
+from fastapi import Body, Depends, HTTPException, Request
+from pydantic import BaseModel, ValidationError
 
 from app import documents, profiles
 from app.api import protected
@@ -31,11 +31,76 @@ def _note_types(request: Request):
 
 @protected.get("/profiles", tags=["generation"])
 def list_profiles(conn: Conn, settings: AppSettings) -> list[dict]:
-    """`default`: the profile preselected in the UI (DEFAULT_PROFILE / settings page, else the first one)."""
+    """`default`: the profile preselected in the UI (DEFAULT_PROFILE / settings page, else the first one);
+    `origin`: file (profiles/*.yaml) or ui; `documents`: how many documents use it."""
     found = profiles.list_all(conn)
     names = [spec.name for _, spec in found]
     default = settings.default_profile if settings.default_profile in names else (names[0] if names else None)
-    return [{"id": pid, **spec.model_dump(), "default": spec.name == default} for pid, spec in found]
+    meta = {r["id"]: r for r in conn.execute("SELECT id, origin, updated_at FROM profiles")}
+    return [{"id": pid, **spec.model_dump(), "default": spec.name == default, "origin": meta[pid]["origin"],
+             "updated_at": meta[pid]["updated_at"], "documents": profiles.usage(conn, pid)} for pid, spec in found]
+
+
+def _spec(body: dict) -> profiles.ProfileSpec:
+    try:
+        return profiles.ProfileSpec.model_validate(body)
+    except ValidationError as exc:
+        err = exc.errors()[0]
+        where = ".".join(str(x) for x in err["loc"])
+        raise HTTPException(422, f"{where} : {err['msg']}") from None
+
+
+def _profile_out(conn, pid: int) -> dict:
+    found = profiles.get(conn, pid)
+    if found is None:
+        raise HTTPException(404, "profil introuvable")
+    row = conn.execute("SELECT origin, updated_at FROM profiles WHERE id = ?", (pid,)).fetchone()
+    return {"id": pid, **found[1].model_dump(), "origin": row["origin"], "updated_at": row["updated_at"],
+            "documents": profiles.usage(conn, pid)}
+
+
+@protected.get("/profiles/{profile_id}", tags=["generation"])
+def get_profile(profile_id: int, conn: Conn) -> dict:
+    return _profile_out(conn, profile_id)
+
+
+@protected.post("/profiles", status_code=201, tags=["generation"])
+def create_profile(body: Annotated[dict, Body()], conn: Conn, clock: Now) -> dict:
+    try:
+        pid = profiles.create(conn, _spec(body), clock())
+    except profiles.ProfileError as exc:
+        raise HTTPException(409, str(exc)) from None
+    return _profile_out(conn, pid)
+
+
+@protected.put("/profiles/{profile_id}", tags=["generation"])
+def update_profile(profile_id: int, body: Annotated[dict, Body()], conn: Conn, clock: Now) -> dict:
+    _profile_out(conn, profile_id)
+    try:
+        profiles.update(conn, profile_id, _spec(body), clock())
+    except profiles.ProfileError as exc:
+        raise HTTPException(409, str(exc)) from None
+    return _profile_out(conn, profile_id)
+
+
+@protected.post("/profiles/{profile_id}/duplicate", status_code=201, tags=["generation"])
+def duplicate_profile(profile_id: int, conn: Conn, clock: Now) -> dict:
+    found = profiles.get(conn, profile_id)
+    if found is None:
+        raise HTTPException(404, "profil introuvable")
+    spec = found[1]
+    copy = spec.model_copy(update={"name": profiles.free_name(conn, spec.name),
+                                   "description": (spec.description + " (copie)").strip()})
+    return _profile_out(conn, profiles.create(conn, copy, clock()))
+
+
+@protected.delete("/profiles/{profile_id}", status_code=204, tags=["generation"])
+def delete_profile(profile_id: int, conn: Conn) -> None:
+    _profile_out(conn, profile_id)
+    try:
+        profiles.delete(conn, profile_id)
+    except profiles.ProfileError as exc:
+        raise HTTPException(409, str(exc)) from None
 
 
 @protected.post("/documents/{doc_id}/generate", tags=["generation"])

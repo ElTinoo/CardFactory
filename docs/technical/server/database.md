@@ -39,9 +39,10 @@ generation start.
 | 7 | `0007_purge.sql` | `documents.purged_at` |
 | 8 | `0008_worker_gpu.sql` | `worker_status.gpu_vendor/gpu_card/gpu_reason` |
 | 9 | `0009_settings.sql` | `settings` (UI overrides), `worker_status.config_json` |
+| 11 | `0011_profile_origin.sql` | `profiles.origin` (`file` or `ui`), `profiles.updated_at` |
 | 10 | `0010_preparation.sql` | `documents.prep_rules_json`; `document_pages` rebuilt to accept `excluded = 'user'` |
 
-## Schema (current, v10)
+## Schema (current, v11)
 All tables are `STRICT`. Timestamps are integer Unix seconds (UTC). JSON columns are `TEXT` with `json_valid()` checks.
 
 ```mermaid

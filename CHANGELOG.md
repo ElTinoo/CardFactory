@@ -16,6 +16,8 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 - **Worker**: no more 30 s pause between jobs when the GPU still looks busy from the previous answer.
 
 ### Added
+- **Profiles in the UI**: create, modify (also those from YAML files, which then become personal and are no longer
+  reloaded from their file), duplicate and delete profiles, with an editor for every setting and the examples.
 - When deleting a document, an option also deletes from Anki the cards sent from it (found by their GUIDs).
 - A document can be deleted after its cards were generated (its cards and jobs go with it; notes already in Anki stay).
 - **Document preparation**: the pages shown as images with what the extraction removed (headers, footers, page

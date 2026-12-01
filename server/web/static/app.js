@@ -16,6 +16,8 @@ const routes = [
   [/^#\/doc\/(\d+)(?:\/(cards|prepare|generation|text|advanced))?$/, (id, section) => documentView(Number(id), section || null)],
   [/^#\/review\/(\d+)$/, (id) => reviewView(Number(id))],
   [/^#\/settings$/, () => settingsView()],
+  [/^#\/profiles$/, () => profilesView()],
+  [/^#\/profiles\/(new|\d+)$/, (id) => profileEditor(id === "new" ? null : Number(id))],
   [/^#\/status$/, () => { location.hash = "#/"; openStatus(); return Promise.resolve(); }],  // the old status page
 ];
 
@@ -24,9 +26,9 @@ function route() {
   if (keyHandler) document.removeEventListener("keydown", keyHandler);
   keyHandler = null;
   const hash = location.hash || "#/";
+  const section = hash.startsWith("#/settings") ? "#/settings" : hash.startsWith("#/profiles") ? "#/profiles" : "#/";
   for (const link of document.querySelectorAll("header.top nav a")) {
-    const href = link.getAttribute("href");
-    const active = href === "#/settings" ? hash === "#/settings" : hash !== "#/settings";
+    const active = link.getAttribute("href") === section;
     link.classList.toggle("active", active);
     if (active) link.setAttribute("aria-current", "page"); else link.removeAttribute("aria-current");
   }
@@ -1048,4 +1050,167 @@ async function settingsView() {
     line("Versions", `CardFactory ${i.versions.cardfactory} · Anki ${i.versions.anki} · pymupdf ${i.versions.pymupdf}`));
 
   clear(main, el("h1", {}, "Paramètres"), panels, info);
+}
+
+
+// --- profiles -----------------------------------------------------------------------------------
+
+const LANGUAGES = { fr: "français", en: "anglais", source: "langue du document" };
+const STRATEGIES = { two_pass: "deux passes (faits puis cartes)", single: "une passe" };
+
+async function profilesView() {
+  const profiles = await get("/profiles");
+  const action = (label, cls, fn) => el("button", { type: "button", class: `small ${cls}`, onclick: fn }, label);
+  const cards = profiles.map((p) => el("div", { class: "doc-card" }, fiche(p.origin === "ui" ? "stage-ready" : "",
+    el("div", { class: "row" }, el("span", { class: "eyebrow" }, p.origin === "ui" ? "Personnel" : "Fourni"),
+      p.default ? el("span", { class: "tag" }, "par défaut") : null),
+    el("a", { class: "title", href: `#/profiles/${p.id}` }, p.name),
+    p.description ? el("p", { class: "small muted" }, p.description) : null,
+    el("p", { class: "small" }, `Paquet ${p.deck} · ${LANGUAGES[p.language] || p.language} · ${STRATEGIES[p.strategy] || p.strategy}`),
+    el("p", { class: "small muted" }, p.documents ? `Utilisé par ${plural(p.documents, "document", "documents")}` : "Pas encore utilisé"),
+    el("div", { class: "grow" }),
+    el("div", { class: "row" },
+      action("Modifier", "", () => { location.hash = `#/profiles/${p.id}`; }),
+      action("Dupliquer", "quiet", async () => {
+        try { const c = await post(`/profiles/${p.id}/duplicate`); toast(`Copie « ${c.name} » créée.`); location.hash = `#/profiles/${c.id}`; }
+        catch (e) { toast(e.message, "error"); }
+      }),
+      p.documents ? null : action("Supprimer", "danger", async () => {
+        if (!confirm(`Supprimer le profil « ${p.name} » ?`)) return;
+        try { await del(`/profiles/${p.id}`); toast("Profil supprimé."); route(); } catch (e) { toast(e.message, "error"); }
+      })))));
+  clear(main,
+    el("div", { class: "page-head" },
+      el("div", {}, el("h1", {}, "Profils"),
+        el("p", { class: "muted" }, "Un profil dit pour qui et pourquoi générer des cartes : paquet, langue, objectif, types de carte et consignes.")),
+      el("button", { type: "button", class: "primary", onclick: () => { location.hash = "#/profiles/new"; } }, "+ Nouveau profil")),
+    el("div", { class: "doc-grid" }, cards));
+}
+
+const EMPTY_PROFILE = { name: "", description: "", deck: "CardFactory", language: "fr", goal: "", strategy: "two_pass",
+  note_types: ["Basic", "Cloze"], source_field: null, tags: [], min_importance: 3, max_cards_per_chunk: 25,
+  temperature: 0.3, instructions: "", examples: [] };
+const STOCK_FIELDS = { basic: ["Front", "Back"], cloze: ["Text", "Back Extra"] };
+
+async function profileEditor(id) {
+  const [profile, decks, notetypes] = await Promise.all([
+    id ? get(`/profiles/${id}`) : Promise.resolve(structuredClone(EMPTY_PROFILE)),
+    get("/anki/decks").catch(() => []), get("/anki/notetypes").catch(() => []),
+  ]);
+  const p = structuredClone(profile);
+  const usable = notetypes.filter((n) => n.stock_kind !== 6);
+  const fieldsOf = (name) => {
+    const nt = usable.find((n) => n.name === name) || usable.find((n) => n.stock_kind === { basic: 1, cloze: 5 }[name.toLowerCase()]);
+    return nt ? nt.fields : STOCK_FIELDS[name.toLowerCase()] || ["Front", "Back"];
+  };
+  const field = (label, input, help) => el("div", { class: "setting" },
+    el("label", { class: "setting-label", for: input.id }, label), input, help ? el("p", { class: "small muted" }, help) : null);
+  const text = (key, attrs = {}) => {
+    const i = el("input", { id: `pf-${key}`, value: p[key] ?? "", ...attrs });
+    i.addEventListener("input", () => { p[key] = i.value; });
+    return i;
+  };
+  const area = (key, rows) => {
+    const t = el("textarea", { id: `pf-${key}`, rows });
+    t.value = p[key] || "";
+    t.addEventListener("input", () => { p[key] = t.value; });
+    return t;
+  };
+  const select = (key, options) => {
+    const s = el("select", { id: `pf-${key}` }, Object.entries(options).map(([v, l]) => el("option", { value: v, selected: p[key] === v }, l)));
+    s.addEventListener("change", () => { p[key] = s.value; });
+    return s;
+  };
+  const number = (key, min, max, step = 1) => {
+    const i = el("input", { id: `pf-${key}`, type: "number", min, max, step, value: p[key] });
+    i.addEventListener("input", () => { p[key] = i.value === "" ? null : Number(i.value); });
+    return i;
+  };
+
+  const deckList = el("datalist", { id: "deck-list" }, decks.map((d) => el("option", { value: d.name })));
+  const tags = el("input", { id: "pf-tags", value: (p.tags || []).join(" ") });
+  tags.addEventListener("input", () => { p.tags = tags.value.split(/\s+/).filter(Boolean); });
+
+  // note types: the collection's (Image Occlusion excluded), plus those the profile names already
+  const ntNames = [...new Set([...usable.map((n) => n.name), ...p.note_types])];
+  const ntBox = el("div", { class: "row", id: "pf-note_types", role: "group", "aria-label": "Types de note" },
+    ntNames.map((name) => {
+      const cb = el("input", { type: "checkbox", checked: p.note_types.includes(name), id: `nt-${name}` });
+      cb.addEventListener("change", () => {
+        p.note_types = cb.checked ? [...p.note_types, name] : p.note_types.filter((n) => n !== name);
+        drawExamples();
+      });
+      return el("label", { class: "row small check", for: `nt-${name}` }, cb, name);
+    }));
+  const source = text("source_field", { placeholder: "aucun" });
+  source.addEventListener("input", () => { p.source_field = source.value.trim() || null; });
+
+  const examples = el("div", { class: "stack" });
+  function drawExamples() {
+    clear(examples, p.examples.map((ex, i) => {
+      const nt = el("select", { "aria-label": "Type de note de l'exemple" },
+        [...new Set([...p.note_types, ex.note_type])].map((n) => el("option", { value: n, selected: n === ex.note_type }, n)));
+      nt.addEventListener("change", () => {
+        const values = Object.values(ex.fields);
+        ex.note_type = nt.value;
+        ex.fields = Object.fromEntries(fieldsOf(nt.value).map((f, k) => [f, values[k] || ""]));
+        drawExamples();
+      });
+      const imp = el("input", { type: "number", min: 1, max: 5, value: ex.importance ?? 4, "aria-label": "Importance", class: "page-input" });
+      imp.addEventListener("input", () => { ex.importance = Number(imp.value); });
+      const names = [...new Set([...fieldsOf(ex.note_type), ...Object.keys(ex.fields)])];
+      return el("div", { class: "panel stack" },
+        el("div", { class: "row" }, el("strong", {}, `Exemple ${i + 1}`), nt, el("label", { class: "small" }, "importance"), imp,
+          el("span", { class: "spacer" }),
+          el("button", { type: "button", class: "small quiet", onclick: () => { p.examples.splice(i, 1); drawExamples(); } }, "Retirer")),
+        names.map((f) => {
+          const t = el("textarea", { rows: 2, "aria-label": f });
+          t.value = ex.fields[f] || "";
+          t.addEventListener("input", () => { ex.fields[f] = t.value; });
+          return el("label", { class: "small stack-tight" }, f, t);
+        }));
+    }), el("div", {}, el("button", { type: "button", class: "small", onclick: () => {
+      const nt = p.note_types[0] || "Basic";
+      p.examples.push({ note_type: nt, importance: 4, fields: Object.fromEntries(fieldsOf(nt).map((f) => [f, ""])) });
+      drawExamples();
+    } }, "+ Ajouter un exemple")));
+  }
+  drawExamples();
+
+  const save = el("button", { type: "submit", class: "primary" }, id ? "Enregistrer" : "Créer le profil");
+  const form = el("form", { class: "stack" },
+    el("div", { class: "panel" }, el("h2", {}, "Identité"),
+      field("Nom (minuscules, chiffres, - et _)", text("name", { required: true, pattern: "[a-z0-9][a-z0-9_\\-]{0,63}", maxlength: 64 })),
+      field("Description", text("description")),
+      field("Paquet Anki", text("deck", { list: "deck-list", required: true }), "Un paquet existant ou un nouveau ; « :: » pour un sous-paquet."), deckList,
+      field("Langue des cartes", select("language", LANGUAGES))),
+    el("div", { class: "panel" }, el("h2", {}, "Ce qu'il faut apprendre"),
+      field("Objectif d'apprentissage", area("goal", 3), "Qui apprend et pourquoi : c'est le critère qui décide ce qui mérite une carte."),
+      field("Consignes supplémentaires", area("instructions", 4), "Facultatif : ce que le modèle doit privilégier ou éviter.")),
+    el("div", { class: "panel" }, el("h2", {}, "Cartes"),
+      field("Types de note", ntBox, usable.length ? "Les types de votre collection Anki (Image Occlusion n'est pas encore pris en charge)." : "Collection Anki pas encore téléchargée : « Basic » et « Cloze » désignent les types d'origine."),
+      field("Champ source (rempli par l'outil)", source, "Nom d'un champ qui recevra « titre — pages » ; vide : aucun."),
+      field("Tags", tags, "Séparés par des espaces ; « src::document » est ajouté automatiquement."),
+      field("Stratégie", select("strategy", STRATEGIES), "Deux passes : le modèle choisit d'abord les faits, puis écrit les cartes (meilleure qualité, mesurée)."),
+      field("Importance minimale (1 à 5)", number("min_importance", 1, 5)),
+      field("Cartes au plus par morceau", number("max_cards_per_chunk", 1, 60)),
+      field("Température", number("temperature", 0, 2, 0.1), "Plus bas : plus fidèle au texte.")),
+    el("div", { class: "panel" }, el("h2", {}, "Exemples de bonnes cartes"),
+      el("p", { class: "small muted" }, "Ils montrent la forme attendue. Ne les prenez pas dans les documents que vous évaluez."), examples),
+    el("div", { class: "bulk-bar" }, el("span", { class: "small" }, id ? `Profil ${profile.origin === "ui" ? "personnel" : "fourni (deviendra personnel)"}` : "Nouveau profil"),
+      el("span", { class: "spacer" }),
+      el("button", { type: "button", onclick: () => { location.hash = "#/profiles"; } }, "Annuler"), save));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const body = Object.fromEntries(Object.keys(EMPTY_PROFILE).map((k) => [k, p[k]]));
+    body.examples = (p.examples || []).map((x) => ({ note_type: x.note_type, importance: x.importance ?? 4, fields: x.fields }));
+    save.disabled = true;
+    try {
+      const out = id ? await api("PUT", `/profiles/${id}`, body) : await post("/profiles", body);
+      toast(`Profil « ${out.name} » enregistré.`);
+      location.hash = "#/profiles";
+    } catch (err) { toast(err.message, "error"); save.disabled = false; }
+  });
+  clear(main, el("a", { href: "#/profiles", class: "small" }, "← Profils"),
+    el("h1", { class: "editor-title" }, id ? `Profil ${profile.name}` : "Nouveau profil"), form);
 }

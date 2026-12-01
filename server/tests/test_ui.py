@@ -436,3 +436,47 @@ def test_preparation(page, live, tmp_path):
     texts = " ".join(page.locator(".chunk-text").all_text_contents())
     assert "PREP1" not in texts and "PREP0" in texts
     assert page.errors == []
+
+
+def test_profiles(page, live, tmp_path):
+    login(page)
+    page.click("header nav a:has-text('Profils')")
+    expect(page.locator(".doc-card .title", has_text="ui")).to_be_visible()  # the profile from the file
+    page.click("button:has-text('+ Nouveau profil')")
+    page.fill("#pf-name", "Mauvais Nom")
+    page.fill("#pf-goal", "Un pilote qui doit appliquer les procédures d'appontage.")
+    page.click("button:has-text('Créer le profil')")
+    assert page.locator("#pf-name").evaluate("el => el.validity.valid") is False  # caught by the form
+    page.fill("#pf-name", "appontage")
+    page.fill("#pf-deck", "DCS::Appontage")
+    page.click("button:has-text('+ Ajouter un exemple')")
+    page.fill("textarea[aria-label='Front']", "Quel appel annonce le carburant minimal ?")
+    page.fill("textarea[aria-label='Back']", "Bingo")
+    page.click("button:has-text('Créer le profil')")
+    expect(page.locator(".doc-card .title", has_text="appontage")).to_be_visible()
+
+    # edit: a server-side refusal is shown, then a valid change is saved
+    page.locator(".doc-card", has_text="appontage").locator("button:has-text('Modifier')").click()
+    expect(page.locator("textarea[aria-label='Back']")).to_have_value("Bingo")
+    page.fill("#pf-goal", "court")
+    page.click("button:has-text('Enregistrer')")
+    expect(page.locator(".toast-error")).to_contain_text("goal")
+    page.fill("#pf-goal", "Un pilote qui doit appliquer les procédures d'appontage, sans exception.")
+    page.fill("#pf-min_importance", "4")
+    page.click("button:has-text('Enregistrer')")
+    expect(page.locator(".doc-card .title", has_text="appontage")).to_be_visible()
+
+    # duplicate, then use the new profile for a generation
+    page.locator(".doc-card", has_text="DCS::Appontage").first.locator("button:has-text('Dupliquer')").click()
+    expect(page.locator("#pf-name")).to_have_value("appontage-copie")
+    p = PageSpec()
+    p.heading("1. Recovery", 16).paragraph(4, tag="PROF")
+    pdf_path = tmp_path / "prof.pdf"
+    pdf_path.write_bytes(to_bytes(build([p])))
+    page.click("header nav a:has-text('Documents')")
+    page.set_input_files("#file-input", str(pdf_path))
+    page.click("button:has-text('Générer les cartes')", timeout=30000)
+    expect(page.locator("#profile option")).to_have_count(3)  # ui, appontage, appontage-copie
+    options = page.locator("#profile option").all_inner_texts()
+    assert any(o.startswith("appontage —") for o in options) and any(o.startswith("appontage-copie") for o in options)
+    assert page.errors == []

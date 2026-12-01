@@ -259,3 +259,6 @@ body.prep-drawing .prep-overlay { cursor: crosshair; touch-action: none; }
 @media (max-width: 640px) { .prep-tools { position: static; } }
 .bulk-bar .muted { color: var(--ink-text); opacity: .85; }
 .check { gap: 8px; align-items: flex-start; } .check input { width: 18px; height: 18px; margin-top: 3px; accent-color: var(--reject); }
+.stack-tight { display: flex; flex-direction: column; gap: 4px; }
+.editor-title { margin: 12px 0 18px; }
+.setting textarea, .setting input:not([type=checkbox]):not([type=number]) { width: 100%; }

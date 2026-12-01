@@ -64,13 +64,19 @@ def read_profile(path: Path) -> ProfileSpec:
 
 
 def load_profiles(conn: sqlite3.Connection, directory: Path) -> list[str]:
-    """Insert or update every valid profile file; an invalid file is logged and skipped."""
+    """Insert or update every valid profile file; an invalid file is logged and skipped.
+
+    A profile created or modified in the UI (origin "ui") is never overwritten by its file."""
     loaded = []
     for path in sorted(directory.glob("*.y*ml")) if directory.is_dir() else []:
         try:
             spec = read_profile(path)
         except ProfileError as exc:
             log.error("profile ignored: %s", exc)
+            continue
+        row = conn.execute("SELECT origin FROM profiles WHERE name = ?", (spec.name,)).fetchone()
+        if row is not None and row["origin"] == "ui":
+            log.info("profile %s: modified in the UI, %s ignored", spec.name, path.name)
             continue
         conn.execute(
             "INSERT INTO profiles (name, deck, allowed_note_types, prompt_template, examples_json, settings_json)"
@@ -89,6 +95,53 @@ def load_profiles(conn: sqlite3.Connection, directory: Path) -> list[str]:
         )
         loaded.append(spec.name)
     return loaded
+
+
+def _columns(spec: ProfileSpec) -> tuple:
+    return (spec.name, spec.deck, json.dumps(spec.note_types), spec.instructions,
+            json.dumps([e.model_dump() for e in spec.examples], ensure_ascii=False), spec.model_dump_json())
+
+
+def name_taken(conn: sqlite3.Connection, name: str, except_id: int | None = None) -> bool:
+    row = conn.execute("SELECT id FROM profiles WHERE name = ?", (name,)).fetchone()
+    return row is not None and row["id"] != except_id
+
+
+def create(conn: sqlite3.Connection, spec: ProfileSpec, now: int) -> int:
+    if name_taken(conn, spec.name):
+        raise ProfileError(f"un profil « {spec.name} » existe déjà")
+    return conn.execute(
+        "INSERT INTO profiles (name, deck, allowed_note_types, prompt_template, examples_json, settings_json,"
+        " origin, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'ui', ?)", (*_columns(spec), now)).lastrowid
+
+
+def update(conn: sqlite3.Connection, profile_id: int, spec: ProfileSpec, now: int) -> None:
+    """Edits made in the UI make the profile personal: its YAML file no longer overwrites it."""
+    if name_taken(conn, spec.name, profile_id):
+        raise ProfileError(f"un profil « {spec.name} » existe déjà")
+    conn.execute(
+        "UPDATE profiles SET name = ?, deck = ?, allowed_note_types = ?, prompt_template = ?, examples_json = ?,"
+        " settings_json = ?, origin = 'ui', updated_at = ? WHERE id = ?", (*_columns(spec), now, profile_id))
+
+
+def usage(conn: sqlite3.Connection, profile_id: int) -> int:
+    return conn.execute("SELECT COUNT(*) FROM documents WHERE profile_id = ?", (profile_id,)).fetchone()[0]
+
+
+def delete(conn: sqlite3.Connection, profile_id: int) -> None:
+    n = usage(conn, profile_id)
+    if n:
+        raise ProfileError(f"profil utilisé par {n} document(s) : il ne peut pas être supprimé")
+    conn.execute("DELETE FROM profiles WHERE id = ?", (profile_id,))
+
+
+def free_name(conn: sqlite3.Connection, base: str) -> str:
+    base = base[:56]
+    for i in range(1, 100):
+        name = f"{base}-copie" if i == 1 else f"{base}-copie-{i}"
+        if not name_taken(conn, name):
+            return name
+    raise ProfileError("trop de copies de ce profil")
 
 
 def get(conn: sqlite3.Connection, profile_id: int) -> tuple[int, ProfileSpec] | None:

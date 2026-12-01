@@ -15,6 +15,17 @@ A profile describes **what to learn and how to write it**. Files `PROFILES_DIR/*
 file is logged (`profile ignored: …`) and skipped. Profiles are never deleted from the database (a removed file
 leaves its row, since documents reference it).
 
+## Editing in the UI
+Profiles have an **origin** (migration 0011): `file` (from `profiles/*.yaml`, reloaded at each startup) or `ui`.
+Creating a profile in the UI, or **modifying any profile there, makes it `ui`**: `load_profiles` then skips its YAML
+file (logged), so a restart never overwrites UI edits. `create`, `update` (unique name), `free_name` (`<name>-copie`,
+`-copie-2`…), `usage` (documents using it), `delete` (refused while a document uses it: its cards' history points to it).
+API: `GET/POST /api/profiles`, `GET/PUT/DELETE /api/profiles/{id}`, `POST /api/profiles/{id}/duplicate`; bodies
+validated by `ProfileSpec` (422 with the failing field). UI: `#/profiles` (cards with origin, default, usage;
+modify, duplicate, delete) and `#/profiles/<id|new>` (a form: identity and deck with the collection's decks
+suggested, goal and instructions, note types from the collection, source field, tags, strategy, thresholds,
+temperature, and an examples editor whose fields follow the chosen note type).
+
 ## `ProfileSpec` (pydantic, `extra="forbid"`)
 | Field | Default | Meaning |
 |---|---|---|
