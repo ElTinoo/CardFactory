@@ -184,6 +184,11 @@ def test_facts_validation_and_selection():
         ("Aircraft enter the overhead pattern at 800 feet and break over the ship.", True),  # close enough
         ("Night recoveries require a Case III approach from marshal.", False),
         ("", False),
+        ("Case I recovery is used when the ceiling is at least 3,000 ft […] A wave-off is mandatory", True),  # cuts
+        ("Aircraft enter the overhead pattern ... break over the ship. (…) the deck is fouled.", True),
+        ("A wave-off is mandatory […] Night recoveries require a Case III approach.", False),  # one piece invented
+        ("at […] is […] ft", False),  # only scraps
+        ("[…]", False),
     ],
 )
 def test_excerpt_found(excerpt, found):

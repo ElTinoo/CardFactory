@@ -13,6 +13,7 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
   of the same stock kind ("Basique"), its fields mapped in order; cards added to the copy but never pushed are re-sent.
 - **Generation progress** is shown per chunk (progress bar, pass in progress, what waits and why: worker absent, GPU
   busy), and only that panel refreshes: the cards list and its selection no longer jump every 4 seconds.
+- **False "excerpt not found" warnings**: a quote with cuts ("A […] B") is now checked, and highlighted, piece by piece.
 - A name given to a document survives a new chunking; the document page stays on the section opened while chunking.
 - **Worker**: no more 30 s pause between jobs when the GPU still looks busy from the previous answer.
 

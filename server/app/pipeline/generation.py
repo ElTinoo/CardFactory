@@ -42,6 +42,7 @@ FACT_KINDS = ("definition", "list", "procedure", "number", "rule", "term", "othe
 MAX_FIELD_CHARS = 2000
 MAX_FACT_CHARS = 1000
 EXCERPT_MATCH_RATIO = 0.85
+MIN_EXCERPT_CHARS = 8
 CHARS_PER_TOKEN_PROMPT = 3  # conservative for num_ctx (the chunker uses 4)
 CTX_STEP = 4096
 MIN_CTX = 8192
@@ -270,11 +271,24 @@ def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", text.translate(_QUOTES).lower()).strip()
 
 
+ELLIPSIS = re.compile(r"\s*(?:\[\s*(?:…|\.{3})\s*\]|\(\s*(?:…|\.{3})\s*\)|…|\.{3})\s*")
+
+
 def excerpt_found(excerpt: str, chunk_text: str) -> bool:
-    """The quoted excerpt is in the chunk (after normalization), or nearly so."""
-    ex, src = _norm(excerpt).strip(" .\"'"), _norm(chunk_text)
-    if len(ex) < 8:
-        return False
+    """The quoted excerpt is in the chunk (after normalization), or nearly so. A quote with cuts ("A […] B")
+    is found when each of its pieces is."""
+    src = _norm(chunk_text)
+    if _piece_found(_norm(excerpt), src):
+        return True
+    pieces = [p for p in ELLIPSIS.split(_norm(excerpt)) if p.strip(" .,;:\"'")]
+    return len(pieces) > 1 and all(_piece_found(p, src, short_ok=True) for p in pieces) \
+        and any(len(p) >= MIN_EXCERPT_CHARS for p in pieces)
+
+
+def _piece_found(ex: str, src: str, short_ok: bool = False) -> bool:
+    ex = ex.strip(" .\"'")
+    if len(ex) < MIN_EXCERPT_CHARS:
+        return short_ok and ex in src
     if ex in src:
         return True
     # Nearly verbatim ("800 feet" for "800 ft"): anchor on the longest common run, then measure

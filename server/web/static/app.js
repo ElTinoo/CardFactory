@@ -1071,13 +1071,21 @@ async function reviewView(id) {
   await show();
 }
 
-/** The chunk text with the quoted excerpt highlighted (text nodes only). */
+/** The chunk text with the quoted excerpt highlighted, piece by piece when it has cuts ("A […] B"); text nodes only. */
 function highlight(text, excerpt) {
-  if (!excerpt) return text;
-  const at = text.toLowerCase().indexOf(excerpt.toLowerCase().trim());
-  if (at < 0) return text;
-  const end = at + excerpt.trim().length;
-  return [text.slice(0, at), el("mark", {}, text.slice(at, end)), text.slice(end)];
+  const lower = text.toLowerCase();
+  const find = (piece) => { const at = piece ? lower.indexOf(piece.toLowerCase()) : -1; return at < 0 ? null : [at, at + piece.length]; };
+  const whole = find((excerpt || "").trim());
+  const marks = (whole ? [whole] : (excerpt || "").split(/\[\s*(?:…|\.{3})\s*\]|\(\s*(?:…|\.{3})\s*\)|…|\.{3}/)
+    .map((p) => p.trim()).filter((p) => p.length >= 8).map(find).filter(Boolean)).sort((x, y) => x[0] - y[0]);
+  const out = [];
+  let pos = 0;
+  for (const [from, to] of marks) {
+    if (from < pos) continue;
+    out.push(text.slice(pos, from), el("mark", {}, text.slice(from, to)));
+    pos = to;
+  }
+  return [...out, text.slice(pos)];
 }
 
 // --- start ----------------------------------------------------------------------------------------
