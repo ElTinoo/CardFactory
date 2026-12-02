@@ -56,6 +56,10 @@ still shows what needs attention (jobs waiting for an absent worker, Anki sync e
 While a document generates, only the progress (`#generation-panel` and the current step) refreshes
 (`refreshGenerating`); the page is rebuilt once when the generation ends.
 
+### The deck (`deckEditor`, generation form)
+The generation form proposes the profile's deck, editable; the document's card then shows it with "Changer".
+Suggestions (`deckNames`) are the collection's decks and those of the other documents.
+
 ### Preparation (`prepareSection`)
 The pages as images (`loading="lazy"`), with an overlay drawn from `GET /layout`: lines removed by the extraction in
 red, headings in blue, the user's zones dashed (red exclude, green keep only, violet restore) with a × to remove them;

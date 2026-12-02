@@ -1,6 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from app import profiles
 from app.anki_bridge.bridge import Deck, Snapshot
 from app.config import Settings
 from app.main import create_app
@@ -215,3 +216,42 @@ def test_lease_expiry_failure_is_seen_on_read(app_client, clock):
 def test_profiles_listed(app_client):
     names = {p["name"]: p for p in app_client.get("/api/profiles").json()}
     assert names["one"]["strategy"] == "single" and names["two"]["deck"] == "Test::two"
+
+
+# --- the deck -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("template,title,path", [
+    ("CardFactory", "Doc", "CardFactory"),
+    ("Cours::{document}", "Les marées", "Cours::Les marées"),
+    ("Cours::{document}", "Partie 1::Vent", "Cours::Partie 1 - Vent"),  # a title never adds levels
+    (" Cours ::  :: Mer\x01 haute", "Doc", "Cours::Mer haute"),
+])
+def test_deck_path(template, title, path):
+    assert profiles.deck_path(template, title) == path
+
+
+def test_deck_path_refusals():
+    for bad in ("", " :: ", "x" * 301):
+        with pytest.raises(profiles.ProfileError):
+            profiles.deck_path(bad, "Doc")
+
+
+def test_deck_of_a_document(app_client):
+    one = profile_id(app_client, "one")
+    doc = chunked_doc(app_client, sections=1)
+    patch = lambda **body: app_client.patch(f"/api/documents/{doc}", json=body)  # noqa: E731
+    assert patch(deck="Trop tôt").status_code == 409
+    r = app_client.post(f"/api/documents/{doc}/generate", json={"profile_id": one, "deck": "Mer:: {document}"})
+    assert r.status_code == 200
+    title = app_client.get(f"/api/documents/{doc}").json()["title"]
+    assert app_client.get(f"/api/documents/{doc}").json()["deck"] == f"Mer::{title}"
+    assert patch(deck=" Mer :: Marées ").json()["deck"] == "Mer::Marées"
+    assert patch(title="Autre nom").json()["deck"] == "Mer::Marées"  # renaming does not move the cards
+    assert patch(deck=" :: ").status_code == 422
+    assert app_client.get("/api/documents").json()[0]["deck"] == "Mer::Marées"
+
+    other = chunked_doc(app_client, sections=1, tag="B")  # nothing chosen: the profile's deck
+    app_client.post(f"/api/documents/{other}/generate", json={"profile_id": one, "deck": " "})
+    spec = next(p for p in app_client.get("/api/profiles").json() if p["id"] == one)
+    assert app_client.get(f"/api/documents/{other}").json()["deck"] == spec["deck"]

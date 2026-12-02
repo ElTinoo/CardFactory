@@ -4,6 +4,14 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+### Added
+- **Choice of the Anki deck per document**: at the start of the generation (the profile's deck is proposed, with the
+  existing decks as suggestions), then from the document page, for the cards not in Anki yet. A profile's deck can
+  contain `{document}`, e.g. `Courses::{document}`, for one sub-deck per document.
+
+### Fixed
+- Sending cards to a filtered deck is refused: Anki silently put them in "Default".
+
 ## [0.2.0] — 2026-12-02
 
 Usable by others: scans, photos and figures, a new interface with settings, profiles and a laboratory, NVIDIA cards,

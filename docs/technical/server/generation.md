@@ -22,7 +22,8 @@ in the same transaction**, only if some facts reach `min_importance`.
 ## Starting — `start_generation(conn, doc_id, profile_id, available, settings, now)`
 Refused (`GenerationError` → 409) unless the document is `chunked`, has no drafts and no active job, the profile
 exists, its note types resolve ([Profiles](profiles.md)) and there is at least one chunk. Then, in one transaction:
-one first-stage job per chunk, and the document becomes `generating` with `profile_id` and `deck`.
+one first-stage job per chunk, and the document becomes `generating` with `profile_id` and `deck` (the one
+chosen, else the profile's, through `profiles.deck_path`).
 `available` is the note type list of the last [Anki sync](anki-bridge.md); without a collection copy the API answers 409.
 
 `retry_failed` re-enqueues the first stage for chunks whose **last** job is `failed` and that have no draft.

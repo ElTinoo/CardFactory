@@ -497,7 +497,8 @@ def active_jobs(conn: sqlite3.Connection, doc_id: int) -> int:
 
 
 def start_generation(conn, doc_id: int, profile_id: int, available: list[NoteType],
-                     settings: Settings, now: int) -> int:
+                     settings: Settings, now: int, deck: str | None = None) -> int:
+    """`deck`: where the cards will go, else the profile's deck."""
     doc = documents.get(conn, doc_id)
     if doc is None:
         raise GenerationError("document introuvable")
@@ -512,6 +513,10 @@ def start_generation(conn, doc_id: int, profile_id: int, available: list[NoteTyp
     if found is None:
         raise GenerationError("profil introuvable")
     _, spec = found
+    try:
+        path = profiles.deck_path(deck if deck and deck.strip() else spec.deck, doc["title"] or doc["filename"])
+    except profiles.ProfileError as exc:
+        raise GenerationError(str(exc)) from None
     ctx = _base_context(conn, doc, profile_id, spec, available, GenParams.from_settings(settings))
     chunk_ids = [r["id"] for r in documents.chunks(conn, doc_id)]
     if not chunk_ids:
@@ -521,7 +526,7 @@ def start_generation(conn, doc_id: int, profile_id: int, available: list[NoteTyp
             _enqueue_stage(conn, ctx, _first_stage(spec), chunk_input(conn, chunk_id), now)
         conn.execute(
             "UPDATE documents SET status = ?, profile_id = ?, deck = ? WHERE id = ?",
-            (documents.GENERATING, profile_id, spec.deck, doc_id),
+            (documents.GENERATING, profile_id, path, doc_id),
         )
     return len(chunk_ids)
 

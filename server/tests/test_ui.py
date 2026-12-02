@@ -639,3 +639,29 @@ def test_download_the_cards_without_a_sync_server(page, live, tmp_path):
     expect(page.locator(".doc-card .eyebrow")).to_have_text("Exporté")
     expect(page.locator(".doc-card")).to_contain_text("cartes exportées")
     assert page.errors == []
+
+
+def test_choose_the_deck(page, live, tmp_path):
+    login(page)
+    p = PageSpec()
+    p.heading("1. Recovery", 16).paragraph(4, tag="DECK")
+    pdf_path = tmp_path / "deck.pdf"
+    pdf_path.write_bytes(to_bytes(build([p])))
+    page.set_input_files("#file-input", str(pdf_path))
+    page.click("button:has-text('Générer les cartes')", timeout=30000)
+    expect(page.locator("#deck")).not_to_have_value("")  # the profile's
+    page.fill("#deck", "Cours::{document}")
+    if shots := os.environ.get("UI_SHOTS"):
+        page.screenshot(path=f"{shots}/deck-form.png")
+    page.click("button:has-text('Lancer la génération')")
+    expect(page.locator(".deck-line strong")).to_have_text("Cours::1. Recovery")
+    worker_answers(live, cards_answer())
+    expect(page.locator("text=Génération terminée.")).to_be_visible(timeout=15000)
+    page.click("button[aria-label='Changer le paquet Anki']")
+    expect(page.locator("#deck-names option[value='Cours::1. Recovery']")).to_have_count(1)
+    page.fill("#doc-deck", f"Mer:: {XSS}")
+    if shots:
+        page.screenshot(path=f"{shots}/deck-edit.png")
+    page.click(".doc-side button:has-text('Enregistrer')")
+    expect(page.locator(".deck-line strong")).to_have_text(f"Mer::{XSS}")
+    assert page.evaluate("window.__xss") is None and page.errors == []

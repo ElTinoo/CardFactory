@@ -2,7 +2,7 @@
 title: Anki bridge
 tags: [server, anki, sync]
 sources: [server/app/anki_bridge/bridge.py, server/app/api/anki.py]
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # Anki bridge
@@ -66,4 +66,4 @@ Hooks, filled by [Anki export](anki-export.md):
 ## Reading
 - `read_notetypes(col)` → `NoteType(id, name, kind "standard"|"cloze", fields, sort_field, stock_kind)`;
   `stock_kind` = `originalStockKind` (1 Basic, 5 Cloze, 6 Image Occlusion → `image_occlusion` property).
-- `read_decks(col)` → `Deck(id, name)`.
+- `read_decks(col)` → `Deck(id, name)`, filtered decks excluded.

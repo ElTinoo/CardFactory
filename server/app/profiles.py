@@ -32,6 +32,7 @@ class ProfileSpec(BaseModel):
 
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
     description: str = ""
+    # Deck path, "::" between levels; {document} stands for the document's name.
     deck: str = Field(min_length=1)
     language: Literal["fr", "en", "source"] = "source"
     # Who learns, and what for: the criterion for choosing what is worth a card.
@@ -199,6 +200,21 @@ def resolve_note_types(spec: ProfileSpec, available: list[NoteType]) -> list[Not
             raise ProfileError(f"type de note « {nt.name} » sans champ à remplir")
         resolved.append(NoteType(nt.id, nt.name, nt.kind, fields, fields[0], nt.stock_kind))
     return resolved
+
+
+MAX_DECK_CHARS = 300
+
+
+def deck_path(template: str, title: str) -> str:
+    """The deck a document's cards go to: {document} replaced, levels cleaned like Anki does (no empty one)."""
+    name = template.replace("{document}", title.replace("::", " - "))
+    levels = [" ".join(re.sub(r"[\x00-\x1f\x7f]", " ", level).split()) for level in name.split("::")]
+    path = "::".join(level for level in levels if level)
+    if not path:
+        raise ProfileError("le nom du paquet est vide")
+    if len(path) > MAX_DECK_CHARS:
+        raise ProfileError(f"nom de paquet trop long ({MAX_DECK_CHARS} caractères au plus)")
+    return path
 
 
 def slug(text: str) -> str:

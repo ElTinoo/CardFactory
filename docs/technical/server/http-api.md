@@ -43,7 +43,7 @@ Error bodies are `{"detail": "…"}`; many messages are in French because the UI
 | GET | `/api/documents/{id}` | `DocumentDetail` (+ `page_info[]`) |
 | GET | `/api/documents/{id}/chunks` | chunks with an estimated `tokens` and `read_pages` (pages read by the model) |
 | POST | `/api/documents/{id}/reextract` | `{"target_tokens"?}`; 409 while extracting, once purged, or once drafts exist |
-| PATCH | `/api/documents/{id}` | `{"title"}` (1–200 chars, spaces normalized): the displayed name; cards already generated keep their source field and `src::` tag |
+| PATCH | `/api/documents/{id}` | `{"title"?, "deck"?}`. `title` (1–200 chars, spaces normalized): the displayed name; cards already generated keep their source field and `src::` tag. `deck`: for the cards not in Anki yet; 409 before the first generation, 422 if empty |
 | GET | `/api/documents/{id}/layout` | the preparation: `{rules, pages: [{page, width, height, excluded, needs_ocr, chunks, lines: [{x0, y0, x1, y1, text, decision, heading}]}], locked, status}` |
 | PUT | `/api/documents/{id}/preparation` | `{pages: {"3": "exclude"|"include"}, zones: [{page, mode: exclude|keep|restore, x0, y0, x1, y1}]}` (PDF points) → saved, document re-chunked; 409 while extracting, once purged or once cards exist; 422 invalid rules |
 | GET | `/api/documents/{id}/pages/{n}/image?w=` | the page as PNG (width 480, 960 or 1440), rendered in a child process and cached; 410 once the PDF is purged |
@@ -65,7 +65,7 @@ chunk_count, ocr_pages, drafts_total, drafts_to_review, purge_after, purged_at`.
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/api/profiles` | `[{id, …ProfileSpec}]` |
-| POST | `/api/documents/{id}/generate` | `{"profile_id"}` → `{"jobs", jobs_pending, jobs_done, jobs_failed, drafts}`; 409 if no collection copy, wrong status, already generated, unknown note type |
+| POST | `/api/documents/{id}/generate` | `{"profile_id", "deck"?}` (default: the profile's deck) → `{"jobs", jobs_pending, jobs_done, jobs_failed, drafts}`; 409 if no collection copy, wrong status, already generated, unknown note type |
 | POST | `/api/documents/{id}/retry-failed` | relaunch failed chunks; same answer |
 | GET | `/api/documents/{id}/generation` | `{status, …progress}` (per-chunk progress, see [Generation](generation.md#progress-and-status)); also refreshes the status (lease-expiry failures) |
 | GET | `/api/documents/{id}/drafts` | drafts of the document |

@@ -5,7 +5,7 @@ import sqlite3
 from typing import Annotated
 
 from fastapi import Body, Depends, HTTPException, Request
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from app import documents, profiles
 from app.api import protected
@@ -20,6 +20,7 @@ Now = Annotated[Clock, Depends(get_clock)]
 
 class GenerateBody(BaseModel):
     profile_id: int
+    deck: str | None = Field(default=None, max_length=1000)  # None: the profile's
 
 
 def available_note_types(request: Request):
@@ -122,7 +123,8 @@ def generate(doc_id: int, body: GenerateBody, request: Request, conn: Conn, sett
     if documents.get(conn, doc_id) is None:
         raise HTTPException(404, "document not found")
     try:
-        jobs = generation.start_generation(conn, doc_id, body.profile_id, available_note_types(request), settings, clock())
+        jobs = generation.start_generation(conn, doc_id, body.profile_id, available_note_types(request), settings, clock(),
+                                           body.deck)
     except generation.GenerationError as exc:
         raise HTTPException(409, str(exc)) from None
     return {"jobs": jobs, **generation.progress(conn, doc_id)}

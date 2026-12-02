@@ -107,7 +107,8 @@ def read_notetypes(col: Collection) -> list[NoteType]:
 
 
 def read_decks(col: Collection) -> list[Deck]:
-    return [Deck(int(d.id), d.name) for d in col.decks.all_names_and_ids()]
+    """Filtered decks excluded: cards cannot be added to them."""
+    return [Deck(int(d.id), d.name) for d in col.decks.all_names_and_ids(include_filtered=False)]
 
 
 def _now_ms() -> int:

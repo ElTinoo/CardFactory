@@ -20,7 +20,8 @@ updated: 2026-12-02
 for each draft with status `accepted`/`edited` and `anki_state` `none` **or `added_local`** (added to the copy but never
 pushed: it may be missing from it, e.g. after a refused sync; the GUID check makes it safe):
 1. `_add_or_find`: `find_note_by_guid` first; if absent, `build_note` and `col.add_note(note, col.decks.id(deck))`
-   (the deck is created if missing; a deck is not a note type);
+   (the deck is created if missing; a deck is not a note type; a filtered deck is refused, because Anki would put the
+   cards in "Default"). Cards already in Anki are never moved when the document's deck changes;
 2. **immediately** write `anki_state = 'added_local'`, `anki_guid`, `anki_note_id`, so a stop before the second sync
    is harmless (the GUID check makes the next attempt safe).
 

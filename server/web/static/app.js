@@ -359,6 +359,7 @@ function docFiche(c) {
   return fiche(stage.band,
     el("span", { class: "eyebrow" }, stage.label),
     titleEditor(c),
+    c.doc.deck ? deckEditor(c) : null,
     meta ? el("p", { class: "small muted" }, meta) : null,
     c.doc.error ? el("p", { class: "warn small" }, c.doc.error) : null,
     list, ...actions);
@@ -376,6 +377,40 @@ function titleEditor(c) {
     f.addEventListener("submit", async (e) => {
       e.preventDefault();
       try { await patch(`/documents/${c.id}`, { title: input.value }); toast("Document renommé."); route(); }
+      catch (err) { toast(err.message, "error"); }
+    });
+    f.addEventListener("keydown", (e) => { if (e.key === "Escape") wrap.replaceChildren(show()); });
+    setTimeout(() => { input.focus(); input.select(); });
+    return f;
+  };
+  const wrap = el("div", {}, show());
+  return wrap;
+}
+
+const DECK_HINT = "Un paquet existant ou un nouveau ; « :: » pour un sous-paquet, ex. Cours::Chapitre 1.";
+
+// Suggestions for a deck field (list="deck-names"): the collection's decks, and those of the other documents.
+async function deckNames() {
+  const [decks, docs] = await Promise.all([get("/anki/decks").catch(() => []), get("/documents").catch(() => [])]);
+  const names = new Set([...decks.map((d) => d.name), ...docs.map((d) => d.deck).filter(Boolean)]);
+  return el("datalist", { id: "deck-names" }, [...names].sort((a, b) => a.localeCompare(b)).map((n) => el("option", { value: n })));
+}
+
+// Where the cards go in Anki: can change at any time, for the cards that are not there yet.
+function deckEditor(c) {
+  const gone = c.review.drafts.filter((d) => d.anki_state !== "none" || d.exported_at).length;
+  const show = () => el("p", { class: "small deck-line" }, "Paquet : ", el("strong", {}, c.doc.deck), " ",
+    el("button", { type: "button", class: "link small", "aria-label": "Changer le paquet Anki",
+      onclick: async () => wrap.replaceChildren(form(await deckNames())) }, "Changer"));
+  const form = (names) => {
+    const input = el("input", { id: "doc-deck", value: c.doc.deck, maxlength: 300, list: "deck-names", autocomplete: "off", "aria-label": "Paquet Anki" });
+    const f = el("form", { class: "stack-tight" }, input, names, el("p", { class: "tiny muted" }, DECK_HINT),
+      gone ? el("p", { class: "tiny muted" }, "Les cartes déjà dans Anki ne sont pas déplacées : faites-le dans Anki.") : null,
+      el("div", { class: "row" }, el("button", { type: "submit", class: "small primary" }, "Enregistrer"),
+        el("button", { type: "button", class: "small quiet", onclick: () => wrap.replaceChildren(show()) }, "Annuler")));
+    f.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try { const d = await patch(`/documents/${c.id}`, { deck: input.value }); toast(`Paquet : ${d.deck}`); route(); }
       catch (err) { toast(err.message, "error"); }
     });
     f.addEventListener("keydown", (e) => { if (e.key === "Escape") wrap.replaceChildren(show()); });
@@ -514,18 +549,28 @@ async function generationSection(c) {
     const profiles = await get("/profiles");
     const select = el("select", { id: "profile", "aria-label": "Profil" },
       profiles.map((p) => el("option", { value: p.id, selected: p.default }, `${p.name} — ${p.description || p.deck}`)));
+    // The profile's deck, editable for this document; a typed name survives a change of profile.
+    const profileDeck = () => (profiles.find((p) => p.id === Number(select.value)) || { deck: "" }).deck
+      .split("{document}").join(c.title.split("::").join(" - "));
+    const deck = el("input", { id: "deck", list: "deck-names", maxlength: 300, value: profileDeck(), autocomplete: "off" });
+    let typed = false;
+    deck.addEventListener("input", () => { typed = deck.value.trim() !== ""; });
+    select.addEventListener("change", () => { if (!typed) deck.value = profileDeck(); });
     const go = el("button", { type: "button", class: "primary", onclick: async () => {
       go.disabled = true;
       try {
-        const r = await post(`/documents/${c.id}/generate`, { profile_id: Number(select.value) });
+        const r = await post(`/documents/${c.id}/generate`, { profile_id: Number(select.value), deck: deck.value });
         toast(`Génération lancée : ${plural(r.jobs, "morceau", "morceaux")}.`);
         location.hash = `#/doc/${c.id}/generation`;
         route();
       } catch (e) { toast(e.message, "error"); go.disabled = false; }
     } }, "Lancer la génération");
     return [el("h2", {}, "Génération"), el("div", { class: "panel stack" },
-      el("label", { for: "profile", class: "small" }, "Profil de génération (paquet, langue, objectif)"),
-      el("div", { class: "row" }, select, go),
+      el("label", { for: "profile", class: "small" }, "Profil de génération (langue, objectif, types de carte)"),
+      el("div", { class: "row" }, select),
+      el("label", { for: "deck", class: "small" }, "Paquet Anki"), deck, await deckNames(),
+      el("p", { class: "tiny muted" }, DECK_HINT),
+      el("div", {}, go),
       el("p", { class: "small muted" }, `${plural(c.doc.chunk_count, "morceau de texte sera envoyé", "morceaux de texte seront envoyés")} au worker${c.doc.chunk_count === 1 ? "" : ", un par un"}.`), missing)];
   }
   if (!c.gen.chunks_total || !["generating", "in_review", "validated", "in_anki"].includes(c.status)) {
@@ -1408,7 +1453,7 @@ async function profileEditor(id, draftId = null) {
       draft ? field("Nom du brouillon", label, "Le nom de profil ci-dessous est celui du profil qui recevra le brouillon s'il est adopté.") : null,
       field("Nom (minuscules, chiffres, - et _)", text("name", { required: true, pattern: "[a-z0-9][a-z0-9_\\-]{0,63}", maxlength: 64 })),
       field("Description", text("description")),
-      field("Paquet Anki", text("deck", { list: "deck-list", required: true }), "Un paquet existant ou un nouveau ; « :: » pour un sous-paquet."), deckList,
+      field("Paquet Anki", text("deck", { list: "deck-list", required: true }), `${DECK_HINT} « {document} » est remplacé par le nom du document, ex. Cours::{document}.`), deckList,
       field("Langue des cartes", select("language", LANGUAGES))),
     el("div", { class: "panel" }, el("h2", {}, "Ce qu'il faut apprendre"),
       field("Objectif d'apprentissage", area("goal", 3), "Qui apprend et pourquoi : c'est le critère qui décide ce qui mérite une carte."),

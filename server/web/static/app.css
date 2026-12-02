@@ -226,6 +226,7 @@ main.login form { width: min(380px, 100%); }
   header.top nav { order: 3; flex: 1 1 100%; flex-wrap: nowrap; padding-bottom: 6px; }
 }
 .title-row { align-items: baseline; }
+.deck-line { overflow-wrap: anywhere; }
 #doc-title { flex: 1; min-width: 0; font-size: 18px; }
 
 /* preparation */

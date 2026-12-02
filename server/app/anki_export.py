@@ -181,7 +181,10 @@ def _add_or_find(col: Collection, draft: sqlite3.Row, guid: str,
     if existing:
         return existing, False
     note = build_note(col, draft, guid, conn)
-    col.add_note(note, col.decks.id(draft["deck"] or "Default"))  # creates the deck if missing
+    deck = col.decks.id(draft["deck"] or "Default")  # created if missing
+    if col.decks.is_filtered(deck):  # Anki would silently put the cards in "Default"
+        raise ExportError(f"« {draft['deck']} » est un paquet filtré : choisissez un autre paquet")
+    col.add_note(note, deck)
     return note.id, True
 
 

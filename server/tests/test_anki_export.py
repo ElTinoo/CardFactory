@@ -344,3 +344,23 @@ def test_delete_api_with_anki_not_configured_deletes_nothing(settings, db):
         doc, _ = add_document(db, [BASIC])
         assert client.delete(f"/api/documents/{doc}?anki=true").status_code == 503
         assert client.get(f"/api/documents/{doc}").status_code == 200
+
+
+def test_deck_changed_between_two_sends(db, bridge, desktop):
+    doc, (first, second) = add_document(db, [BASIC, ("to_review", "Basic", {"Front": "Later?", "Back": "yes"})])
+    anki_export.send_document(db, bridge, doc, NOW)
+    db.execute("UPDATE documents SET deck = 'New::Place' WHERE id = ?", (doc,))
+    db.execute("UPDATE card_drafts SET status = 'accepted' WHERE id = ?", (second,))
+    anki_export.send_document(db, bridge, doc, NOW)
+    decks = {n["Front"]: desktop.col.decks.name(n.cards()[0].did) for n in desktop_notes(desktop).values()}
+    assert decks == {"Which calls? (2)": "Test::Deck", "Later?": "New::Place"}  # cards in Anki are never moved
+
+
+def test_filtered_deck_is_refused(db, bridge, desktop):
+    desktop.col.decks.new_filtered("Filtered")
+    desktop.sync()
+    doc, (card,) = add_document(db, [BASIC], deck="Filtered")
+    result = anki_export.send_document(db, bridge, doc, NOW)
+    assert result.added == 0 and "paquet filtré" in result.errors[0]["reason"]
+    assert state(db, card)["anki_state"] == "none"
+    assert "Filtered" not in [d.name for d in bridge.snapshot().decks]

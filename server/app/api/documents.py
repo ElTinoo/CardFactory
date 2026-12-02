@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 
 from starlette.concurrency import run_in_threadpool
 
-from app import anki_export, documents, reading
+from app import anki_export, documents, profiles, reading
 from app.anki_bridge import AnkiError
 from app.anki_bridge import Busy as AnkiBusy
 from app.api import protected
@@ -51,6 +51,7 @@ class DocumentOut(BaseModel):
     id: int
     filename: str
     title: str | None
+    deck: str | None = None  # where its cards go in Anki; set when the generation starts
     status: str
     error: str | None
     pages: int | None
@@ -102,8 +103,9 @@ class PrepBody(BaseModel):
 RENDER_WIDTHS = (480, 960, 1440)
 
 
-class RenameBody(BaseModel):
-    title: str = Field(min_length=1, max_length=200)
+class DocumentPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    deck: str | None = Field(default=None, max_length=1000)
 
 
 class ReextractBody(BaseModel):
@@ -309,13 +311,26 @@ def reextract(doc_id: int, body: ReextractBody, request: Request, conn: Conn) ->
 
 
 @protected.patch("/documents/{doc_id}", tags=["documents"])
-def rename_document(doc_id: int, body: RenameBody, conn: Conn) -> DocumentOut:
-    """The name shown in the UI. Cards already generated keep their source field and src:: tag."""
-    _get_or_404(conn, doc_id)
-    title = " ".join(body.title.split())
-    if not title:
-        raise HTTPException(422, "le nom ne peut pas être vide")
-    conn.execute("UPDATE documents SET title = ?, title_custom = 1 WHERE id = ?", (title, doc_id))
+def change_document(doc_id: int, body: DocumentPatch, conn: Conn) -> DocumentOut:
+    """`title`: the name shown in the UI; cards already generated keep their source field and src:: tag.
+    `deck`: for the cards not in Anki yet; those already there are never moved."""
+    row = _get_or_404(conn, doc_id)
+    title, deck = None, None
+    if body.title is not None:
+        title = " ".join(body.title.split())
+        if not title:
+            raise HTTPException(422, "le nom ne peut pas être vide")
+    if body.deck is not None:
+        if row["profile_id"] is None:
+            raise HTTPException(409, "le paquet se choisit au lancement de la génération")
+        try:
+            deck = profiles.deck_path(body.deck, title or row["title"] or row["filename"])
+        except profiles.ProfileError as exc:
+            raise HTTPException(422, str(exc)) from None
+    if title:
+        conn.execute("UPDATE documents SET title = ?, title_custom = 1 WHERE id = ?", (title, doc_id))
+    if deck:
+        conn.execute("UPDATE documents SET deck = ? WHERE id = ?", (deck, doc_id))
     return DocumentOut(**_doc_out(documents.get(conn, doc_id)))
 
 

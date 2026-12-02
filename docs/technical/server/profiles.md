@@ -2,7 +2,7 @@
 title: Profiles
 tags: [server, generation, profiles]
 sources: [server/app/profiles.py, profiles/]
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # Profiles
@@ -31,7 +31,7 @@ temperature, and an examples editor whose fields follow the chosen note type).
 |---|---|---|
 | `name` | required | `^[a-z0-9][a-z0-9_-]{0,63}$` |
 | `description` | "" | shown in the UI |
-| `deck` | required | Anki deck (created if missing; `::` for sub-decks) |
+| `deck` | required | Anki deck (created if missing; `::` for sub-decks; `{document}` = the document's name, see `deck_path`); only proposed, each document can have another |
 | `language` | `source` | card language: `fr`, `en`, or `source` (the document's) |
 | `goal` | required (≥ 10 chars) | who learns and what for: **the selection criterion** given to the LLM |
 | `strategy` | `two_pass` | `single` or `two_pass` ([Generation](generation.md)) |
