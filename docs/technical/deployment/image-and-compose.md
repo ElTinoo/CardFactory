@@ -2,7 +2,7 @@
 title: Image and Compose
 tags: [deployment, docker]
 sources: [server/Dockerfile, .dockerignore, deploy/lock.sh, deploy/check_lock.py, deploy/requirements.lock, docker-compose.yml, deploy/compose.proxy.example.yml, deploy/compose.podman.example.yml, deploy/backup.sh, deploy/systemd/]
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # Image and Compose

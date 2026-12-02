@@ -1,6 +1,7 @@
 """Anki API: sync state, manual sync, decks and note types (session required)."""
 
 import sqlite3
+import unicodedata
 from dataclasses import asdict
 from typing import Annotated
 
@@ -76,7 +77,8 @@ def export_apkg(doc_id: int, conn: Conn, clock: Now) -> Response:
         data, count = anki_package.build(conn, doc_id, clock())
     except anki_package.NothingToExport as exc:
         raise HTTPException(409, str(exc)) from None
-    name = profiles.slug(doc["title"] or doc["filename"]).encode("ascii", "ignore").decode() or "cartes"
+    title = unicodedata.normalize("NFKD", doc["title"] or doc["filename"])  # "marées" → "marees", not "mares"
+    name = profiles.slug(title.encode("ascii", "ignore").decode())
     return Response(data, media_type="application/octet-stream", headers={
         "Content-Disposition": f'attachment; filename="{name}.apkg"', "X-Card-Count": str(count),
         "Cache-Control": "no-store"})

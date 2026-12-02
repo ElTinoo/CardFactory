@@ -526,7 +526,7 @@ async function generationSection(c) {
     return [el("h2", {}, "Génération"), el("div", { class: "panel stack" },
       el("label", { for: "profile", class: "small" }, "Profil de génération (paquet, langue, objectif)"),
       el("div", { class: "row" }, select, go),
-      el("p", { class: "small muted" }, `${plural(c.doc.chunk_count, "morceau", "morceaux")} de texte seront envoyés au worker, un par un.`), missing)];
+      el("p", { class: "small muted" }, `${plural(c.doc.chunk_count, "morceau de texte sera envoyé", "morceaux de texte seront envoyés")} au worker${c.doc.chunk_count === 1 ? "" : ", un par un"}.`), missing)];
   }
   if (!c.gen.chunks_total || !["generating", "in_review", "validated", "in_anki"].includes(c.status)) {
     return [el("h2", {}, "Génération"), el("div", { class: "empty" },
@@ -1489,7 +1489,7 @@ async function labView(tab) {
 function variantSelect(id, profiles, drafts, optional) {
   return el("select", { id },
     optional ? el("option", { value: "" }, "(aucune : tester une seule variante)") : null,
-    el("optgroup", { label: "Profils" }, profiles.map((p) => el("option", { value: `profile:${p.id}` }, p.name))),
+    el("optgroup", { label: "Profils" }, profiles.map((p) => el("option", { value: `profile:${p.id}`, selected: !optional && p.default }, p.name))),
     drafts.length ? el("optgroup", { label: "Brouillons" }, drafts.map((d) => el("option", { value: `draft:${d.id}` }, d.label))) : null);
 }
 
@@ -1731,7 +1731,7 @@ async function testSetEditor() {
 async function labDrafts() {
   const [drafts, profiles] = await Promise.all([get("/lab/drafts"), get("/profiles")]);
   const byId = Object.fromEntries(profiles.map((p) => [p.id, p.name]));
-  const pick = el("select", { id: "draft-profile", "aria-label": "Profil de départ" }, profiles.map((p) => el("option", { value: p.id }, p.name)));
+  const pick = el("select", { id: "draft-profile", "aria-label": "Profil de départ" }, profiles.map((p) => el("option", { value: p.id, selected: p.default }, p.name)));
   const create = el("div", { class: "row" }, pick, el("button", { type: "button", class: "primary", onclick: async () => {
     try { const d = await post("/lab/drafts", { profile_id: Number(pick.value) }); location.hash = `#/lab/drafts/${d.id}`; }
     catch (e) { toast(e.message, "error"); }

@@ -132,6 +132,14 @@ def test_export_tracking(app_client, doc, tmp_path, clock):
     assert app_client.post("/api/documents/99/apkg").status_code == 404
 
 
+def test_file_name_keeps_accented_letters(app_client, doc, db):
+    review(app_client, drafts(app_client, doc)[0])
+    for title, name in (("Les marées à Saint-Malo", "Les_marees_a_Saint-Malo.apkg"), ("潮汐", "document.apkg")):
+        db.execute("UPDATE documents SET title = ?", (title,))
+        r = app_client.post(f"/api/documents/{doc}/apkg")
+        assert r.headers["content-disposition"] == f'attachment; filename="{name}"'
+
+
 def test_other_note_types_fit_on_two_sides():
     assert anki_package.two_sides({"Mot": "chat", "Sens": "cat", "Note": "- a", "Vide": " "}) == (
         "chat", "cat<br><br>Note : <ul><li>a</li></ul>")

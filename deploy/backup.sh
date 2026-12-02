@@ -7,6 +7,7 @@
 # 3. runs the `backup` service (Compose profile) → ${CARDFACTORY_DATA}/backups, 7 kept,
 #    each SQLite copy integrity-checked, with a MANIFEST.json (sizes, SHA-256);
 # 4. always restarts `sync` (trap), even if the backup failed;
+#    without a sync account in .env (SYNC_USER1 empty), `sync` is not used: steps 2 and 4 are skipped;
 # 5. success or "/fail" ping, and an exit code for systemd's OnFailure=.
 # The monitoring URL is a secret: it is never printed.
 #   STACK=/path/to/cardfactory  COMPOSE="docker compose"  HC_URL=…  deploy/backup.sh
@@ -26,8 +27,10 @@ restart_sync() {
 }
 
 ping_hc /start
-$COMPOSE stop sync >/dev/null 2>&1 || { echo "FAILED: stopping the sync service" >&2; ping_hc /fail; exit 1; }
-trap restart_sync EXIT
+if grep -qE "^SYNC_USER1=[\"']?[^\"'[:space:]]" .env; then   # only tested, never printed
+  $COMPOSE stop sync >/dev/null 2>&1 || { echo "FAILED: stopping the sync service" >&2; ping_hc /fail; exit 1; }
+  trap restart_sync EXIT
+fi
 
 if $COMPOSE --profile backup run --rm backup; then
   ping_hc ""

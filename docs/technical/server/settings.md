@@ -2,7 +2,7 @@
 title: Settings page (runtime settings)
 tags: [server, config, ui]
 sources: [server/app/runtime_settings.py, server/app/api/settings.py, server/app/main.py, server/app/db/migrations/0009_settings.sql]
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # Settings page (runtime settings)
@@ -43,7 +43,8 @@ One form per section, built from `GET /api/settings` (input type, bounds, choice
 the changed values of that section; an emptied field goes back to the default; "Rétablir" removes one override.
 Each setting shows its origin, its default when changed here, and for worker settings whether the worker's machine
 pins it. A read-only panel shows the server configuration. `default_profile` marks one profile `default` in
-`GET /api/profiles`, preselected on the document page.
+`GET /api/profiles`, preselected on the document page and in the Laboratory. Unset: the
+first profile that is not a domain example (`exemple-*`), whose learning goal would select nothing in another subject.
 
 ## Editable settings
 | Section | Keys |

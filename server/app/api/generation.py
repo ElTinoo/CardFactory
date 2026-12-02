@@ -35,11 +35,13 @@ def available_note_types(request: Request):
 
 @protected.get("/profiles", tags=["generation"])
 def list_profiles(conn: Conn, settings: AppSettings) -> list[dict]:
-    """`default`: the profile preselected in the UI (DEFAULT_PROFILE / settings page, else the first one);
+    """`default`: the profile preselected in the UI (DEFAULT_PROFILE / settings page, else the first one that is not
+    a domain example, "exemple-*": on another subject, its learning goal makes the model select nothing);
     `origin`: file (profiles/*.yaml) or ui; `documents`: how many documents use it."""
     found = profiles.list_all(conn)
     names = [spec.name for _, spec in found]
-    default = settings.default_profile if settings.default_profile in names else (names[0] if names else None)
+    first = next((n for n in names if not n.startswith("exemple-")), names[0] if names else None)
+    default = settings.default_profile if settings.default_profile in names else first
     meta = {r["id"]: r for r in conn.execute("SELECT id, origin, updated_at FROM profiles")}
     return [{"id": pid, **spec.model_dump(), "default": spec.name == default, "origin": meta[pid]["origin"],
              "updated_at": meta[pid]["updated_at"], "documents": profiles.usage(conn, pid)} for pid, spec in found]

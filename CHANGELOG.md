@@ -15,9 +15,12 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
   busy), and only that panel refreshes: the cards list and its selection no longer jump every 4 seconds.
 - **False "excerpt not found" warnings**: a quote with cuts ("A […] B") is now checked, and highlighted, piece by piece.
 - A name given to a document survives a new chunking; the document page stays on the section opened while chunking.
+- The profile proposed by default is no longer the domain example (`exemple-dcs-en`), which gave no card on other subjects.
+- `deploy/backup.sh` works without the sync server; `hash-password` prints its line already quoted for `.env`.
 - **Worker**: no more 30 s pause between jobs when the GPU still looks busy from the previous answer.
 
 ### Added
+- README with screenshots and a quick start on one machine; the development guide moved to `docs/development.md`.
 - **`.apkg` export**: the kept cards of a document as a file to import into Anki, and generation without any sync
   server (Basic and Cloze). Importing again adds no duplicate, and the latest edit wins, here or in Anki.
 - **Scanned pages and photos**: JPEG and PNG images can be uploaded (several together make one document); pages are

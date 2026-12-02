@@ -16,7 +16,7 @@ The non-negotiable ones protect users' Anki collections:
 cd server && python3 -m venv .venv && .venv/bin/pip install -e '.[dev]' && .venv/bin/pytest
 cd worker && python3 -m venv .venv && .venv/bin/pip install -e '.[dev]' && .venv/bin/pytest
 ```
-UI tests need `python -m playwright install chromium`. Tests against a real LLM are opt-in (`-m ollama`, `-m e2e`).
+More in [`docs/development.md`](docs/development.md). UI tests need `python -m playwright install chromium`. Tests against a real LLM are opt-in (`-m ollama`, `-m e2e`).
 
 - Write tests with the code. A bug fix comes with a test that fails without it.
 - Database changes: a new migration in `server/app/db/migrations/`, never an edit of a released one.

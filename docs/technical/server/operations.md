@@ -2,7 +2,7 @@
 title: Operations
 tags: [server, ops, backup]
 sources: [server/app/ops.py, server/app/maintenance.py, server/app/logging_setup.py, deploy/backup.sh]
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # Operations
@@ -27,6 +27,7 @@ CLI: `python -m app.cli backup DEST --keep N`; Compose service `backup`; nightly
 - check: `integrity_check` for the app database, `quick_check` for Anki files (their indexes use Anki's `unicase`
   collation, replaced by a case-folding stand-in).
 
+Unless `SYNC_USER1` is empty in `.env` (no sync server: only the backup runs),
 `deploy/backup.sh` stops `sync`, runs the `backup` service, **always** restarts `sync` (trap), and sends optional
 monitoring pings (`HC_URL`: `/start`, success, `/fail`) without printing the URL. Restore: [`docs/restore.md`](../../restore.md).
 

@@ -369,7 +369,7 @@ def cmd_hash_password(args) -> int:
     if len(password) < 12:
         print("error: use at least 12 characters", file=sys.stderr)
         return 1
-    print(f"APP_PASSWORD_HASH={hash_password(password)}")
+    print(f"APP_PASSWORD_HASH='{hash_password(password)}'")  # quoted: Compose and shells expand $
     return 0
 
 

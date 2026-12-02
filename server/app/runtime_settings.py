@@ -42,7 +42,7 @@ EDITABLE: dict[str, Spec] = {
     "generation_max_tokens": Spec("generation", "Sortie maximale sans thinking", unit="tokens"),
     "generation_think_max_tokens": Spec("generation", "Sortie maximale avec thinking", "raisonnement compris",
                                         unit="tokens"),
-    "default_profile": Spec("generation", "Profil proposé par défaut", "nom d'un profil ; vide : le premier"),
+    "default_profile": Spec("generation", "Profil proposé par défaut", "nom d'un profil ; vide : le premier, hors exemples"),
     # documents
     "max_upload_mb": Spec("documents", "Taille maximale d'un PDF", unit="Mo"),
     "max_pages": Spec("documents", "Nombre maximal de pages"),

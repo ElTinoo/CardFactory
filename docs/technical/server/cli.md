@@ -2,7 +2,7 @@
 title: CLI
 tags: [server, cli]
 sources: [server/app/cli.py]
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # CLI — `python -m app.cli <command>`
@@ -23,7 +23,7 @@ Run from `server/` (or in the container, `WORKDIR /app/server`). Uses the same `
 | `anki-sync` | | sync the collection copy |
 | `anki-info` | | decks and note types of the copy |
 | `anki-reset` | | delete the copy and download it again |
-| `hash-password` | | prompt twice (not echoed), print `APP_PASSWORD_HASH=scrypt$…` |
+| `hash-password` | | prompt twice (not echoed), print `APP_PASSWORD_HASH='scrypt$…'`, ready for `.env` |
 | `revoke-sessions` | | log every web session out |
 
 Commands that touch the database apply pending migrations first. Adding a command: a `cmd_<name>(args) -> int`

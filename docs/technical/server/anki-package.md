@@ -30,6 +30,8 @@ user's copy is never opened, so neither the bridge nor its lock is involved.
 A card generated for another note type goes to one of the two by its kind; `two_sides` puts its first field in front
 and the others behind, with their name from the third field on.
 
+The file is named after the document's title, without accents (`Les_marees.apkg`).
+
 The format is the current one (`legacy=False`): Anki 2.1.50 or later.
 
 ## Tracking

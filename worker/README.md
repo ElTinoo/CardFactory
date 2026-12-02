@@ -27,7 +27,7 @@ By default the checked card is the one with the most VRAM (`GPU_CARD` to choose 
 
 **AMD (ROCm) and NVIDIA GPUs are checked**, with the same rules; `GPU_CHECK=auto` (default) uses the tool that is
 installed. Without either tool, set `GPU_CHECK=off`: the worker then takes jobs whenever the engine answers.
-The reason a card is busy ("GPU utilisé par : steam") is shown on the status page.
+The reason a card is busy ("GPU utilisé par : steam") is shown in the UI (the "Worker" pill at the top).
 
 ## Install (systemd user service)
 

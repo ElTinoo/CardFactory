@@ -244,7 +244,7 @@ Card type rules (v0.3): definition or list → Cloze; term ↔ meaning → Basic
 - **An edited card** goes through the same validation rules as generation, and **its original version is kept** (`card_drafts.original_fields_json`, migration 0005): the raw material for "examples drawn from edited reviews" (v0.4). A card already added to Anki can no longer be edited.
 - **Document statuses**: `in_review` ⇄ `validated`. It is validated when no card awaits review and no chunk has failed; a failed chunk needs a retry, not a validation.
 - **Display safety**: card text comes from the LLM, it is untrusted data. It is always inserted as text, never as HTML. The server sends a strict content policy (`script-src 'self'`, no inline script, `frame-ancestors 'none'`), `X-Content-Type-Options` and `Referrer-Policy`. A UI test checks that a booby-trapped card (`<img onerror>`) is displayed as text without running.
-- **UI tests**: Playwright + Chromium (development dependency only), against a real server and a fake worker. They cover login, upload, generation, keyboard review, an edit refused then accepted, bulk actions and the status page. They fail on any JavaScript error.
+- **UI tests**: Playwright + Chromium (development dependency only), against a real server and a fake worker. They cover login, upload, generation, keyboard review, an edit refused then accepted, bulk actions and the status panel. They fail on any JavaScript error.
 - The UI is in French for now; translation is planned (§12).
 
 ## 8. Anki bridge and sync

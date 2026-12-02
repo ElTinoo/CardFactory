@@ -7,8 +7,14 @@ This guide installs the server (web app and Anki sync server) on a Linux host wi
 
 ### Prerequisites
 - Docker 24+ with Compose v2 (or Podman 4+), about 1 GB of disk for the image, ~150 MB of RAM.
-- A reverse proxy with HTTPS in front (Caddy, Traefik, nginx…), ideally restricted to your LAN or VPN.
-- A host name for the app (e.g. `cards.example.org`) and one for the sync server (e.g. `anki-sync.example.org`).
+- To reach it from other devices: a reverse proxy with HTTPS in front (Caddy, Traefik, nginx…), ideally restricted to
+  your LAN or VPN, with a host name for the app (e.g. `cards.example.org`) and one for the sync server
+  (e.g. `anki-sync.example.org`). On a single machine, none of this is needed: use `http://localhost:8000`.
+
+Two ways to get the cards into Anki, to choose now (you can change later):
+- **with the sync server** of this stack: cards arrive in Anki at the next sync, but all your devices must then sync
+  with your server instead of AnkiWeb;
+- **without it**: you download the cards as `.apkg` files and import them. Nothing changes in your Anki.
 
 ### Install
 ```sh
@@ -26,18 +32,21 @@ mkdir -p data/{app,files,tmp,sync,backups}
 
 Fill in `.env` (never commit it, never paste its values anywhere):
 - `WORKER_TOKEN`: `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`;
-- `SYNC_USER1=user:password`, and the same account in `ANKI_SYNC_USERNAME` / `ANKI_SYNC_PASSWORD`;
+- with the sync server: `SYNC_USER1=user:password`, and the same account in `ANKI_SYNC_USERNAME` / `ANKI_SYNC_PASSWORD`;
+  without it, leave the three empty;
 - `APP_PASSWORD_HASH`, after the build:
   ```sh
   docker compose build
   docker compose run --rm --no-deps app python -m app.cli hash-password
   ```
-  Paste it **in single quotes** (`APP_PASSWORD_HASH='scrypt$…'`): Compose would interpolate the `$` signs.
+  It asks for a password of at least 12 characters, twice, and prints the line to paste. Keep the single quotes:
+  Compose would interpolate the `$` signs. With rootless Podman, do the section below first.
 
 ### Without the Anki sync server
-The sync server is optional. Leave `SYNC_USER1`, `ANKI_SYNC_USERNAME` and `ANKI_SYNC_PASSWORD` empty, and start only
-the app: `docker compose up -d --no-deps app`. Cards are then generated for Basic and Cloze, and each document offers
-"Télécharger pour Anki (.apkg)": open the file with Anki (2.1.50 or later), which can keep syncing with AnkiWeb.
+Leave `SYNC_USER1`, `ANKI_SYNC_USERNAME` and `ANKI_SYNC_PASSWORD` empty, and **everywhere this guide says
+`docker compose up -d`, run `docker compose up -d --no-deps app`**: the `sync` service cannot start without an account.
+Cards are then generated for Basic and Cloze, and each document offers "Télécharger pour Anki (.apkg)": open the file
+with Anki (2.1.50 or later), which can keep syncing with AnkiWeb. Skip "Anki: first sync" below.
 
 ### Check and start
 ```sh
@@ -45,7 +54,8 @@ docker compose run --rm --no-deps app python -m app.cli selfcheck   # paths, per
 docker compose up -d
 docker compose ps        # both services "healthy" after ~30 s
 ```
-The `sync` endpoint check of `selfcheck` is only a warning before `up`.
+The `sync` endpoint check of `selfcheck` is only a warning before `up`, and always without the sync server.
+Then open the app (`http://localhost:8000`, or your host name) and log in.
 
 `APP_DB_JOURNAL_MODE=DELETE` is the safe default. On a local filesystem (ext4, XFS, ZFS without virtualization), `selfcheck` tells whether `WAL` works too.
 
@@ -86,7 +96,7 @@ The app refuses an empty sync server and never uploads. In Anki Desktop:
 1. **Back up first**: *File → Export → Anki Collection Package (.colpkg)*, with media.
 2. *Preferences → Syncing → Self-hosted sync server*: `https://anki-sync.example.org/`, then log in with the `SYNC_USER1` account.
 3. Sync, and choose **Upload** when asked for a full sync.
-4. In the app's status page, *Sync*: the app downloads its copy.
+4. In the app, click the "Anki" pill at the top, then *Synchroniser maintenant*: the app downloads its copy.
 5. Other devices (AnkiDroid, AnkiMobile): same server setting, then **Download**.
 
 If you used AnkiWeb before, your devices now sync with your server only; AnkiWeb keeps its last copy.
@@ -95,6 +105,7 @@ If you used AnkiWeb before, your devices now sync with your server only; AnkiWeb
 
 ```sh
 deploy/backup.sh     # stops sync for a few seconds, backs up to data/backups/, restarts sync
+# with Podman: COMPOSE=podman-compose deploy/backup.sh
 ```
 Nightly, with systemd: adapt `deploy/systemd/cardfactory-backup.{service,timer}` (user, paths, `OnFailure=`), then
 ```sh
@@ -108,7 +119,8 @@ Copy `data/backups/` off the host (or snapshot and replicate the data directory)
 
 See `worker/README.md`. In short: install Ollama and the model (`ollama pull qwen3.8:latest`), install the worker in a venv,
 set `CARDFACTORY_URL=https://cards.example.org` and `WORKER_TOKEN` in `~/.config/cardfactory/worker.env`, enable the user service.
-The GPU check reads `rocm-smi` (AMD); on other GPUs, set `GPU_CHECK=off` for now.
+The GPU check uses `rocm-smi` (AMD) or `nvidia-smi` (NVIDIA), whichever is installed; without either, set `GPU_CHECK=off`.
+The "Worker" pill of the app turns green once the worker has made contact.
 
 If your server uses an internal certificate authority, set `CA_BUNDLE`.
 
