@@ -7,6 +7,7 @@ its chunks, cards and excerpts are kept. A small thread checks every hour.
 import logging
 import threading
 
+from app import similar
 from app.config import Settings
 from app.db.connection import connect
 from app.pipeline.extractor import file_path, remove_derived
@@ -47,6 +48,7 @@ class Maintenance:
     def run_once(self) -> list[int]:
         conn = connect(self.settings.app_db_path, self.settings.app_db_journal_mode)
         try:
+            similar.prune(conn, self.settings)
             return purge_due(conn, self.settings, self.clock())
         finally:
             conn.close()

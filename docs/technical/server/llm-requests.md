@@ -20,6 +20,10 @@ updated: 2026-12-02
 | `think` | bool | reasoning mode |
 | `max_tokens` | int | output budget (reasoning included) |
 
+## `EmbedRequest`
+For `embed` jobs: `inputs` (texts), `num_ctx` (per text) and `dimensions` (shorter vectors, when the model allows it).
+`ollama.embed_to_http` makes it a `POST /api/embed`.
+
 ## Translation at lease time — `llm/__init__.py`
 `translate(engine, model, request)` returns the final HTTP request `{method, path, body}` that the worker relays
 unchanged. `ENGINES = ("ollama",)`; the engine is `Settings.worker_engine`. Translating at lease time (not at enqueue

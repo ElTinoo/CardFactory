@@ -117,7 +117,7 @@ Copy `data/backups/` off the host (or snapshot and replicate the data directory)
 
 ## 3. Worker (GPU machine)
 
-See `worker/README.md`. In short: install Ollama and the model (`ollama pull qwen3.8:latest`), install the worker in a venv,
+See `worker/README.md`. In short: install Ollama and the model (`ollama pull qwen3.8:latest`, and `ollama pull qwen3-embedding:4b` to have possible duplicates flagged), install the worker in a venv,
 set `CARDFACTORY_URL=https://cards.example.org` and `WORKER_TOKEN` in `~/.config/cardfactory/worker.env`, enable the user service.
 The GPU check uses `rocm-smi` (AMD) or `nvidia-smi` (NVIDIA), whichever is installed; without either, set `GPU_CHECK=off`.
 The "Worker" pill of the app turns green once the worker has made contact.

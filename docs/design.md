@@ -62,7 +62,7 @@ Developed and evaluated with `qwen3.8:latest` (Ollama):
 Consequences:
 - **One model** for reading images (OCR, diagrams) and for generation: no model switching.
 - **Always set the context size explicitly** (`num_ctx` of the neutral request, `options.num_ctx` for Ollama): Ollama's default is far smaller than what the model supports. Start around 32k, then measure VRAM.
-- Embeddings (duplicates, v0.3): `qwen3-embedding:4b`.
+- Embeddings (similar cards, §7): `qwen3-embedding:4b`, optional.
 - Model defaults: temperature 1, top_k 20, top_p 0.95. They are **overridden per stage** (see §7).
 
 ## 5. Database (SQLite)
@@ -82,7 +82,9 @@ jobs           id, kind (generate | ocr | embed), model, payload_json,
                document_id, page_no, zone_id (ocr jobs)
 card_drafts    id, chunk_id, job_id, note_type, fields_json, original_fields_json, tags, source_excerpt,
                importance, status (to_review | accepted | edited | rejected),
-               anki_guid, anki_state (none | added_local | synced), reviewed_at, excerpt_found, exported_at
+               anki_guid, anki_state (none | added_local | synced), reviewed_at, excerpt_found, exported_at, text_hash
+embeddings     text_hash, model, vector
+anki_notes     note_id, guid, mod, deck, text, text_hash   (cache of the user's notes)
 profiles       id, name, deck, allowed_note_types, prompt_template, examples_json, settings_json
 worker_status  worker_id, last_seen, version, gpu_free, models_json
 app_meta       key, value   (instance_id)
@@ -188,6 +190,7 @@ Card type rules (v0.3): definition or list → Cloze; term ↔ meaning → Basic
 - **Context**: computed `num_ctx` (estimated prompt × 1.1 + max output + 512, multiple of 4 096, between 8 192 and `GENERATION_MAX_CTX`). With thinking, the max output is 8 192 tokens, since the reasoning is part of it.
 - **Validation** in the `queue.complete()` transaction (a hook per job kind): an unusable response (invalid JSON, truncated, no expected key) counts as a failed attempt; a faulty card is dropped on its own (empty first field, Cloze without a valid deletion, Cloze syntax in a Basic, field too long, importance out of range or below the threshold, duplicate, a Cloze repeating a Basic of the same fact, beyond the maximum), and the tally goes to `jobs.error`.
 - **`excerpt_found`**: is the quoted excerpt in the chunk? Compared after normalization, or found at 85 % in a window of the text; a quote with cuts ("A […] B") needs every piece found. A paraphrase is flagged: it hints at a hallucination and is shown during review.
+- **Similar cards** (2026-12-02, `server/app/similar.py`): during the review, a card close to another one is flagged, with that card, its document and its state. It is compared with all the cards of the app, rejected ones included (so as not to judge them again), and with the notes of the user's collection, read from the app's copy. **Flagged, never dropped**: on 167 real cards, above 0.92 nearly all pairs were about the same fact, but "within how many degrees … on the hot side" and "… on the cold side" reached 0.98. Vectors are cut to 512 values out of 2560, which found the same pairs. The worker computes them only when it has nothing else to do, and only if it has the model.
 - **Statuses**: `chunked` → `generating` → `in_review` once no job of the document is pending. `retry-failed` restarts the chunks whose last job failed.
 - **Blind comparison** (`python -m app.cli eval-run`, then `eval-score`): N chunks spread over each PDF of `eval/local/`, both strategies on each, a local HTML page that shows sets A and B without saying which is which. The reviewer rates each card (keep, needs editing, reject) and a preference per chunk. The main criterion is the number of kept cards per chunk. Results never leave the machine.
 
@@ -380,7 +383,7 @@ default; an external service will need an explicit choice (plan drafted on 2026-
 **v0.3**
 - Photos and scanned pages → OCR by the vision model — *done*; description of figures drawn on a page — *done*
 - Multi-pass generation and automatic card type choice
-- Profile management in the UI, duplicate detection (embeddings), Android sharing in the PWA
+- Profile management in the UI, duplicate detection (embeddings) — *done*, Android sharing in the PWA
 
 **v0.4 and beyond**
 - Image Occlusion

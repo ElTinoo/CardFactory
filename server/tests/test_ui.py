@@ -665,3 +665,43 @@ def test_choose_the_deck(page, live, tmp_path):
     page.click(".doc-side button:has-text('Enregistrer')")
     expect(page.locator(".deck-line strong")).to_have_text(f"Mer::{XSS}")
     assert page.evaluate("window.__xss") is None and page.errors == []
+
+
+def test_similar_cards_are_flagged(page, live, tmp_path):
+    import httpx
+
+    from tests.conftest import AUTH
+    from tests.test_similar import vector
+
+    login(page)
+    upload_and_generate(page, live, tmp_path, "SIM1", "one.pdf")
+    page.click("button:has-text('Relire 4 cartes')")
+    page.wait_for_selector(".review-card")
+    expect(page.locator(".similar")).to_have_count(0)  # nothing computed yet: as before
+    page.keyboard.press("r")
+    expect(counter(page)).to_have_text("Relecture · carte 2 sur 4")
+    page.goto("/#/")
+    upload_and_generate(page, live, tmp_path, "SIM2", "two.pdf")  # the same four cards again
+    for _ in range(5):
+        jobs = httpx.post(f"{live}/api/worker/lease?kinds=embed", headers=AUTH,
+                          json={"worker_id": "ui-test", "models": ["qwen3-embedding:4b"]}).json()["jobs"]
+        for job in jobs:
+            httpx.post(f"{live}/api/worker/jobs/{job['id']}/result", headers=AUTH,
+                       json={"embeddings": [vector(t) for t in job["request"]["body"]["input"]]}).raise_for_status()
+    page.reload()
+    page.click(".section-nav a:has-text('Cartes')")
+    page.click("button.chip:has-text('Doublons possibles 4')")
+    expect(page.locator(".mini .similar")).to_have_count(4)
+    if shots := os.environ.get("UI_SHOTS"):
+        page.locator(".mini .similar summary").nth(1).click()
+        page.screenshot(path=f"{shots}/similar-cards.png")
+    page.click("button:has-text('Relire 4 cartes')")
+    expect(page.locator(".review-card .similar summary")).to_contain_text("Ressemble à une carte déjà rejetée")
+    expect(page.locator(".similar-card")).to_contain_text("100 % · déjà rejetée · document")
+    if shots:
+        page.screenshot(path=f"{shots}/similar-review.png")
+        page.set_viewport_size({"width": 390, "height": 844})
+        assert page.evaluate("document.documentElement.scrollWidth") <= 390
+    page.keyboard.press("g")
+    expect(page.locator(".review-card .similar")).to_contain_text("onerror")  # shown as text
+    assert page.evaluate("window.__xss") is None and page.errors == []

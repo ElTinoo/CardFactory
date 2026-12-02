@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
-from app import anki_export, runtime_settings
+from app import anki_export, runtime_settings, similar
 from app.anki_bridge import AnkiBridge
 from app.api import anki as _anki_routes  # noqa: F401  (registers its routes on `protected`)
 from app.api import documents as _documents_routes  # noqa: F401
@@ -101,6 +101,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.maintenance = Maintenance(settings, lambda: app.state.clock())
     app.state.anki = AnkiBridge(settings, clock=lambda: app.state.clock())
     anki_export.install_hooks(app.state.anki, settings, lambda: app.state.clock())
+    similar.install_hooks(app.state.anki, settings)
 
     def _has_session(token: str | None) -> bool:
         conn = connect(settings.app_db_path, settings.app_db_journal_mode)

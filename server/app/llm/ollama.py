@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Any
 
-from app.llm.request import LLMRequest
+from app.llm.request import EmbedRequest, LLMRequest
 
 
 class InvalidLLMResponse(ValueError):
@@ -48,6 +48,13 @@ def to_http(model: str, req: LLMRequest) -> dict[str, Any]:
     if req.output_schema is not None:
         body["format"] = req.output_schema
     return {"method": "POST", "path": "/api/chat", "body": body}
+
+
+def embed_to_http(model: str, req: EmbedRequest) -> dict[str, Any]:
+    body: dict[str, Any] = {"model": model, "input": list(req.inputs), "truncate": True, "options": {"num_ctx": req.num_ctx}}
+    if req.dimensions is not None:
+        body["dimensions"] = req.dimensions
+    return {"method": "POST", "path": "/api/embed", "body": body}
 
 
 def parse_response(raw: Any) -> LLMResponse:

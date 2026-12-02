@@ -5,6 +5,9 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 ## [Unreleased]
 
 ### Added
+- **Possible duplicates flagged during the review**: a card close to another one, of any document (rejected ones included)
+  or of the Anki collection, shows it, and the cards list has a filter. Nothing is dropped automatically. Needs
+  `ollama pull qwen3-embedding:4b` on the GPU machine and the worker of this version; without them, nothing changes.
 - **Choice of the Anki deck per document**: at the start of the generation (the profile's deck is proposed, with the
   existing decks as suggestions), then from the document page, for the cards not in Anki yet. A profile's deck can
   contain `{document}`, e.g. `Courses::{document}`, for one sub-deck per document.

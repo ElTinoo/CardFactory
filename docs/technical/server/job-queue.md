@@ -14,7 +14,7 @@ State diagram: [Life cycles](../overview/lifecycles.md#job-jobsstatus).
 ## Functions
 | Function | Does |
 |---|---|
-| `enqueue(conn, kind, model, request, now, *, chunk_id=None, context=None)` | validates and inserts a `pending` job; `payload_json` = `LLMRequest` JSON. Refuses unknown kinds, `embed` (not yet), an empty model, and `generate`/`ocr` without `output_schema` (`InvalidJobRequest`). |
+| `enqueue(conn, kind, model, request, now, *, chunk_id=None, context=None)` | validates and inserts a `pending` job; `payload_json` = `LLMRequest` JSON (`EmbedRequest` for `embed`). Refuses unknown kinds, the wrong type of request, an empty model, and `generate`/`ocr` without `output_schema` (`InvalidJobRequest`). |
 | `lease(conn, *, kinds, models, max_jobs, now, lease_seconds, max_attempts)` | in one `BEGIN IMMEDIATE`: `requeue_expired`, pick the model of the **oldest** eligible job, lease up to `max_jobs` jobs of that model (`attempts + 1`, `lease_until = now + lease_seconds`). `models=None` accepts any model; `[]` leases nothing. Returns `LeasedJob`s. |
 | `requeue_expired(conn, now, max_attempts)` | expired leases → `failed` if out of attempts, else `pending`; `error = "réservation expirée"`. Runs inside `lease`. |
 | `complete(conn, job_id, result, now, *, hooks, max_attempts)` | stores a result and runs the kind's hook (below). Returns `Outcome(accepted, status)`. |
@@ -40,7 +40,7 @@ Inside `complete()`'s transaction: the job is set `done`, then `SAVEPOINT result
 - The hook may enqueue new jobs in the same transaction (the `facts` → `cards` chaining of
   [Generation](generation.md)).
 
-The worker API passes its `HOOKS` (`generate` → `generation.handle_generate_result`, `ocr` → `reading.handle_result`). A `generate` job without
+The worker API passes its `HOOKS` (`generate` → `generation.handle_generate_result`, `ocr` → `reading.handle_result`, `embed` → `similar.handle_result`). A `generate` job without
 `context_json` (created by hand with `app.cli enqueue`) is stored without processing.
 
 ## Concurrency
@@ -51,4 +51,5 @@ SQLite's `busy_timeout` (5 s) absorbs contention. Index `jobs_queue (status, kin
 - An attempt counts at lease time, so an expired lease costs an attempt.
 - `LEASE_MAX=1` on the worker re-checks the GPU before each job; a larger batch leases several jobs whose leases
   run concurrently.
-- `ocr` jobs read a page ([Reading pages](reading.md)); `embed` is refused.
+- `ocr` jobs read a page ([Reading pages](reading.md)); `embed` jobs compare cards: they are created by the lease route when the queue
+  has nothing else for the worker ([Similar cards](similar.md)).

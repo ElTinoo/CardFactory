@@ -144,7 +144,7 @@ def apply(
     unchanged = (status, new_fields, new_tags) == (draft["status"], current, draft["tags"])
     conn.execute(
         "UPDATE card_drafts SET status = ?, fields_json = ?, original_fields_json = ?, tags = ?, reviewed_at = ?,"
-        " exported_at = CASE WHEN ? THEN exported_at END"
+        " exported_at = CASE WHEN ? THEN exported_at END, text_hash = CASE WHEN ? THEN text_hash END"
         " WHERE id = ?",
         (
             status,
@@ -153,6 +153,7 @@ def apply(
             new_tags,
             None if status == "to_review" else now,
             unchanged,
+            new_fields == current,
             draft_id,
         ),
     )

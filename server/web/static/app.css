@@ -297,3 +297,9 @@ table.scores thead th { font-family: var(--display); }
   header.top nav { overflow-x: auto; scrollbar-width: none; gap: 2px; }
   header.top nav a { padding: 8px 11px; font-size: 14px; white-space: nowrap; flex: none; }
 }
+
+/* similar cards */
+.similar { border-left: 3px solid var(--stage-review); padding: 6px 10px; margin: 8px 0; }
+.similar-card { margin-top: 6px; }
+.similar-card p { margin: 0; }
+.similar-text { white-space: pre-line; overflow-wrap: anywhere; }

@@ -7,12 +7,14 @@ from typing import Annotated, Literal
 from fastapi import Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from app import documents, review
+from app import documents, review, similar
 from app.api import protected
-from app.deps import Clock, db_conn, get_clock
+from app.config import Settings
+from app.deps import Clock, db_conn, get_app_settings, get_clock
 
 Conn = Annotated[sqlite3.Connection, Depends(db_conn)]
 Now = Annotated[Clock, Depends(get_clock)]
+AppSettings = Annotated[Settings, Depends(get_app_settings)]
 
 
 class ReviewBody(BaseModel):
@@ -31,11 +33,20 @@ def _raise(exc: review.ReviewError):
 
 
 @protected.get("/drafts/{draft_id}", tags=["review"])
-def get_draft(draft_id: int, conn: Conn) -> dict:
+def get_draft(draft_id: int, conn: Conn, settings: AppSettings) -> dict:
     row = review.get(conn, draft_id)
     if row is None:
         raise HTTPException(404, "carte introuvable")
-    return review.to_dict(row, with_chunk=True)
+    return {**review.to_dict(row, with_chunk=True),
+            "similar": similar.find(conn, settings, [draft_id]).get(draft_id, [])}
+
+
+@protected.get("/documents/{doc_id}/similar", tags=["review"])
+def document_similar(doc_id: int, conn: Conn, settings: AppSettings) -> dict[int, list[dict]]:
+    """{card: the cards and Anki notes close to it}, for the cards that have some (app/similar.py)."""
+    if documents.get(conn, doc_id) is None:
+        raise HTTPException(404, "document not found")
+    return similar.find_for_document(conn, settings, doc_id)
 
 
 @protected.patch("/drafts/{draft_id}", tags=["review"])
@@ -83,7 +94,9 @@ def overview(request: Request, conn: Conn, clock: Now) -> dict:
         "SELECT worker_id, last_seen, gpu_free, gpu_vendor, gpu_card, gpu_reason, version, models_json"
         " FROM worker_status ORDER BY last_seen DESC LIMIT 1"
     ).fetchone()
-    jobs = dict(conn.execute("SELECT status, COUNT(*) FROM jobs GROUP BY status").fetchall())
+    jobs = dict(conn.execute("SELECT status, COUNT(*) FROM jobs"
+                             " WHERE kind != 'embed' OR status = 'failed' GROUP BY status"  # comparing cards is background work
+                             ).fetchall())
     docs = dict(conn.execute("SELECT status, COUNT(*) FROM documents GROUP BY status").fetchall())
     to_review = conn.execute("SELECT COUNT(*) FROM card_drafts WHERE status = 'to_review'").fetchone()[0]
     return {

@@ -18,6 +18,8 @@ dependencies = [
     # Pinned exactly: the sync server runs the same version (one image, two services).
     "anki==26.9.4",
     "PyYAML>=6",
+    # Already required by pymupdf; used to compare cards (app/similar.py).
+    "numpy>=2",
 ]
 
 [project.optional-dependencies]

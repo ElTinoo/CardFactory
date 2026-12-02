@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
-from app.llm.request import LLMRequest
+from app.llm.request import EmbedRequest, LLMRequest
 
 KINDS = ("generate", "ocr", "embed")
 # Kinds whose output must be constrained by a JSON schema.
@@ -51,7 +51,7 @@ class LeasedJob:
     model: str
     attempt: int
     lease_until: int
-    request: LLMRequest
+    request: LLMRequest | EmbedRequest
 
 
 @dataclass(frozen=True)
@@ -76,7 +76,7 @@ def enqueue(
     conn: sqlite3.Connection,
     kind: str,
     model: str,
-    request: LLMRequest,
+    request: LLMRequest | EmbedRequest,
     now: int,
     *,
     chunk_id: int | None = None,
@@ -89,8 +89,8 @@ def enqueue(
     """
     if kind not in KINDS:
         raise InvalidJobRequest(f"unknown job kind: {kind!r}")
-    if kind == "embed":
-        raise InvalidJobRequest("embed jobs are not supported yet (v0.3)")
+    if (kind == "embed") != isinstance(request, EmbedRequest):
+        raise InvalidJobRequest(f"wrong kind of request for a {kind} job")
     if not model:
         raise InvalidJobRequest("model is required")
     if kind in STRUCTURED_KINDS and request.output_schema is None:
@@ -170,7 +170,7 @@ def lease(
             r["model"],
             r["attempts"],
             r["lease_until"],
-            LLMRequest.model_validate_json(r["payload_json"]),
+            (EmbedRequest if r["kind"] == "embed" else LLMRequest).model_validate_json(r["payload_json"]),
         )
         for r in rows
     ]

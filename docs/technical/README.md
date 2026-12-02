@@ -28,6 +28,7 @@ and points to the source files. Keep it up to date with the code: see [Maintaini
 | [Job queue](server/job-queue.md) | enqueue, lease, complete, fail, result hooks |
 | [LLM requests](server/llm-requests.md) | neutral `LLMRequest`, Ollama adapter |
 | [Extraction and chunking](server/extraction.md) | upload, child process, PDF rules |
+| [Similar cards](server/similar.md) | possible duplicates flagged during the review |
 | [Reading pages](server/reading.md) | photos and scans read by the vision model, validated texts |
 | [Profiles](server/profiles.md) | YAML profiles, note type resolution |
 | [Generation](server/generation.md) | strategies, base prompt files, schemas, validation |

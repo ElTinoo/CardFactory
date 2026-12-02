@@ -301,9 +301,11 @@ const SECTIONS = [["cards", "Cartes"], ["prepare", "Préparation"], ["generation
 const BEFORE_CARDS = ["uploaded", "extracting", "chunked", "error"];
 
 async function documentView(id, section) {
-  const [doc, gen, review, overview] = await Promise.all([
+  const [doc, gen, review, overview, similar] = await Promise.all([
     get(`/documents/${id}`), get(`/documents/${id}/generation`), get(`/documents/${id}/review`), refreshStatus(),
+    get(`/documents/${id}/similar`).catch(() => ({})),  // a help for the review: the page works without it
   ]);
+  for (const d of review.drafts) d.similar = similar[d.id] || [];
   const status = gen.status;
   // No section in the address: preparation until there are cards, then the cards.
   section = section || (BEFORE_CARDS.includes(status) ? "prepare" : "cards");
@@ -466,8 +468,13 @@ const FILTERS = [
   ["kept", "Gardées", (d) => ["accepted", "edited"].includes(d.status)],
   ["rejected", "Rejetées", (d) => d.status === "rejected"],
   ["anki", "Dans Anki", (d) => d.anki_state === "synced"],
+  ["similar", "Doublons possibles", maybeDuplicate],
   ["all", "Toutes", () => true],
 ];
+// Settled once this card is rejected, or reviewed and only close to rejected ones.
+function maybeDuplicate(d) {
+  return d.status !== "rejected" && (d.similar || []).some((s) => d.status === "to_review" || s.state !== "rejected");
+}
 let cardFilter = "to_review";
 
 function cardsSection(c) {
@@ -499,7 +506,7 @@ function cardsSection(c) {
   const draw = () => {
     const test = FILTERS.find((f) => f[0] === cardFilter)[2];
     const shown = drafts.filter(test);
-    clear(chips, FILTERS.map(([key, label, f]) => el("button", { type: "button", class: "chip", "aria-pressed": String(key === cardFilter),
+    clear(chips, FILTERS.filter(([key, , f]) => key !== "similar" || drafts.some(f)).map(([key, label, f]) => el("button", { type: "button", class: "chip", "aria-pressed": String(key === cardFilter),
       onclick: () => { cardFilter = key; selected.clear(); draw(); } }, `${label} ${drafts.filter(f).length}`)),
       el("span", { class: "spacer" }),
       shown.some((d) => d.anki_state === "none") ? el("button", { type: "button", class: "link small", onclick: () => {
@@ -533,7 +540,23 @@ function miniCard(d, selected, redraw) {
       d.anki_state === "synced" ? el("span", { class: "tag anki" }, "Dans Anki") : null,
       d.exported_at && d.anki_state === "none" ? el("span", { class: "tag anki" }, "Exportée") : null,
       d.anki_state === "added_local" ? el("span", { class: "tag" }, "Envoi en cours") : null,
-      d.excerpt_found === false ? el("span", { class: "tag warn-tag" }, "extrait non retrouvé") : null));
+      d.excerpt_found === false ? el("span", { class: "tag warn-tag" }, "extrait non retrouvé") : null),
+    maybeDuplicate(d) ? similarBox(d) : null);
+}
+
+const SIMILAR_STATE = { to_review: "à relire", kept: "déjà gardée", rejected: "déjà rejetée", anki: "déjà dans Anki" };
+
+// The cards and Anki notes close to this one (app/similar.py): informs, decides nothing.
+function similarBox(d, open = false) {
+  if (!d.similar || !d.similar.length) return null;
+  const best = d.similar[0];
+  return el("details", { class: "similar", open },
+    el("summary", { class: "small" }, el("strong", {}, `Ressemble à une carte ${SIMILAR_STATE[best.state] || ""}`),
+      d.similar.length > 1 ? ` et à ${plural(d.similar.length - 1, "autre", "autres")}` : ""),
+    d.similar.map((s) => el("div", { class: "similar-card" },
+      el("p", { class: "small similar-text" }, s.text),
+      el("p", { class: "tiny muted" }, [`${Math.round(s.score * 100)} %`, SIMILAR_STATE[s.state],
+        s.document ? `document « ${s.document} »` : s.deck ? `paquet ${s.deck}` : null].filter(Boolean).join(" · ")))));
 }
 
 // Generation: choose a profile, or follow the progress chunk by chunk.
@@ -1075,7 +1098,7 @@ async function reviewView(id) {
       el("div", { class: "band stage-review", "aria-hidden": "true" }),
       el("div", { class: "body" },
         el("div", { class: "row eyebrow" }, el("span", {}, draft.note_type), el("span", { class: "spacer" }), el("span", {}, `importance ${draft.importance ?? "?"}`)),
-        face, excerpt),
+        face, similarBox(draft, true), excerpt),
       el("span", { class: "swipe-label keep", "aria-hidden": "true" }, "GARDER"),
       el("span", { class: "swipe-label reject", "aria-hidden": "true" }, "REJETER"));
     const actions = el("div", { class: "review-actions actions" },

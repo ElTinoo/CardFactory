@@ -9,7 +9,7 @@ def test_defaults():
     c = Config.from_env({**BASE, "WORKER_ID": "gpu-box"})
     assert c.server_url == "https://cartes.example"
     assert c.engine_url == "http://127.0.0.1:11434"
-    assert (c.poll_interval, c.lease_max, c.lease_kinds) == (30.0, 1, ("generate", "ocr"))
+    assert (c.poll_interval, c.lease_max, c.lease_kinds) == (30.0, 1, ("generate", "ocr", "embed"))
     assert c.gpu_check == "auto"
 
 

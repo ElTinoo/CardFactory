@@ -9,15 +9,17 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app import llm, queue, reading, runtime_settings
+from app import llm, queue, reading, runtime_settings, similar
 from app.pipeline import generation
 from app.pipeline.render import RenderError
 from app.config import Settings
 from app.deps import Clock, db_conn, get_app_settings, get_clock
+from app.llm.request import EmbedRequest
 
 log = logging.getLogger("cardfactory.worker_api")
 
-HOOKS: dict[str, queue.ResultHook] = {"generate": generation.handle_generate_result, "ocr": reading.handle_result}
+HOOKS: dict[str, queue.ResultHook] = {"generate": generation.handle_generate_result, "ocr": reading.handle_result,
+                                     "embed": similar.handle_result}
 
 
 def require_worker_token(
@@ -127,21 +129,20 @@ def lease(
     unknown = set(kind_list) - set(queue.KINDS)
     if unknown:
         raise HTTPException(422, f"unknown job kinds: {', '.join(sorted(unknown))}")
-    jobs = queue.lease(
-        conn,
-        kinds=kind_list,
-        models=body.models,
-        max_jobs=max_jobs,
-        now=now(),
-        lease_seconds=settings.lease_seconds,
-        max_attempts=settings.max_attempts,
-    )
+
+    def take() -> list[queue.LeasedJob]:
+        return queue.lease(conn, kinds=kind_list, models=body.models, max_jobs=max_jobs, now=now(),
+                           lease_seconds=settings.lease_seconds, max_attempts=settings.max_attempts)
+
+    jobs = take()
+    if not jobs and "embed" in kind_list and similar.next_batch(conn, settings, body.models, now()):
+        jobs = take()  # nothing else to do: cards still to compare
     if jobs:
         log.info("worker %s leased jobs %s", body.worker_id, [j.id for j in jobs])
     out = []
     for j in jobs:
         try:
-            request = reading.attach_images(conn, settings, j.request)
+            request = j.request if isinstance(j.request, EmbedRequest) else reading.attach_images(conn, settings, j.request)
         except RenderError as exc:
             queue.fail(conn, j.id, f"image de la page : {exc}", retryable=False, now=now(), max_attempts=settings.max_attempts)
             log.warning("job %d: page image unavailable: %s", j.id, exc)

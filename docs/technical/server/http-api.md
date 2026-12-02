@@ -74,6 +74,7 @@ chunk_count, ocr_pages, drafts_total, drafts_to_review, purge_after, purged_at`.
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/api/drafts/{id}` | draft + `chunk_text` |
+| GET | `/api/documents/{id}/similar` | `{card id: [match]}` for the cards close to another one ([Similar cards](similar.md)); `GET /api/drafts/{id}` has the same list in `similar` |
 | PATCH | `/api/drafts/{id}` | `{"action": accept|reject|edit|reset, "fields"?, "tags"?}`; 404, 409 (in Anki), 422 (invalid edit) |
 | POST | `/api/drafts/bulk` | `{"ids": [...≤1000], "action": accept|reject|reset}` → `{"updated"}` |
 | GET | `/api/documents/{id}/review` | `{document, counts, drafts}`; `?status=` filter |
@@ -98,7 +99,7 @@ chunk_count, ocr_pages, drafts_total, drafts_to_review, purge_after, purged_at`.
 | Method | Path | Body | Result |
 |---|---|---|---|
 | POST | `/api/worker/heartbeat` | `{worker_id, version?, gpu_free?, models[], gpu_vendor?, gpu_card?, gpu_reason?, config?}` (`config` ≤ 4 KiB: `{pinned, effective}`) | `{"ok": true, "config": {worker settings set on the server}}` |
-| POST | `/api/worker/lease?max=1..50&kinds=generate,ocr` | `{worker_id, models?}` (`null` = any model) | `{"jobs": [{id, kind, model, attempt, lease_until, request: {method, path, body}}]}`; 422 unknown kind |
+| POST | `/api/worker/lease?max=1..50&kinds=generate,ocr,embed` | `{worker_id, models?}` (`null` = any model) | `{"jobs": [{id, kind, model, attempt, lease_until, request: {method, path, body}}]}`; 422 unknown kind |
 | POST | `/api/worker/jobs/{id}/result` | raw engine JSON | `{accepted, status}`; 404 unknown job |
 | POST | `/api/worker/jobs/{id}/fail` | `{error, retryable=true}` | `{accepted, status}` |
 

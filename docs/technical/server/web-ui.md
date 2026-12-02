@@ -69,6 +69,10 @@ in, undo the rule), "Ne garder que les pages a à b". Changes stay local until "
 (`PUT /preparation`), then the view follows the re-chunking. Read-only once cards exist. Overlay positions are set in %
 through the CSSOM.
 
+### Similar cards (`similarBox`)
+The closest cards are shown under the card during the review and in the list, which gets a "Doublons possibles" filter
+when there are some (`maybeDuplicate`: not for a rejected card, nor for a reviewed one only close to rejected ones).
+
 ### Review view
 - Header: back button, document title, "Relecture · carte N sur M", progress bar.
 - The card: note type, importance, the fields (Cloze deletions highlighted, list lines kept), the source excerpt in

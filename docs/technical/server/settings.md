@@ -51,6 +51,7 @@ first profile that is not a domain example (`exemple-*`), whose learning goal wo
 |---|---|
 | Worker et GPU | `worker_gpu_check`, `worker_gpu_card`, `worker_min_free_vram_mb`, `worker_max_gpu_use`, `worker_poll_interval` (default `None`: the worker's own value) |
 | Génération | `generation_model`, `generation_max_ctx`, `generation_max_tokens`, `generation_think_max_tokens`, `default_profile` |
+| Cartes proches | `similar_cards` (on/off), `similar_threshold`, `embedding_model` |
 | Documents | `max_upload_mb`, `max_pages`, `chunk_target_tokens`, `purge_after_days`, `extract_max_memory_mb`, `extract_timeout` |
 | File de jobs | `lease_seconds`, `max_attempts` |
 | Sessions | `session_idle_hours`, `session_max_days` |

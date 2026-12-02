@@ -43,10 +43,11 @@ generation start.
 | 13 | `0013_reading.sql` | `page_texts`; `jobs.document_id`, `jobs.page_no`; `documents.title_custom` |
 | 14 | `0014_zones.sql` | `page_zones`; `jobs.zone_id` |
 | 15 | `0015_apkg.sql` | `card_drafts.exported_at` |
+| 16 | `0016_similar.sql` | `embeddings`, `anki_notes`; `card_drafts.text_hash` |
 | 11 | `0011_profile_origin.sql` | `profiles.origin` (`file` or `ui`), `profiles.updated_at` |
 | 10 | `0010_preparation.sql` | `documents.prep_rules_json`; `document_pages` rebuilt to accept `excluded = 'user'` |
 
-## Schema (current, v12)
+## Schema (current, v16)
 All tables are `STRICT`. Timestamps are integer Unix seconds (UTC). JSON columns are `TEXT` with `json_valid()` checks.
 
 ```mermaid
@@ -67,7 +68,9 @@ erDiagram
 | `page_zones` | `document_id`, `page_no`, `x0`…`y1` (points), `text` (NULL until described), `validated`, `edited` | figures described by the model |
 | `chunks` | UNIQUE (`document_id`, `idx`), `page_start`, `page_end`, `heading_path`, `text` | rewritten at each extraction |
 | `jobs` | `kind` (`generate`/`ocr`/`embed`), `model`, `payload_json` (an `LLMRequest`), `status`, `lease_until`, `attempts`, `result_json`, `error`, `chunk_id`, `context_json`, `document_id`, `page_no` and `zone_id` (`ocr`) | `CHECK ((status='leased') = (lease_until IS NOT NULL))` |
-| `card_drafts` | `note_type`, `fields_json`, `original_fields_json`, `tags`, `source_excerpt`, `importance`, `excerpt_found`, `status`, `anki_guid` UNIQUE, `anki_state`, `anki_note_id`, `reviewed_at`, `exported_at` | `fields_json` is plain text; HTML only at export |
+| `card_drafts` | `note_type`, `fields_json`, `original_fields_json`, `tags`, `source_excerpt`, `importance`, `excerpt_found`, `status`, `anki_guid` UNIQUE, `anki_state`, `anki_note_id`, `reviewed_at`, `exported_at`, `text_hash` | `fields_json` is plain text; HTML only at export |
+| `embeddings` | (`text_hash`, `model`) PK, `vector` | 512 `float16`, normalized |
+| `anki_notes` | `note_id` PK, `guid`, `mod`, `deck`, `text`, `text_hash` | cache of the collection's texts, refreshed after each sync |
 | `profiles` | `name` UNIQUE, `settings_json` (full `ProfileSpec`) | `deck`, `allowed_note_types`, `prompt_template`, `examples_json` are denormalized copies |
 | `sessions` | `token_hash` PK (SHA-256), `created_at`, `last_seen`, `expires_at`, `user_agent` | |
 | `worker_status` | `worker_id` PK, `last_seen`, `version`, `gpu_free`, `models_json`, `gpu_vendor`, `gpu_card`, `gpu_reason` | upserted by heartbeats |

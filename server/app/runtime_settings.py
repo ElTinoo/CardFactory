@@ -43,6 +43,11 @@ EDITABLE: dict[str, Spec] = {
     "generation_think_max_tokens": Spec("generation", "Sortie maximale avec thinking", "raisonnement compris",
                                         unit="tokens"),
     "default_profile": Spec("generation", "Profil proposé par défaut", "nom d'un profil ; vide : le premier, hors exemples"),
+    # similar cards
+    "similar_cards": Spec("similar", "Signaler les cartes proches", "pendant la relecture ; rien n'est supprimé", ("on", "off")),
+    "similar_threshold": Spec("similar", "Ressemblance minimale", "plus bas : plus de cartes signalées, parfois à tort", unit="%"),
+    "embedding_model": Spec("similar", "Modèle d'empreintes",
+                            "à installer sur la machine du worker (ollama pull) ; en changer fait tout recalculer"),
     # documents
     "max_upload_mb": Spec("documents", "Taille maximale d'un PDF", unit="Mo"),
     "max_pages": Spec("documents", "Nombre maximal de pages"),
@@ -58,7 +63,7 @@ EDITABLE: dict[str, Spec] = {
     "session_idle_hours": Spec("sessions", "Déconnexion après inactivité", unit="h"),
     "session_max_days": Spec("sessions", "Durée de vie maximale d'une session", unit="jours"),
 }
-SECTIONS = {"worker": "Worker et GPU", "generation": "Génération", "documents": "Documents",
+SECTIONS = {"worker": "Worker et GPU", "generation": "Génération", "similar": "Cartes proches", "documents": "Documents",
             "queue": "File de jobs", "sessions": "Sessions"}
 WORKER_PREFIX = "worker_"
 

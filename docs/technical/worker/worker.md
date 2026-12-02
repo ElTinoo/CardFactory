@@ -2,7 +2,7 @@
 title: Worker
 tags: [worker]
 sources: [worker/cardfactory_worker/main.py, worker/cardfactory_worker/config.py, worker/cardfactory_worker/server_api.py, worker/cardfactory_worker/engine.py, worker/cardfactory_worker/http.py, worker/systemd/cardfactory-worker.service]
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # Worker
@@ -58,7 +58,7 @@ a 4xx from the server (e.g. unknown job) stops retrying. `accepted: false` (late
 | `SERVER_TIMEOUT` | 30 | seconds per server call |
 | `POLL_INTERVAL` | 30 | seconds between polls when idle |
 | `LEASE_MAX` | 1 | jobs per lease (≥ 1) |
-| `LEASE_KINDS` | `generate,ocr` | |
+| `LEASE_KINDS` | `generate,ocr,embed` | |
 | `GPU_CHECK` | `auto` | `auto` (installed tool), `amd`, `nvidia`, `off`; `on` is read as `auto` |
 | `GPU_CARD` | largest VRAM | `card0` (AMD) or `0` (NVIDIA index) |
 | `MIN_FREE_VRAM_MB` | 20000 | |

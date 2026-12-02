@@ -27,3 +27,13 @@ class LLMRequest(BaseModel):
     top_k: int | None = Field(default=None, gt=0)
     think: bool = False
     max_tokens: int | None = Field(default=None, gt=0)
+
+
+class EmbedRequest(BaseModel):
+    """Texts to turn into vectors (`embed` jobs)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    inputs: list[str] = Field(min_length=1)
+    num_ctx: int = Field(gt=0)  # per text; a longer one is cut by the engine
+    dimensions: int | None = Field(default=None, gt=0)  # shorter vectors, for models that allow it

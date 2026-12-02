@@ -25,7 +25,7 @@ class Config:
     engine_url: str = "http://127.0.0.1:11434"
     poll_interval: float = 30.0
     lease_max: int = 1
-    lease_kinds: tuple[str, ...] = ("generate", "ocr")
+    lease_kinds: tuple[str, ...] = ("generate", "ocr", "embed")
     engine_timeout: float = 900.0
     server_timeout: float = 30.0
     # auto (the installed tool), amd, nvidia, or off
@@ -90,7 +90,7 @@ class Config:
         gpu_check = {"on": "auto"}.get(gpu_check, gpu_check)  # "on" was the only value before NVIDIA support
         if gpu_check not in {"auto", "amd", "nvidia", "off"}:
             raise ConfigError("GPU_CHECK must be auto, amd, nvidia or off")
-        kinds = tuple(k.strip() for k in (get("LEASE_KINDS") or "generate,ocr").split(",") if k.strip())
+        kinds = tuple(k.strip() for k in (get("LEASE_KINDS") or "generate,ocr,embed").split(",") if k.strip())
 
         return cls(
             server_url=server_url.rstrip("/"),

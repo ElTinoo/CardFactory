@@ -67,6 +67,9 @@ The bridge is "configured" only when all three of endpoint, user name and passwo
 | `GENERATION_MAX_CTX` | 32768 | upper bound of the computed `num_ctx` (≥ 4096) |
 | `GENERATION_MAX_TOKENS` | 4096 | output budget of passes without thinking (`cards`) |
 | `GENERATION_THINK_MAX_TOKENS` | 8192 | output budget with thinking (`single`, `facts`); reasoning counts |
+| `SIMILAR_CARDS` | `on` | flag the cards close to another one ([Similar cards](similar.md)) |
+| `SIMILAR_THRESHOLD` | 92 | % of similarity from which a card is flagged (50–100) |
+| `EMBEDDING_MODEL` | `qwen3-embedding:4b` | must be installed on the worker's machine; without it, nothing is flagged |
 | `DEFAULT_PROFILE` | none | profile preselected in the UI; unset: the first one, `exemple-*` excepted |
 | `WORKER_GPU_CHECK`, `WORKER_GPU_CARD`, `WORKER_MIN_FREE_VRAM_MB`, `WORKER_MAX_GPU_USE`, `WORKER_POLL_INTERVAL` | none | worker settings sent with each heartbeat answer; a value pinned in the worker's `worker.env` wins |
 | `WORKER_ENGINE` | `ollama` | engine the leased requests are translated for |

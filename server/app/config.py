@@ -66,6 +66,10 @@ class Settings(BaseSettings):
     generation_max_ctx: int = Field(default=32768, ge=4096)
     generation_max_tokens: int = Field(default=4096, gt=0)  # passes without thinking
     generation_think_max_tokens: int = Field(default=8192, gt=0)  # thinking counts as output
+    # Similar cards flagged during the review (app/similar.py); needs the embedding model on the worker.
+    similar_cards: Literal["on", "off"] = "on"
+    similar_threshold: int = Field(default=92, ge=50, le=100)  # %
+    embedding_model: str = Field(default="qwen3-embedding:4b", min_length=1, max_length=200)
     profiles_dir: Path = Path(__file__).resolve().parents[2] / "profiles"
     # Profile preselected in the UI (its name); None: the first one.
     default_profile: str | None = Field(default=None, max_length=64)
