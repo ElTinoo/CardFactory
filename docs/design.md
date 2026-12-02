@@ -73,12 +73,13 @@ documents      id, filename, sha256 UNIQUE, pages, status, profile_id, deck,
 document_pages document_id, page_no, char_count, image_count, needs_ocr,
                excluded (toc | blank)
 page_texts     document_id, page_no, text, validated, edited, model, prompt_version, updated_at
+page_zones     id, document_id, page_no, x0, y0, x1, y1, text, validated, edited, model, prompt_version, updated_at
 chunks         id, document_id, idx, page_start, page_end, heading_path, text
 sessions       token_hash, created_at, last_seen, expires_at, user_agent
 jobs           id, kind (generate | ocr | embed), model, payload_json,
                status (pending | leased | done | failed), lease_until, attempts,
                result_json, error, created_at, finished_at, chunk_id, context_json,
-               document_id, page_no (ocr jobs)
+               document_id, page_no, zone_id (ocr jobs)
 card_drafts    id, chunk_id, job_id, note_type, fields_json, original_fields_json, tags, source_excerpt,
                importance, status (to_review | accepted | edited | rejected),
                anki_guid, anki_state (none | added_local | synced), reviewed_at, excerpt_found
@@ -157,6 +158,7 @@ Implementation details (`server/app/queue.py`):
 - **Preparation** (2026-11-30): right after chunking, the user sees each page as an image with the extraction's decisions drawn over it, and corrects them with rules that win over the automatic ones (pages out or in, zones excluded, kept only or restored, drawn as rectangles). The document is re-chunked with them; they can change until cards exist.
 - `document_pages` keeps, per page, the number of characters and images, and flags `needs_ocr` pages with images but no text.
 - **Reading pages** (2026-12-02): photos (JPEG, PNG) sent together become one PDF, a page each. On request, never automatically (each page takes the GPU about 25 s), an `ocr` job has the vision model transcribe a page into typed blocks (heading, paragraph, list, table, figure), kept as Markdown. The user corrects it next to the image and **validates** it; only then does it replace the page's own text at the next chunking: a misread number would give a wrong card that looks faithful. The job stores a reference to the page, the image is rendered when the worker leases it. Measured on real scans: 1600 pixels wide, no thinking, temperature 0. See `docs/technical/server/reading.md`.
+- **Figures** (2026-12-02): the user draws a zone around a diagram; the model describes it, with the page's text as context (without it, a carrier became "an aircraft"). Once validated, the description is **added** to the page's text as a `[Figure]` paragraph, replacing nothing. Measured on real diagrams: labels and values are right, but links between boxes (arrows of an organization chart) can be wrong, hence the validation.
 - **Known limits**: on a two-column slide, the file order interleaves the columns (the content stays in the same chunk, the heading path may be approximate); a bold, larger numbered list item may pass for a heading; images and diagrams are ignored in v0.1.
 - **Calibration**: `python -m app.cli extract file.pdf [--target-tokens N]`; regression checks on real documents live in `eval/local/` with the documents (never versioned: copyright), run with `pytest -c pyproject.toml --rootdir . -m eval ../eval/local`.
 3. **Generation** → JSON constrained by a schema built from the real fields of each note type. Two strategies, compared below.
@@ -369,7 +371,7 @@ SDK), the `direct` mode (the server calls the engine itself, no worker) and toke
 default; an external service will need an explicit choice (plan drafted on 2026-11-30).
 
 **v0.3**
-- Photos and scanned pages → OCR by the vision model — *done*; next: describing a zone drawn on a page (diagrams)
+- Photos and scanned pages → OCR by the vision model — *done*; description of figures drawn on a page — *done*
 - Multi-pass generation and automatic card type choice
 - Profile management in the UI, duplicate detection (embeddings), Android sharing in the PWA
 

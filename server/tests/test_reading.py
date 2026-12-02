@@ -193,7 +193,7 @@ def test_a_text_changed_during_the_extraction_is_not_lost(app_client, db):
     app_client.post(f"/api/documents/{doc}/reading/validate")
     assert app_client.get(f"/api/documents/{doc}").json()["status"] == "extracting"
     db.execute("UPDATE documents SET status = 'chunked' WHERE id = ?", (doc,))  # what store_extraction does
-    assert reading.rechunk_if_changed(db, doc, {}) is True
+    assert reading.rechunk_if_changed(db, doc, {"texts": {}, "figures": {}}) is True
     extract_all(app_client)
     assert "Tortilla" in chunks_text(app_client, doc)
 
@@ -228,3 +228,85 @@ def test_to_markdown_ignores_bad_blocks_and_refuses_bad_answers():
     assert reading.to_markdown({"blocks": []}) == ""
     with pytest.raises(InvalidResult):
         reading.to_markdown({"text": "a"})
+
+
+# --- figures -------------------------------------------------------------------------------------
+
+
+def described(client, job, text="The zone is 10 NM wide.\n\n- height: 2500 FT"):
+    return client.post(f"/api/worker/jobs/{job['id']}/result", json=raw(json.dumps({"description": text})), headers=AUTH)
+
+
+def test_describe_a_figure(app_client, db):
+    doc = upload(app_client, to_bytes(build([PageSpec().heading("1. Zones").paragraph(6, tag="TEXTE"),
+                                             PageSpec().heading("2. Suite").paragraph(6, tag="SUITE")]))).json()["id"]
+    extract_all(app_client)
+    url = f"/api/documents/{doc}"
+    r = app_client.post(f"{url}/zones", json={"page": 1, "x0": 50, "y0": 300, "x1": 250, "y1": 400})
+    assert r.status_code == 201, r.text
+    zone = r.json()["id"]
+    assert app_client.post(f"{url}/zones/{zone}/reading").json() == {"jobs": 0}  # already queued
+    job = lease(app_client)[0]
+    message = job["request"]["body"]["messages"][1]
+    pix = pymupdf.Pixmap(base64.b64decode(message["images"][0]))
+    assert (pix.width, pix.height) == (1200, 600)  # 200 × 100 points, zoom capped at 6
+    assert "TEXTE" in message["content"] and "SUITE" not in message["content"]
+    described(app_client, job)
+    state = app_client.get(f"{url}/reading").json()
+    assert (state["pages"], state["active"], state["to_validate"]) == ({}, 0, 1)
+    assert state["zones"][0]["text"].startswith("The zone is") and state["zones"][0]["page"] == 1
+    extract_all(app_client)
+    assert "[Figure]" not in chunks_text(app_client, doc)
+    assert app_client.get("/api/documents").json()[0]["texts_to_validate"] == 1
+
+    fixed = {"text": "La zone fait 10 NM.\n\n- hauteur : 2500 FT", "validated": True}
+    assert app_client.put(f"{url}/zones/{zone}/text", json=fixed).status_code == 204
+    extract_all(app_client)
+    got = chunks_text(app_client, doc)
+    assert "[Figure] La zone fait 10 NM.\n\n- hauteur : 2500 FT" in got  # added, nothing replaced
+    assert got.index("TEXTE") < got.index("[Figure]") < got.index("SUITE")
+    # next to a page read by the model, too
+    app_client.post(f"{url}/reading", json={"pages": [1]})
+    answer(app_client, lease(app_client)[0])
+    assert app_client.post(f"{url}/reading/validate").json() == {"validated": 1}
+    extract_all(app_client)
+    got = chunks_text(app_client, doc)
+    assert "Tortilla" in got and "[Figure] La zone" in got and "TEXTE" not in got
+
+    assert app_client.delete(f"{url}/zones/{zone}").status_code == 204
+    extract_all(app_client)
+    assert "[Figure] La zone" not in chunks_text(app_client, doc)
+    assert db.execute("SELECT COUNT(*) FROM jobs WHERE zone_id IS NOT NULL").fetchone()[0] == 0
+
+
+def test_a_figure_on_a_page_without_text(app_client):
+    doc = scanned(app_client, 1)
+    url = f"/api/documents/{doc}"
+    zone = app_client.post(f"{url}/zones", json={"page": 1, "x0": 10, "y0": 10, "x1": 300, "y1": 300}).json()["id"]
+    assert app_client.post(f"{url}/reading", json={}).json() == {"jobs": 1}  # the page itself can still be read
+    for _ in range(3):  # an empty description is retried, then fails
+        for job in lease(app_client):
+            if "Transcribe" in job["request"]["body"]["messages"][1]["content"]:
+                app_client.post(f"/api/worker/jobs/{job['id']}/fail", json={"error": "x", "retryable": False}, headers=AUTH)
+            else:
+                described(app_client, job, " ")
+    assert app_client.get(f"{url}/reading").json()["zones"][0]["job"] == "failed"
+    assert app_client.put(f"{url}/zones/{zone}/text", json={"text": "x", "validated": True}).status_code == 404
+    assert app_client.post(f"{url}/zones/{zone}/reading").json() == {"jobs": 1}
+    described(app_client, lease(app_client)[0])
+    app_client.post(f"{url}/reading/validate")
+    extract_all(app_client)
+    detail = app_client.get(url).json()
+    assert "[Figure]" in chunks_text(app_client, doc) and detail["ocr_pages"] == 0
+
+
+def test_zone_refusals(app_client):
+    doc = scanned(app_client, 1)
+    box = {"x0": 10, "y0": 10, "x1": 100, "y1": 100}
+    assert app_client.post(f"/api/documents/{doc}/zones", json={"page": 4, **box}).status_code == 404
+    assert app_client.post(f"/api/documents/{doc}/zones", json={"page": 1, **box, "x1": 11}).status_code == 422
+    assert app_client.post(f"/api/documents/{doc}/zones/99/reading").status_code == 404
+    # outside the page: the job fails with its reason
+    app_client.post(f"/api/documents/{doc}/zones", json={"page": 1, "x0": 5000, "y0": 10, "x1": 5100, "y1": 100})
+    assert lease(app_client) == []
+    assert "hors de la page" in app_client.get(f"/api/documents/{doc}/reading").json()["zones"][0]["error"]

@@ -554,11 +554,11 @@ def test_read_scanned_pages(page, live, tmp_path):
     worker_answers(live, raw({**BLOCKS, "blocks": BLOCKS["blocks"] + [{"type": "paragraph", "level": 0, "text": XSS}]}))
     area = page.locator("textarea.read-text").first
     expect(area).to_be_visible(timeout=10000)
-    expect(page.locator("#reading-panel")).to_contain_text("2 pages lues à valider")
+    expect(page.locator("#reading-panel")).to_contain_text("2 textes lus à valider")
     area.fill(area.input_value().replace("558", "CORRIGE"))
     page.locator(".prep-page").first.locator("button:has-text('Valider ce texte')").click()
     expect(page.locator(".tag", has_text="lue par le modèle, validée")).to_have_count(1)
-    expect(page.locator("#reading-panel")).to_contain_text("1 page lue à valider")
+    expect(page.locator("#reading-panel")).to_contain_text("1 texte lu à valider")
     if shots := os.environ.get("UI_SHOTS"):
         page.screenshot(path=f"{shots}/reading.png")
         page.set_viewport_size({"width": 390, "height": 844})
@@ -567,8 +567,41 @@ def test_read_scanned_pages(page, live, tmp_path):
         page.set_viewport_size({"width": 1280, "height": 800})
 
     page.click(".section-nav a:has-text('Génération')")
-    expect(page.locator(".warn", has_text="1 page lue à valider")).to_be_visible(timeout=15000)
+    expect(page.locator(".warn", has_text="1 texte lu à valider")).to_be_visible(timeout=15000)
     page.click(".section-nav a:has-text('Texte découpé')")
     expect(page.locator("summary .tag")).to_have_text("lu par le modèle : p. 1")
     assert "CORRIGE" in page.locator(".chunk-text").first.text_content()
+    assert page.errors == []
+
+
+def test_describe_a_figure(page, live, tmp_path):
+    login(page)
+    pdf_path = tmp_path / "figure.pdf"
+    pdf_path.write_bytes(to_bytes(build([PageSpec().heading("1. Zones", 16).paragraph(4, tag="TEXTE")])))
+    page.set_input_files("#file-input", str(pdf_path))
+    page.wait_for_selector(".prep-page", timeout=30000)
+    page.click("button.chip:has-text('Décrire un schéma')")
+    sheet = page.locator(".prep-overlay")
+    sheet.evaluate("el => el.scrollIntoView({block: 'center'})")
+    b = sheet.bounding_box()
+    page.mouse.move(b["x"] + b["width"] * 0.2, b["y"] + b["height"] * 0.45)
+    page.mouse.down()
+    page.mouse.move(b["x"] + b["width"] * 0.7, b["y"] + b["height"] * 0.6, steps=5)
+    page.mouse.up()
+    expect(page.locator(".figure .tag")).to_have_text("description en attente")
+    expect(page.locator(".prep-zone.describe .zone-label")).to_have_text("schéma 1")
+    expect(page.locator(".prep-bar")).to_be_hidden()  # not a rule to save
+    worker_answers(live, raw({"description": f"Deux cylindres {XSS}\n\n- hauteur : 2500 FT"}))
+    area = page.locator(".figure textarea")
+    expect(area).to_be_visible(timeout=10000)
+    area.fill(area.input_value().replace("2500", "2600"))
+    if shots := os.environ.get("UI_SHOTS"):
+        page.locator(".figure").scroll_into_view_if_needed()
+        page.screenshot(path=f"{shots}/figure.png")
+    page.click(".figure button:has-text('Valider ce texte')")
+    expect(page.locator(".figure .tag")).to_have_text("validé")
+    page.click(".section-nav a:has-text('Texte découpé')")
+    expect(page.locator(".chunk-text", has_text="hauteur : 2600 FT")).to_have_count(1, timeout=15000)
+    text = page.locator(".chunk-text").first.text_content()
+    assert "TEXTE" in text and "[Figure] Deux cylindres" in text
     assert page.errors == []

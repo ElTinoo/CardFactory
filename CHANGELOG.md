@@ -21,6 +21,8 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 - **Scanned pages and photos**: JPEG and PNG images can be uploaded (several together make one document); pages are
   read by the vision model on request, page by page or all those without text, into Markdown shown next to the image,
   corrected and validated by the user before it joins the document.
+- **Figures**: draw a rectangle around a diagram, a chart or a photo during the preparation; the vision model
+  describes it, and the description, checked and validated by the user, is added to the page's text.
 - **Laboratory**: named test sets (random draw or manual pick), profile drafts (prompt version included), trials of
   one variant or two compared blind, rating card by card with preferences, scores when the blind is lifted, and
   adoption of a draft. Trial cards never reach documents or Anki.

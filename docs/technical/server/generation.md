@@ -63,7 +63,7 @@ cards. `tests/test_prompts.py` checks the files reproduce the former in-code pro
 1. `parse_content(raw)`: Ollama response → JSON object. No `message.content`, `done_reason == "length"`
    (truncated), invalid JSON or not an object → **`InvalidResult`** (the attempt fails, the job is retried).
 2. **`facts` stage**: `validate_facts` drops invalid items silently (empty, > 1000 chars, bad importance,
-   duplicates), unknown kinds become `other`, computes `excerpt_found`; `select_facts` keeps
+   duplicates), unknown kinds become `other`, computes `excerpt_found` (a quote with cuts, "A […] B", needs every piece found); `select_facts` keeps
    `importance >= min_importance`, renumbered 1..n. A note "N fait(s) retenu(s) sur M" goes into `jobs.error`.
    Kept facts → enqueue `cards`; none → refresh the document status.
 3. **`single` / `cards` stage**: `validate_cards` → `insert_drafts`, a summary of dropped cards in `jobs.error`,

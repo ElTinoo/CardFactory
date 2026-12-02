@@ -61,7 +61,8 @@ Pipeline, page by page then document-wide:
 
 Images and diagrams are ignored, except on pages [read by the vision model](reading.md): `extract(…, texts={page:
 Markdown})` (validated texts, sent to the child on stdin) replaces these pages' lines by `read_blocks`, whose headings
-and paragraphs enter `build_sections` as they are. A page excluded by the user stays excluded.
+and paragraphs enter `build_sections` as they are. `figures={page: [Markdown]}` adds `[Figure] …` paragraphs at the end
+of their page. A page excluded by the user stays excluded.
 
 ## Preparation (the user's rules)
 `pdf.Rules` (from `documents.prep_rules_json`, migration 0010) is passed to the child (`--rules`) and **wins over the

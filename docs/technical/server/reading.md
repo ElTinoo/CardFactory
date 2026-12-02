@@ -1,7 +1,7 @@
 ---
 title: Reading pages
 tags: [server, extraction, llm, ui]
-sources: [server/app/reading.py, server/app/pipeline/render.py, server/app/pipeline/render_child.py, server/app/pipeline/images_child.py, server/app/db/migrations/0013_reading.sql, prompts/ocr/]
+sources: [server/app/reading.py, server/app/pipeline/render.py, server/app/pipeline/render_child.py, server/app/pipeline/images_child.py, server/app/db/migrations/0013_reading.sql, server/app/db/migrations/0014_zones.sql, prompts/ocr/, prompts/zone/]
 updated: 2026-12-02
 ---
 
@@ -24,6 +24,16 @@ Prompt: the last file by name in `prompts/ocr/`; its name is recorded as `prompt
 `handle_result` turns the typed blocks into Markdown (`to_markdown`; figures become `[Figure] …`) and stores it in
 `page_texts`, not validated. A truncated or invalid answer is retried by the queue.
 
+## Figures
+`add_zone` stores a rectangle drawn by the user (`page_zones`) and queues an `ocr` job with `jobs.zone_id`; its image
+reference is `zone:<id>`, rendered with `render_child --clip` (longest side 1600 pixels, zoom at most 6). The prompt
+(`prompts/zone/`, last file by name) comes with the page's text as context, without the repeated lines. The answer is
+one Markdown description. Labels and values are reliable; links between elements must be checked.
+
+A validated description is added at the end of its page (`[Figure] …`), also on a page read by the model, and makes a
+page without text count as readable. Text printed inside the figure stays in the page's own text: exclude it with a
+zone rule if it disturbs.
+
 ## Validation and chunking
 Only **validated** texts are used: `pdf.extract(texts=…)` replaces the page's own lines (see
 [Extraction](extraction.md)). Validating, correcting or removing a validated text sends the document back to `uploaded`.
@@ -33,4 +43,4 @@ If that happens during an extraction, the extractor compares the texts it used w
 Generation is refused while readings run; once it has started, texts are locked. `zones` do not apply to a read page.
 
 ## Trying another prompt
-Add `prompts/ocr/<later name>.md`: it is used at the next reading. Never edit a file already used.
+Add `prompts/ocr/<later name>.md` (or `prompts/zone/…`): it is used at the next reading. Never edit a file already used.

@@ -9,7 +9,8 @@ Pure functions over a pymupdf document; no database, no network. The rules:
    at least as large, or numbered and bold; levels come from the numbering
    (4.2.1 → 3) when present, else from the heading size (at most 3 levels);
 5. a page read by the vision model and validated by the user gives its Markdown text
-   instead of its lines (headings included);
+   instead of its lines (headings included); validated descriptions of figures are added to
+   their page's text;
 6. sections are packed into chunks of about `target_tokens`, never cutting a
    paragraph, never merging across top-level sections.
 """
@@ -330,6 +331,10 @@ def read_blocks(text: str, page_no: int) -> list[Line]:
     return out
 
 
+def figure_lines(descriptions, page_no: int) -> list[Line]:
+    return [Line(page_no, -1, f"[Figure] {d.strip()}", 0, "", False, read=0) for d in descriptions if d.strip()]
+
+
 # --- headings ---------------------------------------------------------------------
 
 
@@ -619,13 +624,14 @@ def guess_title(doc: pymupdf.Document, first_page_lines: list[Line], fallback: s
 
 
 def extract(doc: pymupdf.Document, *, target_tokens: int, fallback_title: str = "Document",
-            rules: Rules | None = None, texts: dict[int, str] | None = None) -> Extraction:
+            rules: Rules | None = None, texts: dict[int, str] | None = None,
+            figures: dict[int, list[str]] | None = None) -> Extraction:
     if doc.needs_pass:
         raise ExtractionError("PDF protégé par mot de passe")
     if not doc.is_pdf:
         raise ExtractionError("ce fichier n'est pas un PDF")
 
-    rules, texts = rules or Rules(), texts or {}
+    rules, texts, figures = rules or Rules(), texts or {}, figures or {}
     raw: dict[int, list[Line]] = {}
     infos: dict[int, PageInfo] = {}
     sizes: dict[int, tuple[float, float]] = {}
@@ -671,6 +677,7 @@ def extract(doc: pymupdf.Document, *, target_tokens: int, fallback_title: str = 
             blocks = read_blocks(texts[n], n)
             info.char_count = sum(len(b.text) for b in blocks)
             kept.extend(blocks)
+            kept.extend(figure_lines(figures.get(n, ()), n))
             decisions[n] = [(line, "read") for line, _ in page_decisions]
             continue
         elif forced != "include":
@@ -683,6 +690,10 @@ def extract(doc: pymupdf.Document, *, target_tokens: int, fallback_title: str = 
                     info.excluded = "blank"
         if not info.excluded and not info.needs_ocr:
             kept.extend(page_lines)
+        if n in figures and info.excluded != "user":  # what the user validated wins over "blank" or "no text"
+            info.needs_ocr = False
+            info.excluded = None if info.excluded == "blank" else info.excluded
+            kept.extend(figure_lines(figures[n], n))
         decisions[n] = page_decisions
 
     body = body_style([line for line in kept if line.read is None])
@@ -723,7 +734,8 @@ def layout_page(n: int, size: tuple[float, float], info: PageInfo, decisions: li
 
 
 def extract_file(path: str, *, target_tokens: int, max_pages: int, fallback_title: str = "Document",
-                 rules: Rules | None = None, texts: dict[int, str] | None = None) -> Extraction:
+                 rules: Rules | None = None, texts: dict[int, str] | None = None,
+            figures: dict[int, list[str]] | None = None) -> Extraction:
     try:
         doc = pymupdf.open(path, filetype="pdf")
     except Exception as exc:  # pymupdf raises several exception types on broken files
@@ -733,4 +745,5 @@ def extract_file(path: str, *, target_tokens: int, max_pages: int, fallback_titl
             raise ExtractionError(f"trop de pages ({doc.page_count} > {max_pages})")
         if doc.page_count == 0:
             raise ExtractionError("PDF vide")
-        return extract(doc, target_tokens=target_tokens, fallback_title=fallback_title, rules=rules, texts=texts)
+        return extract(doc, target_tokens=target_tokens, fallback_title=fallback_title, rules=rules, texts=texts,
+                       figures=figures)

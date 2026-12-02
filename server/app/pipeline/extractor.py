@@ -46,7 +46,7 @@ def remove_derived(settings: Settings, sha256: str) -> None:
 
 
 def run_extraction(path: Path, *, target_tokens: int, settings: Settings, title: str = "Document",
-                   rules: str | None = None, texts: dict[int, str] | None = None) -> dict[str, Any]:
+                   rules: str | None = None, read: dict[str, dict] | None = None) -> dict[str, Any]:
     """Run the extraction in a child process; any failure becomes an ExtractionError."""
     cmd = [
         sys.executable,
@@ -64,11 +64,11 @@ def run_extraction(path: Path, *, target_tokens: int, settings: Settings, title:
     ]
     if rules:
         cmd += ["--rules", rules]
-    if texts:
+    if read:
         cmd.append("--texts-stdin")
     try:
         proc = subprocess.run(
-            cmd, cwd=SERVER_DIR, input=json.dumps(texts) if texts else "", capture_output=True, text=True, timeout=settings.extract_timeout, check=False
+            cmd, cwd=SERVER_DIR, input=json.dumps(read) if read else "", capture_output=True, text=True, timeout=settings.extract_timeout, check=False
         )
     except subprocess.TimeoutExpired:
         raise ExtractionError(f"extraction trop longue (plus de {settings.extract_timeout} s)") from None
@@ -108,7 +108,7 @@ class Extractor:
                 if doc is None:
                     return None
                 target = doc["chunk_target_tokens"] or self.settings.chunk_target_tokens
-                texts = reading.validated_texts(conn, doc["id"])
+                read = reading.validated(conn, doc["id"])
                 try:
                     result = run_extraction(
                         file_path(self.settings, doc["sha256"]),
@@ -116,7 +116,7 @@ class Extractor:
                         settings=self.settings,
                         title=Path(doc["filename"]).stem,
                         rules=doc["prep_rules_json"],
-                        texts=texts,
+                        read=read,
                     )
                 except ExtractionError as exc:
                     documents.mark_error(conn, doc["id"], str(exc))
@@ -127,7 +127,7 @@ class Extractor:
                     layout.write_text(json.dumps(result.pop("layout", []), ensure_ascii=False), encoding="utf-8")
                     documents.store_extraction(conn, doc["id"], result)
                     log.info("document %d: %d pages, %d chunks", doc["id"], result["page_count"], len(result["chunks"]))
-                reading.rechunk_if_changed(conn, doc["id"], texts)
+                reading.rechunk_if_changed(conn, doc["id"], read)
                 return doc["id"]
             finally:
                 conn.close()

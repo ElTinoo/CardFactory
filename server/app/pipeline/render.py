@@ -14,14 +14,18 @@ class RenderError(Exception):
     pass
 
 
-def render_page(settings: Settings, sha256: str, page: int, width: int, *, fmt: str = "png", timeout: int = 60) -> Path:
-    out = cache_dir(settings, sha256) / f"{page}-{width}.{fmt}"
+def render_page(settings: Settings, sha256: str, page: int, width: int, *, fmt: str = "png", timeout: int = 60,
+                clip: tuple[float, float, float, float] | None = None) -> Path:
+    zone = ",".join(f"{v:.1f}" for v in clip) if clip else ""
+    out = cache_dir(settings, sha256) / f"{page}-{width}{'-' + zone if zone else ''}.{fmt}"
     if out.exists():
         return out
     out.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out.with_suffix(f".{secrets.token_hex(4)}.part")
+    tmp = out.parent / f"{secrets.token_hex(8)}.part"
     cmd = [sys.executable, "-m", "app.pipeline.render_child", str(file_path(settings, sha256)),
            str(page), str(width), str(tmp), "--format", fmt, "--max-memory-mb", str(settings.extract_max_memory_mb)]
+    if zone:
+        cmd.append(f"--clip={zone}")
     try:
         proc = subprocess.run(cmd, cwd=SERVER_DIR, capture_output=True, text=True, timeout=timeout, check=False)
         if proc.returncode != 0 or not tmp.exists():

@@ -202,7 +202,7 @@ function docCard(d, gen) {
       break;
     case "chunked":
       if (d.texts_to_validate || (!d.chunk_count && d.ocr_pages)) {
-        big = d.texts_to_validate ? [d.texts_to_validate, d.texts_to_validate === 1 ? "page lue à valider" : "pages lues à valider"]
+        big = d.texts_to_validate ? [d.texts_to_validate, d.texts_to_validate === 1 ? "texte lu à valider" : "textes lus à valider"]
           : [d.ocr_pages, d.ocr_pages === 1 ? "page à lire" : "pages à lire"];
         action = go(d.texts_to_validate ? "Vérifier le texte" : "Lire les pages", `#/doc/${d.id}/prepare`, true);
         break;
@@ -479,8 +479,8 @@ const STAGES = { facts: "passe 1 (faits)", cards: "passe 2 (cartes)", single: "g
 async function generationSection(c) {
   if (c.status === "chunked") {
     const unread = [c.doc.ocr_pages ? plural(c.doc.ocr_pages, "page sans texte", "pages sans texte") : null,
-      c.doc.texts_to_validate ? `dont ${plural(c.doc.texts_to_validate, "page lue à valider", "pages lues à valider")}` : null].filter(Boolean).join(", ");
-    const missing = unread ? el("p", { class: "small warn" }, `${unread} : sans texte validé, une page ne donne aucune carte. `,
+      c.doc.texts_to_validate ? plural(c.doc.texts_to_validate, "texte lu à valider", "textes lus à valider") : null].filter(Boolean).join(", ");
+    const missing = unread ? el("p", { class: "small warn" }, `${unread} : ce qui n'est pas lu et validé ne donne aucune carte. `,
       el("a", { href: `#/doc/${c.id}/prepare` }, "Ouvrir la préparation")) : null;
     if (!c.doc.chunk_count) return [el("h2", {}, "Génération"), el("div", { class: "empty" }, missing || "Ce document n'a aucun texte à envoyer.")];
     const profiles = await get("/profiles");
@@ -562,9 +562,11 @@ const PREP_MODES = [
   ["exclude", "Exclure une zone"],
   ["keep", "Ne garder que"],
   ["restore", "Réintégrer une zone"],
+  ["describe", "Décrire un schéma"],
 ];
 const PAGE_REASONS = { toc: "sommaire", blank: "page vide", user: "exclue par vous" };
 const READ_JOB = { waiting: "lecture en attente", running: "lecture en cours…", failed: "lecture échouée" };
+const FIGURE_JOB = { waiting: "description en attente", running: "description en cours…", failed: "description échouée" };
 const DECISION_LABEL = { repeated: "en-tête ou pied de page répété", page_number: "numéro de page", user: "zone exclue par vous" };
 
 async function prepareSection(c) {
@@ -585,7 +587,7 @@ async function prepareSection(c) {
 
   const dirty = () => JSON.stringify(rules) !== saved;
   const save = el("button", { type: "button", class: "primary", disabled: true, onclick: async () => {
-    if (edits.size) return toast(`Validez ou annulez d'abord les corrections de texte (page ${[...edits.keys()].join(", ")}).`, "error");
+    if (edits.size) return toast("Validez ou annulez d'abord les corrections de texte en cours.", "error");
     save.disabled = true;
     try {
       await api("PUT", `/documents/${c.id}/preparation`, rules);
@@ -670,6 +672,8 @@ async function prepareSection(c) {
         } }, "×")), z, p);
       overlay.append(zone);
     });
+    const figures = zonesOn(reading, n);
+    figures.forEach((z, i) => overlay.append(box(el("div", { class: "prep-zone describe" }, el("span", { class: "zone-label" }, `schéma ${i + 1}`)), z, p)));
     drawing(overlay, p, n);
     const img = el("img", { src: `/api/documents/${c.id}/pages/${n}/image?w=960`, alt: `Page ${n}`, loading: "lazy",
       width: 960, height: Math.round(960 * p.height / p.width) });
@@ -682,7 +686,8 @@ async function prepareSection(c) {
       read?.error ? el("p", { class: "small warn" }, `La lecture a échoué : ${read.error}`) : null,
       el("div", { class: hasText ? "prep-read" : "" },
         el("div", { class: `prep-sheet${state.out && !hasText ? " out" : ""}` }, img, overlay),
-        hasText ? textEditor(n, read) : null));
+        hasText ? pageEditor(n, read) : null),
+      ...figures.map(figurePanel));
   }
 
   function readButton(n, read, rule) {
@@ -695,32 +700,70 @@ async function prepareSection(c) {
     } }, again ? "Relire avec le modèle" : "Lire avec le modèle");
   }
 
-  // The text read by the model, next to the page: corrected, then validated by the user.
-  function textEditor(n, read) {
-    const area = el("textarea", { class: "read-text", "aria-label": `Texte lu de la page ${n}`, disabled: !!locked, spellcheck: "true" });
-    area.value = edits.get(n) ?? read.text;
-    const ok = el("button", { type: "button", class: "small primary", onclick: () => saveText(n, area.value, true) }, read.validated ? "Enregistrer la correction" : "Valider ce texte");
-    const undo = el("button", { type: "button", class: "small quiet", onclick: () => { edits.delete(n); drawPage(n); } }, "Annuler");
-    const refresh = () => { ok.disabled = read.validated && !edits.has(n); undo.hidden = !edits.has(n); };
-    area.addEventListener("input", () => { if (area.value === read.text) edits.delete(n); else edits.set(n, area.value); refresh(); });
+  // A text read by the model (a page, or a figure), corrected then validated by the user. `key`: page number or "z<id>".
+  function textEditor(key, read, { url, remove, label, hint, removeLabel, removeAsk, done }) {
+    const n = Number(String(key).startsWith("z") ? read.page : key);
+    const area = el("textarea", { class: "read-text", "aria-label": label, disabled: !!locked, spellcheck: "true" });
+    area.value = edits.get(key) ?? read.text;
+    const ok = el("button", { type: "button", class: "small primary", onclick: async () => {
+      try {
+        await api("PUT", url, { text: area.value, validated: true });
+        edits.delete(key);
+        await refreshReading();
+        toast(done);
+      } catch (e) { toast(e.message, "error"); }
+    } }, read.validated ? "Enregistrer la correction" : "Valider ce texte");
+    const undo = el("button", { type: "button", class: "small quiet", onclick: () => { edits.delete(key); drawPage(n); } }, "Annuler");
+    const refresh = () => { ok.disabled = read.validated && !edits.has(key); undo.hidden = !edits.has(key); };
+    area.addEventListener("input", () => { if (area.value === read.text) edits.delete(key); else edits.set(key, area.value); refresh(); });
     refresh();
     return el("div", { class: "stack-tight" },
-      el("p", { class: "tiny muted" }, "Comparez avec l'image, surtout les chiffres. # = titre, ## = sous-titre, une ligne vide sépare les paragraphes."),
+      el("p", { class: "tiny muted" }, hint),
       area,
       locked ? null : el("div", { class: "row" }, ok, undo, el("span", { class: "spacer" }),
         el("button", { type: "button", class: "small quiet danger", onclick: async () => {
-          if (!confirm("Retirer le texte lu de cette page ?")) return;
-          try { await del(`/documents/${c.id}/pages/${n}/text`); edits.delete(n); await refreshReading(); } catch (e) { toast(e.message, "error"); }
-        } }, "Retirer ce texte")));
+          if (!confirm(removeAsk)) return;
+          try { await del(remove); edits.delete(key); await refreshReading(); } catch (e) { toast(e.message, "error"); }
+        } }, removeLabel)));
   }
 
-  async function saveText(n, text, validated) {
+  const pageEditor = (n, read) => textEditor(n, read, {
+    url: `/documents/${c.id}/pages/${n}/text`, remove: `/documents/${c.id}/pages/${n}/text`, label: `Texte lu de la page ${n}`,
+    hint: "Comparez avec l'image, surtout les chiffres. # = titre, ## = sous-titre, une ligne vide sépare les paragraphes.",
+    removeLabel: "Retirer ce texte", removeAsk: "Retirer le texte lu de cette page ?", done: `Page ${n} validée : son texte rejoint le document.` });
+
+  // Figures: zones drawn by the user, described by the model; the description is added to the page's text.
+  const zonesOn = (r, n) => r.zones.filter((z) => z.page === n);
+
+  async function addFigure(z) {
     try {
-      await api("PUT", `/documents/${c.id}/pages/${n}/text`, { text, validated });
-      edits.delete(n);
+      await post(`/documents/${c.id}/zones`, z);
+      toast("Description demandée au modèle.");
       await refreshReading();
-      toast(`Page ${n} validée : son texte rejoint le document.`);
     } catch (e) { toast(e.message, "error"); }
+  }
+
+  function figurePanel(z, i) {
+    const name = `Schéma ${i + 1}`;
+    const url = `/documents/${c.id}/zones/${z.id}`;
+    const busy = ["waiting", "running"].includes(z.job);
+    return el("div", { class: "panel stack-tight figure", "aria-label": `${name}, page ${z.page}`, role: "group" },
+      el("div", { class: "row" }, el("strong", {}, name),
+        z.job ? el("span", { class: `tag${z.job === "failed" ? " warn-tag" : ""}` }, FIGURE_JOB[z.job]) : null,
+        z.text != null ? el("span", { class: `tag${z.validated ? "" : " warn-tag"}` }, z.validated ? "validé" : "à valider") : null,
+        el("span", { class: "spacer" }),
+        locked || busy ? null : el("button", { type: "button", class: "small quiet", onclick: async () => {
+          if (z.text != null && !confirm("Décrire à nouveau ? Le texte actuel et vos corrections seront remplacés.")) return;
+          edits.delete(`z${z.id}`);
+          try { await post(`${url}/reading`); await refreshReading(); } catch (e) { toast(e.message, "error"); }
+        } }, z.text != null ? "Décrire à nouveau" : "Décrire"),
+        locked || z.text != null ? null : el("button", { type: "button", class: "small quiet danger", onclick: async () => {
+          try { await del(url); await refreshReading(); } catch (e) { toast(e.message, "error"); }
+        } }, "Retirer")),
+      z.error ? el("p", { class: "small warn" }, `La description a échoué : ${z.error}`) : null,
+      z.text != null ? textEditor(`z${z.id}`, z, { url: `${url}/text`, remove: url, label: `Description du ${name.toLowerCase()}, page ${z.page}`,
+        hint: "Vérifiez les valeurs et les liens entre les éléments : le modèle peut mal suivre une flèche. Ce texte s'ajoute à celui de la page.",
+        removeLabel: "Retirer ce schéma", removeAsk: "Retirer ce schéma et sa description ?", done: `${name} validé : sa description s'ajoute à la page ${z.page}.` }) : null);
   }
 
   async function startReading(pages) {
@@ -737,7 +780,8 @@ async function prepareSection(c) {
     reading = await get(`/documents/${c.id}/reading`);
     if (!list.isConnected) return;
     for (const n of pageNodes.keys()) {
-      if (JSON.stringify(before.pages[n]) !== JSON.stringify(reading.pages[n])) drawPage(n);
+      const part = (r) => JSON.stringify([r.pages[n], zonesOn(r, n)]);
+      if (part(before) !== part(reading)) drawPage(n);
     }
     drawReading();
     if (reading.active) poll(refreshReading, 3000);
@@ -752,14 +796,14 @@ async function prepareSection(c) {
       el("span", { class: "small" }, [
         unread.length ? `${plural(unread.length, "page sans texte", "pages sans texte")} à lire` : null,
         reading.active ? `${plural(reading.active, "lecture en cours ou en attente", "lectures en cours ou en attente")} du worker` : null,
-        reading.to_validate ? `${plural(reading.to_validate, "page lue à valider", "pages lues à valider")}` : null].filter(Boolean).join(" · ")),
+        reading.to_validate ? plural(reading.to_validate, "texte lu à valider", "textes lus à valider") : null].filter(Boolean).join(" · ")),
       el("span", { class: "spacer" }),
       reading.active ? el("button", { type: "button", class: "small quiet", onclick: async () => {
         try { await del(`/documents/${c.id}/reading`); await refreshReading(); } catch (e) { toast(e.message, "error"); }
       } }, "Annuler la lecture") : null,
       reading.to_validate > 1 ? el("button", { type: "button", class: "small", onclick: async () => {
         if (edits.size) return toast("Validez ou annulez d'abord vos corrections en cours.", "error");
-        if (!confirm(`Valider ${reading.to_validate} pages sans les vérifier une par une ? Une erreur de lecture donnerait une carte fausse.`)) return;
+        if (!confirm(`Valider ${reading.to_validate} textes sans les vérifier un par un ? Une erreur de lecture donnerait une carte fausse.`)) return;
         try { await post(`/documents/${c.id}/reading/validate`); await refreshReading(); } catch (e) { toast(e.message, "error"); }
       } }, "Tout valider") : null,
       unread.length ? el("button", { type: "button", class: "small primary", onclick: () => startReading(unread) },
@@ -798,11 +842,12 @@ async function prepareSection(c) {
     const end = (e) => {
       if (!start) return;
       const [x, y] = at(e);
-      const z = { page: n, mode, x0: Math.min(start[0], x), y0: Math.min(start[1], y), x1: Math.max(start[0], x), y1: Math.max(start[1], y) };
+      const z = { page: n, ...(mode === "describe" ? {} : { mode }), x0: Math.min(start[0], x), y0: Math.min(start[1], y), x1: Math.max(start[0], x), y1: Math.max(start[1], y) };
       start = null;
       temp.remove();
       if (z.x1 - z.x0 < 4 || z.y1 - z.y0 < 4) return;  // a click, not a zone
       for (const k of ["x0", "y0", "x1", "y1"]) z[k] = Math.round(z[k] * 10) / 10;
+      if (mode === "describe") { addFigure(z); return; }  // not a rule: sent at once
       rules.zones.push(z);
       drawPage(n);
       refreshBar();
@@ -825,12 +870,13 @@ async function prepareSection(c) {
     el("h2", {}, "Préparation"),
     readingPanel,
     locked ? el("div", { class: "panel small" }, `Préparation verrouillée : ${locked}.`) : el("p", { class: "small muted" },
-      "Ce que l'outil retire est surligné en rouge, les titres repérés en bleu. Excluez des pages, ou choisissez un outil puis dessinez une zone sur la page. Les règles s'appliquent au prochain découpage."),
+      "Ce que l'outil retire est surligné en rouge, les titres repérés en bleu. Excluez des pages, ou choisissez un outil puis dessinez une zone sur la page. Les règles s'appliquent au prochain découpage. Pour un schéma, une carte ou une photo utile, « Décrire un schéma » demande au modèle un texte, que vous vérifiez."),
     el("div", { class: "panel stack prep-tools" }, modeChips, range,
       el("div", { class: "row small prep-legend" },
         el("span", { class: "legend removed" }, "retiré par l'outil"), el("span", { class: "legend heading" }, "titre"),
         el("span", { class: "legend zone-exclude" }, "zone exclue"), el("span", { class: "legend zone-keep" }, "zone gardée seule"),
-        el("span", { class: "legend zone-restore" }, "zone réintégrée"))),
+        el("span", { class: "legend zone-restore" }, "zone réintégrée"),
+        el("span", { class: "legend zone-describe" }, "schéma décrit"))),
     list,
     locked ? null : bar,
   ];

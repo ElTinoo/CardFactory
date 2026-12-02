@@ -59,7 +59,7 @@ class DocumentOut(BaseModel):
     created_at: int
     chunk_count: int | None = None
     ocr_pages: int | None = None
-    texts_to_validate: int | None = None  # pages read by the model, not validated yet
+    texts_to_validate: int | None = None  # pages and figures read by the model, not validated yet
     drafts_total: int | None = None
     drafts_to_review: int | None = None
     drafts_kept: int | None = None  # accepted or edited
@@ -80,7 +80,7 @@ class ChunkOut(BaseModel):
     heading_path: str | None
     tokens: int
     text: str
-    read_pages: list[int] = []  # pages whose text was read by the vision model
+    read_pages: list[int] = []  # pages with a text or a figure read by the vision model
 
 
 class Zone(BaseModel):
@@ -275,7 +275,8 @@ def get_document(doc_id: int, conn: Conn) -> DocumentDetail:
 @protected.get("/documents/{doc_id}/chunks", tags=["documents"])
 def get_chunks(doc_id: int, conn: Conn) -> list[ChunkOut]:
     _get_or_404(conn, doc_id)
-    read = list(reading.validated_texts(conn, doc_id))
+    used = reading.validated(conn, doc_id)
+    read = sorted({*used["texts"], *used["figures"]})
     return [
         ChunkOut(
             id=c["id"],
@@ -433,7 +434,7 @@ def validate_reading(doc_id: int, request: Request, conn: Conn, clock: Now) -> d
 def save_page_text(doc_id: int, page: int, body: PageTextBody, request: Request, conn: Conn, clock: Now) -> None:
     _readable(conn, doc_id, page)
     try:
-        reading.save_text(conn, doc_id, page, body.text, body.validated, clock())
+        reading.save_text(conn, doc_id, body.text, body.validated, clock(), page=page)
     except LookupError:
         raise HTTPException(404, "cette page n'a pas été lue") from None
     request.app.state.extractor.wake()
@@ -442,7 +443,56 @@ def save_page_text(doc_id: int, page: int, body: PageTextBody, request: Request,
 @protected.delete("/documents/{doc_id}/pages/{page}/text", status_code=204, tags=["documents"])
 def delete_page_text(doc_id: int, page: int, request: Request, conn: Conn) -> None:
     _readable(conn, doc_id, page)
-    reading.delete_text(conn, doc_id, page)
+    reading.delete_text(conn, doc_id, page=page)
+    request.app.state.extractor.wake()
+
+
+class FigureZone(BaseModel):
+    page: int = Field(ge=1)
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+
+
+@protected.post("/documents/{doc_id}/zones", status_code=201, tags=["documents"])
+def add_zone(doc_id: int, body: FigureZone, conn: Conn, settings: AppSettings, clock: Now) -> dict:
+    """A figure drawn by the user (PDF points): the vision model describes it."""
+    _readable(conn, doc_id, body.page)
+    if body.x1 - body.x0 < 4 or body.y1 - body.y0 < 4:
+        raise HTTPException(422, "zone trop petite")
+    try:
+        return {"id": reading.add_zone(conn, doc_id, body.page, (body.x0, body.y0, body.x1, body.y1), settings, clock())}
+    except reading.ReadingError as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
+@protected.post("/documents/{doc_id}/zones/{zone_id}/reading", tags=["documents"])
+def describe_zone(doc_id: int, zone_id: int, conn: Conn, settings: AppSettings, clock: Now) -> dict:
+    """Describe the zone again; its text is replaced when the answer comes."""
+    _readable(conn, doc_id)
+    try:
+        return {"jobs": reading.describe_zone(conn, doc_id, zone_id, settings, clock())}
+    except LookupError:
+        raise HTTPException(404, "zone inconnue") from None
+    except reading.ReadingError as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
+@protected.put("/documents/{doc_id}/zones/{zone_id}/text", status_code=204, tags=["documents"])
+def save_zone_text(doc_id: int, zone_id: int, body: PageTextBody, request: Request, conn: Conn, clock: Now) -> None:
+    _readable(conn, doc_id)
+    try:
+        reading.save_text(conn, doc_id, body.text, body.validated, clock(), zone=zone_id)
+    except LookupError:
+        raise HTTPException(404, "cette zone n'a pas été décrite") from None
+    request.app.state.extractor.wake()
+
+
+@protected.delete("/documents/{doc_id}/zones/{zone_id}", status_code=204, tags=["documents"])
+def delete_zone(doc_id: int, zone_id: int, request: Request, conn: Conn) -> None:
+    _readable(conn, doc_id)
+    reading.delete_text(conn, doc_id, zone=zone_id)
     request.app.state.extractor.wake()
 
 

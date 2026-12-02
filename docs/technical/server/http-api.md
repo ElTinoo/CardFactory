@@ -47,11 +47,15 @@ Error bodies are `{"detail": "…"}`; many messages are in French because the UI
 | GET | `/api/documents/{id}/layout` | the preparation: `{rules, pages: [{page, width, height, excluded, needs_ocr, chunks, lines: [{x0, y0, x1, y1, text, decision, heading}]}], locked, status}` |
 | PUT | `/api/documents/{id}/preparation` | `{pages: {"3": "exclude"|"include"}, zones: [{page, mode: exclude|keep|restore, x0, y0, x1, y1}]}` (PDF points) → saved, document re-chunked; 409 while extracting, once purged or once cards exist; 422 invalid rules |
 | GET | `/api/documents/{id}/pages/{n}/image?w=` | the page as PNG (width 480, 960 or 1440), rendered in a child process and cached; 410 once the PDF is purged |
-| GET | `/api/documents/{id}/reading` | `{pages: {"3": {job: waiting/running/failed/null, error, text, validated, edited, prompt_version}}, active, to_validate, status}` ([Reading pages](reading.md)) |
+| GET | `/api/documents/{id}/reading` | `{pages: {"3": {job: waiting/running/failed/null, error, text, validated, edited, prompt_version}}, zones: [{id, page, x0, y0, x1, y1, + same fields}], active, to_validate, status}` ([Reading pages](reading.md)) |
 | POST | `/api/documents/{id}/reading` | `{pages?: [n]}` (none: every page without text) → `{jobs}`; 409 once the generation started |
 | DELETE | `/api/documents/{id}/reading` | drops the readings not finished |
 | POST | `/api/documents/{id}/reading/validate` | validates every page read |
 | PUT, DELETE | `/api/documents/{id}/pages/{n}/text` | `{text, validated}`: correct, validate; or remove the text; re-chunks when a validated text changes |
+| POST | `/api/documents/{id}/zones` | `{page, x0, y0, x1, y1}` (points) → `{id}`: a figure to describe |
+| POST | `/api/documents/{id}/zones/{zone}/reading` | describe again → `{jobs}` |
+| PUT | `/api/documents/{id}/zones/{zone}/text` | `{text, validated}` |
+| DELETE | `/api/documents/{id}/zones/{zone}` | removes the figure and its description |
 | DELETE | `/api/documents/{id}[?anki=true]` | 204; 409 while extracting. Deletes the PDF, its layout and images, chunks, card drafts and jobs. Notes already in Anki stay there, unless `anki=true`: they are first removed from the collection (sync → remove → sync); if that fails (503 not configured, 409 busy, 502 sync error), nothing is deleted |
 
 `DocumentOut`: `id, filename, title, status, error, pages, size_bytes, chunk_target_tokens, created_at,
