@@ -11,7 +11,7 @@ def fake_call(request):
     if "facts" in props:
         return raw({"facts": [{"fact": "Wave-off when fouled", "kind": "rule", "importance": 5,
                                "source_excerpt": "Carrier landings demand precise airspeed control"}]})
-    if "fact" in props["Basic"]["items"]["properties"]:
+    if "fact" in props["cards"]["items"]["anyOf"][0]["properties"]:
         return raw({"Basic": [{"Front": "Second-pass question?", "Back": "x", "fact": 1}], "Cloze": []})
     return raw({"Basic": [{"Front": f"One-pass question {i}?", "Back": "x", "importance": 4,
                            "source_excerpt": "Carrier landings demand precise airspeed control"} for i in range(2)],

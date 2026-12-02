@@ -19,12 +19,13 @@ CHUNK = g.ChunkInput(7, CHUNK_TEXT, "Recovery › Case I", 3, 4, "Carrier Ops")
 
 def test_cards_schema_from_real_fields():
     s = g.cards_schema(NOTE_TYPES, "single")
-    cloze_item = s["properties"]["Cloze"]["items"]
-    assert set(cloze_item["properties"]) == {"Text", "Back Extra", "importance", "source_excerpt"}
-    assert cloze_item["required"] == ["Text", "Back Extra", "importance", "source_excerpt"]
-    second = g.cards_schema(NOTE_TYPES, "cards")["properties"]["Basic"]["items"]
-    assert set(second["properties"]) == {"Front", "Back", "fact"}
-    assert s["required"] == ["Basic", "Cloze"]
+    assert s["required"] == ["cards"]  # one list: the model picks the type card by card
+    basic_item, cloze_item = s["properties"]["cards"]["items"]["anyOf"]
+    assert cloze_item["required"] == ["note_type", "Text", "Back Extra", "importance", "source_excerpt"]
+    assert cloze_item["properties"]["note_type"]["enum"] == ["Cloze"]
+    second = g.cards_schema(NOTE_TYPES, "cards")["properties"]["cards"]["items"]["anyOf"][0]
+    assert list(second["properties"]) == ["fact", "note_type", "Front", "Back"]  # in writing order
+    assert "anyOf" not in g.cards_schema(NOTE_TYPES[:1], "cards")["properties"]["cards"]["items"]
 
 
 def test_facts_schema():
@@ -117,6 +118,30 @@ def test_bad_cards_are_dropped_one_by_one(data, reason):
     assert out.dropped == {reason: 1}
 
 
+def test_single_list_keeps_the_models_order():
+    cards = [{"note_type": "Cloze", **cloze("Enter at {{c1::800 ft}}.")}, {"note_type": "Basic", **basic("Q1?")},
+             {"note_type": "Nope", **basic("Q2?")}, "not a card"]
+    out = outcome({"cards": cards})
+    assert [d.note_type for d in out.drafts] == ["Cloze", "Basic"] and out.dropped == {"carte invalide": 2}
+    assert outcome({"cards": []}).drafts == []
+
+
+@pytest.mark.parametrize("text,fact,dropped", [
+    ("The Sun's effect is about {{c1::46 %}} of the Moon's.", 1, True),
+    ("Tides come from the {{c1::Moon}} and the {{c2::Sun::star}}.", 1, False),  # one of the two is nowhere else
+    ("About {{c1::4}} of them.", 1, False),  # whole words only
+    ("The {{c1::effect of the Sun}} is weaker.", 1, False),  # in the question, not in the answer
+    ("Its effect is about {{c1::46 %}}.", 2, False),  # another fact
+])
+def test_cloze_repeating_an_answer_of_the_same_fact(text, fact, dropped):
+    facts = [g.Fact(i, f"fact {i}", "number", 4, "x", True) for i in (1, 2)]
+    cards = [{"fact": fact, "note_type": "Cloze", "Text": text, "Back Extra": ""},
+             {"fact": 1, "note_type": "Basic", "Front": "How strong is the effect of the Sun?", "Back": "46 % of the Moon's."}]
+    out = outcome({"cards": cards}, "cards", facts)
+    assert [d.note_type for d in out.drafts] == (["Basic"] if dropped else ["Cloze", "Basic"])
+    assert out.dropped == ({"même fait en question/réponse": 1} if dropped else {})
+
+
 def test_duplicates_are_dropped():
     out = outcome({"Basic": [basic("When is a wave-off mandatory?"), basic("When is a  WAVE-OFF mandatory?")],
                    "Cloze": [cloze("Enter at {{c1::800 ft}}."), cloze("Enter at {{c1::800 ft::altitude}}.")]})
@@ -154,7 +179,7 @@ def test_unusable_answers(answer, match):
 
 
 def test_answer_without_expected_keys():
-    with pytest.raises(InvalidResult, match="aucun type"):
+    with pytest.raises(InvalidResult, match="aucune liste"):
         outcome({"Something": []})
 
 

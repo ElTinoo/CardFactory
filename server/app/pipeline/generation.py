@@ -117,24 +117,65 @@ _IMPORTANCE = {"type": "integer", "minimum": 1, "maximum": 5}
 
 
 def _card_item(nt: NoteType, stage: str) -> dict:
-    props: dict[str, Any] = {f: {"type": "string"} for f in nt.fields}
+    # In writing order: which fact, then which type, then the fields.
+    props: dict[str, Any] = {} if stage == "single" else {"fact": {"type": "integer", "minimum": 1}}
+    props["note_type"] = {"type": "string", "enum": [nt.name]}
+    props.update({f: {"type": "string"} for f in nt.fields})
     if stage == "single":
         props["importance"] = _IMPORTANCE
         props["source_excerpt"] = {"type": "string"}
-        extra = ["importance", "source_excerpt"]
-    else:
-        props["fact"] = {"type": "integer", "minimum": 1}
-        extra = ["fact"]
-    return {"type": "object", "properties": props, "required": [*nt.fields, *extra]}
+    return {"type": "object", "properties": props, "required": list(props)}
 
 
 def cards_schema(note_types: list[NoteType], stage: str) -> dict:
-    """One array per note type, built from the note type's real fields."""
+    """One list of cards, each of one of the note types, with that type's real fields.
+
+    Not one list per note type: the model then goes over the facts again for the second list, and writes
+    the same fact as a question/answer and as a cloze (measured: docs/design.md §7)."""
+    items = [_card_item(nt, stage) for nt in note_types]
     return {
         "type": "object",
-        "properties": {nt.name: {"type": "array", "items": _card_item(nt, stage)} for nt in note_types},
-        "required": [nt.name for nt in note_types],
+        "properties": {"cards": {"type": "array", "items": items[0] if len(items) == 1 else {"anyOf": items}}},
+        "required": ["cards"],
     }
+
+
+def _cards_by_type(data: dict, note_types: list[NoteType]) -> list[tuple[NoteType | None, Any]]:
+    """(note type, card) in the model's order. Answers to requests made before the single list
+    ({"Basic": […], "Cloze": […]}) are still understood."""
+    by_name = {nt.name: nt for nt in note_types}
+    if isinstance(data.get("cards"), list):
+        return [(by_name.get(c.get("note_type")) if isinstance(c, dict) else None, c) for c in data["cards"]]
+    if not any(isinstance(data.get(name), list) for name in by_name):
+        raise InvalidResult("aucune liste de cartes dans la réponse")
+    return [(nt, c) for nt in note_types for c in (data.get(nt.name) if isinstance(data.get(nt.name), list) else [])]
+
+
+def _words(text: str) -> str:
+    return f" {' '.join(re.findall(r'\w+', _norm(text)))} "
+
+
+def _drop_repeated_clozes(outcome: "CardsOutcome", note_types: list[NoteType]) -> None:
+    """A cloze hiding only what a question/answer card of the same fact already has as its answer is a duplicate.
+    The answer only: a question often names the subject another card asks about."""
+    cloze = {nt.name: nt for nt in note_types if nt.kind == "cloze"}
+    answers = collections.defaultdict(list)
+    for d in outcome.drafts:
+        if d.note_type not in cloze:
+            answers[d.fact or _norm(d.source_excerpt)].append(_words(" ".join(list(d.fields.values())[1:])))
+
+    def repeated(d: Draft) -> bool:
+        if d.note_type not in cloze:
+            return False
+        text = d.fields[cloze[d.note_type].fields[0]]
+        hidden = [_words(t.split("::")[0]) for _, t in CLOZE_DELETION.findall(text)]
+        return all(h.strip() for h in hidden) and any(
+            all(h in answer for h in hidden) for answer in answers[d.fact or _norm(d.source_excerpt)])
+
+    kept = [d for d in outcome.drafts if not repeated(d)]
+    if len(kept) < len(outcome.drafts):
+        outcome.dropped["même fait en question/réponse"] += len(outcome.drafts) - len(kept)
+        outcome.drafts = kept
 
 
 def facts_schema() -> dict:
@@ -384,48 +425,43 @@ def validate_cards(
     note_types: list[NoteType],
     facts: list[Fact] | None = None,
 ) -> CardsOutcome:
-    if not any(nt.name in data for nt in note_types):
-        raise InvalidResult("aucun type de note attendu dans la réponse")
+    cards = _cards_by_type(data, note_types)
     by_index = {f.index: f for f in facts or []}
     outcome = CardsOutcome([])
     seen = set()
-    for nt in note_types:
-        items = data.get(nt.name, [])
-        if not isinstance(items, list):
-            outcome.dropped["liste invalide"] += 1
+    for nt, item in cards:
+        if nt is None or not isinstance(item, dict):
+            outcome.dropped["carte invalide"] += 1
             continue
-        for item in items:
-            if not isinstance(item, dict):
-                outcome.dropped["carte invalide"] += 1
+        fields, reason = check_fields(nt, item)
+        if reason:
+            outcome.dropped[reason] += 1
+            continue
+        fact_index = None
+        if stage == "cards":
+            fact = by_index.get(item.get("fact")) if isinstance(item.get("fact"), int) else None
+            if fact is None:
+                outcome.dropped["fait inconnu"] += 1
                 continue
-            fields, reason = check_fields(nt, item)
-            if reason:
-                outcome.dropped[reason] += 1
+            importance, excerpt, found, fact_index = fact.importance, fact.source_excerpt, fact.excerpt_found, fact.index
+        else:
+            importance = item.get("importance")
+            if not _is_importance(importance):
+                outcome.dropped["importance invalide"] += 1
                 continue
-            fact_index = None
-            if stage == "cards":
-                fact = by_index.get(item.get("fact")) if isinstance(item.get("fact"), int) else None
-                if fact is None:
-                    outcome.dropped["fait inconnu"] += 1
-                    continue
-                importance, excerpt, found, fact_index = fact.importance, fact.source_excerpt, fact.excerpt_found, fact.index
-            else:
-                importance = item.get("importance")
-                if not _is_importance(importance):
-                    outcome.dropped["importance invalide"] += 1
-                    continue
-                if importance < spec.min_importance:
-                    outcome.dropped["importance sous le seuil"] += 1
-                    continue
-                excerpt = item.get("source_excerpt") if isinstance(item.get("source_excerpt"), str) else ""
-                excerpt = excerpt.strip()
-                found = excerpt_found(excerpt, chunk_text)
-            key = _norm(re.sub(r"\{\{c\d+::(.*?)(::.*?)?\}\}", r"\1", fields[nt.fields[0]]))
-            if key in seen:
-                outcome.dropped["doublon"] += 1
+            if importance < spec.min_importance:
+                outcome.dropped["importance sous le seuil"] += 1
                 continue
-            seen.add(key)
-            outcome.drafts.append(Draft(nt.name, fields, importance, excerpt, found, fact_index))
+            excerpt = item.get("source_excerpt") if isinstance(item.get("source_excerpt"), str) else ""
+            excerpt = excerpt.strip()
+            found = excerpt_found(excerpt, chunk_text)
+        key = _norm(re.sub(r"\{\{c\d+::(.*?)(::.*?)?\}\}", r"\1", fields[nt.fields[0]]))
+        if key in seen:
+            outcome.dropped["doublon"] += 1
+            continue
+        seen.add(key)
+        outcome.drafts.append(Draft(nt.name, fields, importance, excerpt, found, fact_index))
+    _drop_repeated_clozes(outcome, note_types)
     if len(outcome.drafts) > spec.max_cards_per_chunk:
         ranked = sorted(outcome.drafts, key=lambda d: -d.importance)  # stable: keeps the model's order
         extra = len(outcome.drafts) - spec.max_cards_per_chunk

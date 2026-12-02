@@ -51,7 +51,8 @@ cards. `tests/test_prompts.py` checks the files reproduce the former in-code pro
 - **User prompt** (`user_prompt`): `Document`, `Section` (heading path), `Pages`, the numbered facts for `cards`,
   and the chunk last in `<passage>…</passage>`.
 - **Schema**: `facts_schema()` (`facts[{fact, kind ∈ FACT_KINDS, importance 1–5, source_excerpt}]`) or
-  `cards_schema(note_types, stage)`: one array per note type, items with the note type's **real field names**, plus
+  `cards_schema(note_types, stage)`: one list `cards`, each item one of the note types (`anyOf`,
+  `note_type`) with that type's **real field names**, plus
   `importance` and `source_excerpt` (`single`) or `fact` (index, `cards`).
 - **`num_ctx`** (`compute_num_ctx`): `prompt_chars / 3 × 1.1 + max_output + 512`, rounded up to a multiple of 4096,
   at least 8192, at most `GENERATION_MAX_CTX`; a prompt that alone exceeds the max → `GenerationError`.
@@ -71,7 +72,8 @@ cards. `tests/test_prompts.py` checks the files reproduce the former in-code pro
    then `refresh_document_status`.
 
 ### Card validation (`validate_cards`, `check_fields`)
-None of the profile's note types in the answer → `InvalidResult`. Otherwise each card is checked alone and a bad one
+No `cards` list in the answer → `InvalidResult` (the former shape, one list per note type, is still accepted for jobs
+created before it changed). Otherwise each card is checked alone and a bad one
 is **dropped with a counted reason** (French labels, shown in the UI):
 
 | Reason | Rule |
@@ -84,6 +86,8 @@ is **dropped with a counted reason** (French labels, shown in the UI):
 | `fait inconnu` | `cards` stage: `fact` must be the index of a kept fact (importance and excerpt come from it) |
 | `importance invalide`, `importance sous le seuil` | `single` stage |
 | `doublon` | same first field after normalization (Cloze markers removed) |
+| `même fait en question/réponse` | `_drop_repeated_clozes`: a cloze whose hidden texts are all in the **answer** of one question/answer card of the same fact (`single`: same excerpt) |
+| `carte invalide` | not an object, or an unknown `note_type` |
 | `au-delà du maximum` | over `max_cards_per_chunk`: the most important are kept (stable sort) |
 
 ### `excerpt_found(excerpt, chunk_text)`

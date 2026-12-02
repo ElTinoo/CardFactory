@@ -10,6 +10,8 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
   contain `{document}`, e.g. `Courses::{document}`, for one sub-deck per document.
 
 ### Fixed
+- **The same fact written twice, as a question and as a cloze**: the model now writes a single list of cards, choosing the
+  type card by card, and a cloze repeating the answer of a question on the same fact is dropped.
 - Sending cards to a filtered deck is refused: Anki silently put them in "Default".
 
 ## [0.2.0] — 2026-12-02

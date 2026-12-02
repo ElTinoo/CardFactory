@@ -71,7 +71,7 @@ def stage_of(job):
     props = job["request"]["body"]["format"]["properties"]
     if "facts" in props:
         return "facts"
-    return "cards" if "fact" in props["Basic"]["items"]["properties"] else "single"
+    return "cards" if "fact" in props["cards"]["items"]["anyOf"][0]["properties"] else "single"
 
 
 def run_worker(client, answer_for):

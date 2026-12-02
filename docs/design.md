@@ -177,10 +177,16 @@ Card type rules (v0.3): definition or list → Cloze; term ↔ meaning → Basic
 - **Two strategies**, chosen per profile, **both with thinking** (quality matters more than speed):
   - `single`: one pass that selects and writes;
   - `two_pass`: a "facts" pass (thinking, temperature 0.2: self-contained facts with importance, kind and excerpt), then a "cards" pass (no thinking) for facts with importance ≥ `min_importance`, with the passage for context. The "cards" job is created by the "facts" job's hook, in the same transaction.
-- **Output schema**: one array per note type (`{"Basic": [...], "Cloze": [...]}`), built from the real fields. Tested with Ollama, including thinking + schema.
+- **Output schema**: a single list, `{"cards": [{"fact", "note_type", …fields}]}`, where each card is one of the note types (`anyOf`), built from the real fields. Until 2026-12-02 it was one array per note type: to fill the second array, the model went over the facts again and wrote the same fact as both Basic and Cloze, despite the prompt. A Cloze hiding only what the answer of a Basic of the same fact says is also dropped. Measured on the same facts (three documents, Qwen 27B):
+
+| Same facts, 2 runs per chunk | Facts with both a Basic and a Cloze | Cards | Facts without a card |
+|---|---|---|---|
+| First measure, schema alone (102 facts): two arrays → one list | 7 → 3 | 199 → 187 | 7 → 3 |
+| Second measure, schema and rule (106 facts): two arrays → one list | 3 → 0 | 195 → 167 | 10 → 9 |
+
 - **Prompt**: instructions in English (the output language comes from the profile), fixed part first and passage last. It forbids making the same fact as both Basic and Cloze, which the model did without the rule. `PROMPT_VERSION` is stored with each job.
 - **Context**: computed `num_ctx` (estimated prompt × 1.1 + max output + 512, multiple of 4 096, between 8 192 and `GENERATION_MAX_CTX`). With thinking, the max output is 8 192 tokens, since the reasoning is part of it.
-- **Validation** in the `queue.complete()` transaction (a hook per job kind): an unusable response (invalid JSON, truncated, no expected key) counts as a failed attempt; a faulty card is dropped on its own (empty first field, Cloze without a valid deletion, Cloze syntax in a Basic, field too long, importance out of range or below the threshold, duplicate, beyond the maximum), and the tally goes to `jobs.error`.
+- **Validation** in the `queue.complete()` transaction (a hook per job kind): an unusable response (invalid JSON, truncated, no expected key) counts as a failed attempt; a faulty card is dropped on its own (empty first field, Cloze without a valid deletion, Cloze syntax in a Basic, field too long, importance out of range or below the threshold, duplicate, a Cloze repeating a Basic of the same fact, beyond the maximum), and the tally goes to `jobs.error`.
 - **`excerpt_found`**: is the quoted excerpt in the chunk? Compared after normalization, or found at 85 % in a window of the text; a quote with cuts ("A […] B") needs every piece found. A paraphrase is flagged: it hints at a hallucination and is shown during review.
 - **Statuses**: `chunked` → `generating` → `in_review` once no job of the document is pending. `retry-failed` restarts the chunks whose last job failed.
 - **Blind comparison** (`python -m app.cli eval-run`, then `eval-score`): N chunks spread over each PDF of `eval/local/`, both strategies on each, a local HTML page that shows sets A and B without saying which is which. The reviewer rates each card (keep, needs editing, reject) and a preference per chunk. The main criterion is the number of kept cards per chunk. Results never leave the machine.
