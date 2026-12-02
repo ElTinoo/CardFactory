@@ -6,7 +6,7 @@
 name: cardfactory
 
 x-common: &common
-  image: cardfactory:${CARDFACTORY_IMAGE_TAG:-0.1.0}
+  image: cardfactory:${CARDFACTORY_IMAGE_TAG:-0.2.0}
   # Owner of ${CARDFACTORY_DATA} on the host (id -u / id -g).
   user: "${APP_UID:-1000}:${APP_GID:-1000}"
   read_only: true

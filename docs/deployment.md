@@ -20,7 +20,7 @@ Two ways to get the cards into Anki, to choose now (you can change later):
 ```sh
 git clone https://github.com/ElTinoo/CardFactory.git /opt/cardfactory
 cd /opt/cardfactory
-git checkout v0.1.0
+git checkout v0.2.0
 cp .env.example .env && chmod 600 .env
 ```
 
@@ -130,9 +130,13 @@ If your server uses an internal certificate authority, set `CA_BUNDLE`.
 cd /opt/cardfactory
 deploy/backup.sh
 git fetch --tags && git checkout vX.Y.Z
+$EDITOR .env                                # CARDFACTORY_IMAGE_TAG=X.Y.Z; compare with .env.example for new settings
 grep '^anki==' deploy/requirements.lock     # Anki version changed? check your clients' compatibility first
 GIT_REVISION=$(git rev-parse --short HEAD) docker compose build --no-cache
 docker compose up -d
 docker compose exec app python -m app.cli selfcheck
 ```
+Read the version's notes in `CHANGELOG.md` first. On the GPU machine, update the worker too:
+`~/.local/share/cardfactory-worker/venv/bin/pip install --upgrade ./worker`, then `systemctl --user restart cardfactory-worker`.
+
 Migrations run at startup. There is no automatic rollback: restore the backup and check out the previous tag.

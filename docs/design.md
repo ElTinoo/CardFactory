@@ -359,7 +359,7 @@ License: **AGPL-3.0**, the same as Anki, whose library is used.
 7. Insertion through the `anki` library, then sync to the `sync` service
 8. Container image and Compose stack, nightly backup, restore procedure (rehearsed with Podman)
 
-**v0.2.0, usable by others** (in progress)
+**v0.2.0, usable by others** — *done*
 - Continuous integration (tests, including the sync server and the browser, and the image)
 - GPU check for NVIDIA (`nvidia-smi`) and automatic choice of the vendor — *done*
 - Settings page: runtime settings from the UI, worker settings from the server — *done*

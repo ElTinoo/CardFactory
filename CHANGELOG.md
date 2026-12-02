@@ -4,6 +4,14 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-12-02
+
+Usable by others: scans, photos and figures, a new interface with settings, profiles and a laboratory, NVIDIA cards,
+and `.apkg` files for those who do not want a sync server.
+
+**Upgrading from 0.1.0**: back up, set `CARDFACTORY_IMAGE_TAG=0.2.0` in `.env`, rebuild, and reinstall the worker
+(`docs/deployment.md`, "Updates"). The database is migrated at the first start; going back needs the backup.
+
 ### Fixed
 - **Anki: the app trusted a collection it had created itself.** With an empty sync server and an empty Anki profile,
   Anki sees nothing to sync; the app then generated cards for its own default note types (English "Basic") instead
