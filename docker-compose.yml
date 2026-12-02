@@ -34,6 +34,8 @@ services:
       - ${CARDFACTORY_DATA:-./data}/app:/data/app
       - ${CARDFACTORY_DATA:-./data}/files:/data/files
       - ${CARDFACTORY_DATA:-./data}/tmp:/data/tmp
+      # Base prompt versions, editable without rebuilding the image (read at each generation).
+      - ${CARDFACTORY_PROMPTS:-./prompts}:/app/prompts:ro
     ports:
       - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8000}:8000"
     networks: [default, internal]

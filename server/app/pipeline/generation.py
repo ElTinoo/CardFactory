@@ -15,6 +15,7 @@ by the profile. Fixed parts come first and the passage last, for the prompt cach
 
 import collections
 import json
+import os
 import re
 import sqlite3
 import time
@@ -160,7 +161,8 @@ def facts_schema() -> dict:
 # --- prompts --------------------------------------------------------------------------------
 
 # The wording of the prompts lives in prompts/<version>/*.md (app/prompts.py): the profile only fills them.
-PROMPTS_DIR = Path(__file__).resolve().parents[3] / "prompts"
+# PROMPTS_DIR (environment) points elsewhere; docker-compose.yml mounts ./prompts so edits need no rebuild.
+PROMPTS_DIR = Path(os.environ.get("PROMPTS_DIR") or Path(__file__).resolve().parents[3] / "prompts")
 
 
 def prompt_set(version: str | None = None) -> prompts.PromptSet:

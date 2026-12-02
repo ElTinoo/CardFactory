@@ -405,7 +405,13 @@ def delete_trial(conn: sqlite3.Connection, trial_id: int) -> None:
 
 
 def scores(variants: list[dict], out_items: list[dict]) -> list[dict]:
-    """Per variant: kept cards per item (main criterion), ratings, preferences, validation drops, excerpts, form."""
+    """Per variant: kept cards per item (main criterion), ratings, preferences, validation drops, excerpts, form.
+
+    Ratings and preferences only count the items reviewed (a rating or a preference) for which every variant
+    has a result: an item skipped, or failed for one variant, must not weigh on the comparison."""
+    reviewed = {it["id"] for it in out_items
+                if all(o["cards"] is not None for o in it["outputs"])
+                and (it["preference"] or any(r for o in it["outputs"] for r in o["ratings"]))}
     out = []
     for v, variant in enumerate(variants):
         rated, cards, dropped = collections.Counter(), [], 0
@@ -417,17 +423,20 @@ def scores(variants: list[dict], out_items: list[dict]) -> list[dict]:
             n_items += 1
             cards += o["cards"]
             dropped += sum(o["dropped"].values())
+            if it["id"] not in reviewed:
+                continue
             rated.update(r for r in o["ratings"] if r)
             if it["preference"] == "tie":
                 ties += 1
             elif it["preference"] == str(v):
                 prefs += 1
-        n = max(1, n_items)
+        n, n_rev = max(1, n_items), len(reviewed)
         total_rated = sum(rated.values())
         out.append({
             "variant": v, "label": variant["label"], "prompt_version": variant.get("prompt_version"),
-            "items": n_items, "cards": len(cards), "cards_per_item": round(len(cards) / n, 1),
-            "keep_per_item": round(rated["keep"] / n, 2), "useful_per_item": round((rated["keep"] + rated["edit"]) / n, 2),
+            "items": n_items, "reviewed": n_rev, "cards": len(cards), "cards_per_item": round(len(cards) / n, 1),
+            "keep_per_item": round(rated["keep"] / n_rev, 2) if n_rev else None,
+            "useful_per_item": round((rated["keep"] + rated["edit"]) / n_rev, 2) if n_rev else None,
             "rated": {r: rated[r] for r in RATINGS},
             "share": {r: round(rated[r] / total_rated, 2) if total_rated else None for r in RATINGS},
             "preferred": prefs, "ties": ties, "dropped": dropped,

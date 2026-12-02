@@ -16,9 +16,6 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 - **Worker**: no more 30 s pause between jobs when the GPU still looks busy from the previous answer.
 
 ### Added
-- **Laboratory**: profile drafts, test sets (random or hand-picked chunks, text copied), trials of one variant or
-  A/B blind through the worker (cards never reach documents or Anki), rating in the UI, scores when the blind is
-  lifted, adoption of the winning draft.
 - **Laboratory**: named test sets (random draw or manual pick), profile drafts (prompt version included), trials of
   one variant or two compared blind, rating card by card with preferences, scores when the blind is lifted, and
   adoption of a draft. Trial cards never reach documents or Anki.

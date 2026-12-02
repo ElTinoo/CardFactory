@@ -31,8 +31,8 @@ last job failed. Deleting a trial drops its pending jobs (a late answer then get
 ## Blind rating and scores
 `get_trial` returns items with their outputs **in the shown order**; while two variants are not revealed, variant
 labels are withheld (`variants: null`, columns named "Jeu 1" / "Jeu 2"). `rate`, `prefer` are saved as the user goes.
-`reveal` lifts the blind; `scores()` gives per variant: kept cards per item (main criterion; unrated items count as
-zero), kept-or-edit per item, cards per item, ratings, preferences and ties, validation drops, excerpts found, and
+`reveal` lifts the blind; `scores()` gives per variant: kept cards per item (main criterion; only over the items reviewed and generated for every
+variant), kept-or-edit per item, cards per item, ratings, preferences and ties, validation drops, excerpts found, and
 `evaluation.form_metrics` (preambles, double questions, list answers…). A single-variant trial shows scores at once.
 `adopt_draft` copies a draft into its profile (which becomes personal).
 
@@ -52,5 +52,6 @@ Garder / À retoucher / Rejeter on each card, the preference and a note; "Lever 
 "Adopter" for draft variants.
 
 ## Trying a base prompt change
+The folder is mounted from the host (`CARDFACTORY_PROMPTS`, `./prompts`), so no rebuild is needed.
 Copy `prompts/<version>/` under a new name, edit the `.md` files, create a draft that uses this version, and compare
 it with the profile on a test set.

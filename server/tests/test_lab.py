@@ -127,3 +127,21 @@ def test_trial_refusals(app_client):
     assert r.status_code == 404
     r = app_client.post("/api/lab/trials", json={"name": "X", "test_set_id": s["id"], "variants": [{"kind": "draft", "id": 999}]})
     assert r.status_code == 404
+
+
+def test_scores_ignore_items_that_were_not_reviewed_or_failed():
+    from app import lab
+
+    card = {"fields": {"Front": "Q?", "Back": "a"}, "excerpt_found": True}
+
+    def item(i, pref, ratings, second=True):
+        return {"id": i, "preference": pref, "outputs": [
+            {"variant": 0, "cards": [card], "dropped": {}, "ratings": [ratings[0]]},
+            {"variant": 1, "cards": [card] if second else None, "dropped": {}, "ratings": [ratings[1]] if second else []}]}
+
+    items = [item(1, "0", ("keep", "reject")), item(2, None, (None, None)),  # never looked at
+             item(3, None, ("keep", None), second=False)]  # variant 1 failed
+    a, b = lab.scores([{"label": "A"}, {"label": "B"}], items)
+    assert (a["reviewed"], a["keep_per_item"], b["keep_per_item"]) == (1, 1.0, 0.0)
+    assert (a["items"], b["items"], a["preferred"]) == (3, 2, 1)
+    assert lab.scores([{"label": "A"}, {"label": "B"}], [item(1, None, (None, None))])[0]["keep_per_item"] is None

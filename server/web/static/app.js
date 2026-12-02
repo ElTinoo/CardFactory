@@ -1415,8 +1415,8 @@ function trialItem(t, it, index) {
 function scoresPanel(t) {
   const pct = (x) => (x === null || x === undefined ? "—" : `${Math.round(x * 100)} %`);
   const rows = [
-    ["Cartes gardées par morceau", (s) => s.keep_per_item],
-    ["Gardées ou à retoucher par morceau", (s) => s.useful_per_item],
+    ["Cartes gardées par morceau", (s) => s.keep_per_item ?? "—"],
+    ["Gardées ou à retoucher par morceau", (s) => s.useful_per_item ?? "—"],
     ["Cartes produites par morceau", (s) => s.cards_per_item],
     ["Garder / retoucher / rejeter", (s) => `${s.rated.keep} / ${s.rated.edit} / ${s.rated.reject}`],
     ["Morceaux préférés (égalités)", (s) => `${s.preferred} (${s.ties})`],
@@ -1434,7 +1434,7 @@ function scoresPanel(t) {
     el("div", { class: "table-wrap" }, el("table", { class: "scores" },
       el("thead", {}, el("tr", {}, el("th", {}, ""), t.scores.map((s) => el("th", { scope: "col" }, s.label)))),
       el("tbody", {}, rows.map(([label, f]) => el("tr", {}, el("th", { scope: "row" }, label), t.scores.map((s) => el("td", {}, String(f(s))))))))),
-    el("p", { class: "tiny muted" }, "Critère principal : les cartes gardées par morceau. Les morceaux non notés comptent pour zéro carte gardée."),
+    el("p", { class: "tiny muted" }, `Critère principal : les cartes gardées par morceau. Calculé sur ${t.scores[0].reviewed} morceau(x) noté(s) sur ${t.items.length} ; les autres ne comptent pas.`),
     el("div", { class: "row" }, adopt));
 }
 

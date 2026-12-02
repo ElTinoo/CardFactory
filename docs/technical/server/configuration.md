@@ -25,6 +25,7 @@ The container values are in [`.env.example`](../../../.env.example).
 | `APP_COLLECTION_DIR` | `data/app/collection` | [collection copy](anki-bridge.md) (`collection.anki2`) |
 | `FILES_DIR` | `data/files` | uploaded PDFs, `<sha256>.pdf`; uploads in progress in `.incoming/` |
 | `SYNC_BASE` | `data/sync` | read by `backup` and `selfcheck --role sync` (the `sync` service has its own `SYNC_BASE`) |
+| `PROMPTS_DIR` | `<repo>/prompts` | base prompt versions ([Generation](generation.md)); in Compose, the host folder `CARDFACTORY_PROMPTS` |
 | `PROFILES_DIR` | `<repo>/profiles` | [profiles](profiles.md) loaded at startup |
 | `APP_DB_JOURNAL_MODE` | `WAL` | `WAL` or `DELETE` (use `DELETE` on network or virtualized filesystems) |
 
