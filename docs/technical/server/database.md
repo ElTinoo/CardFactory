@@ -42,6 +42,7 @@ generation start.
 | 12 | `0012_lab.sql` | `profile_drafts`, `test_sets`, `test_set_items`, `trials`, `trial_outputs`, `trial_ratings`, `trial_prefs`; index on jobs' trial |
 | 13 | `0013_reading.sql` | `page_texts`; `jobs.document_id`, `jobs.page_no`; `documents.title_custom` |
 | 14 | `0014_zones.sql` | `page_zones`; `jobs.zone_id` |
+| 15 | `0015_apkg.sql` | `card_drafts.exported_at` |
 | 11 | `0011_profile_origin.sql` | `profiles.origin` (`file` or `ui`), `profiles.updated_at` |
 | 10 | `0010_preparation.sql` | `documents.prep_rules_json`; `document_pages` rebuilt to accept `excluded = 'user'` |
 
@@ -66,7 +67,7 @@ erDiagram
 | `page_zones` | `document_id`, `page_no`, `x0`…`y1` (points), `text` (NULL until described), `validated`, `edited` | figures described by the model |
 | `chunks` | UNIQUE (`document_id`, `idx`), `page_start`, `page_end`, `heading_path`, `text` | rewritten at each extraction |
 | `jobs` | `kind` (`generate`/`ocr`/`embed`), `model`, `payload_json` (an `LLMRequest`), `status`, `lease_until`, `attempts`, `result_json`, `error`, `chunk_id`, `context_json`, `document_id`, `page_no` and `zone_id` (`ocr`) | `CHECK ((status='leased') = (lease_until IS NOT NULL))` |
-| `card_drafts` | `note_type`, `fields_json`, `original_fields_json`, `tags`, `source_excerpt`, `importance`, `excerpt_found`, `status`, `anki_guid` UNIQUE, `anki_state`, `anki_note_id`, `reviewed_at` | `fields_json` is plain text; HTML only at export |
+| `card_drafts` | `note_type`, `fields_json`, `original_fields_json`, `tags`, `source_excerpt`, `importance`, `excerpt_found`, `status`, `anki_guid` UNIQUE, `anki_state`, `anki_note_id`, `reviewed_at`, `exported_at` | `fields_json` is plain text; HTML only at export |
 | `profiles` | `name` UNIQUE, `settings_json` (full `ProfileSpec`) | `deck`, `allowed_note_types`, `prompt_template`, `examples_json` are denormalized copies |
 | `sessions` | `token_hash` PK (SHA-256), `created_at`, `last_seen`, `expires_at`, `user_agent` | |
 | `worker_status` | `worker_id` PK, `last_seen`, `version`, `gpu_free`, `models_json`, `gpu_vendor`, `gpu_card`, `gpu_reason` | upserted by heartbeats |

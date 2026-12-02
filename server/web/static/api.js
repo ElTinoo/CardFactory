@@ -48,6 +48,26 @@ export const post = (path, body = {}) => api("POST", path, body);
 export const patch = (path, body) => api("PATCH", path, body);
 export const del = (path) => api("DELETE", path);
 
+/** POST answering a file: saved by the browser under the name the server gives. Returns the response headers. */
+export async function download(path) {
+  let response;
+  try { response = await fetch(`/api${path}`, { method: "POST", credentials: "same-origin" }); }
+  catch (e) { setOffline(true); throw new ApiError(0, "Serveur injoignable"); }
+  if (response.status === 401) { location.href = "/login"; throw new ApiError(401, "Session expirée"); }
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new ApiError(response.status, (data && data.detail) || `Erreur ${response.status}`);
+  }
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(await response.blob());
+  link.download = (/filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") || "") || [])[1] || "cartes.apkg";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  return response.headers;
+}
+
 /** Upload with progress (fetch cannot report upload progress): a PDF, or an array of images (one document). */
 export function upload(file, onProgress) {
   return new Promise((resolve, reject) => {

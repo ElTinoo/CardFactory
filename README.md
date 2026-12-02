@@ -29,7 +29,8 @@ GPU machine: worker ─▶ Ollama (e.g. qwen3.8, 27B)
 - The GPU machine may be off most of the time: jobs wait in the queue.
 
 Requirements: a server with Docker (~150 MB of RAM), a GPU machine able to run the model (developed with a 24 GB AMD card),
-and Anki clients able to use a self-hosted sync server (Anki Desktop, AnkiDroid, AnkiMobile).
+and Anki: either clients using the self-hosted sync server (Anki Desktop, AnkiDroid, AnkiMobile), or any Anki
+importing the `.apkg` files the app produces, without a sync server.
 
 ## Documentation
 

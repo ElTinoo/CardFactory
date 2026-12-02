@@ -4,10 +4,10 @@ import sqlite3
 from dataclasses import asdict
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import Depends, HTTPException, Request, Response
 from starlette.concurrency import run_in_threadpool
 
-from app import anki_export, documents
+from app import anki_export, anki_package, documents, profiles
 from app.anki_bridge import AnkiError, Busy
 from app.api import protected
 from app.deps import Clock, db_conn, get_clock
@@ -64,3 +64,19 @@ async def send_to_anki(doc_id: int, request: Request, conn: Conn, clock: Now) ->
     except AnkiError as exc:
         raise HTTPException(502, str(exc)) from None
     return {**asdict(result), "status": documents.get(conn, doc_id)["status"]}
+
+
+@protected.post("/documents/{doc_id}/apkg", tags=["anki"])
+def export_apkg(doc_id: int, conn: Conn, clock: Now) -> Response:
+    """Every kept card of the document as a file to import into Anki; marks them as exported."""
+    doc = documents.get(conn, doc_id)
+    if doc is None:
+        raise HTTPException(404, "document not found")
+    try:
+        data, count = anki_package.build(conn, doc_id, clock())
+    except anki_package.NothingToExport as exc:
+        raise HTTPException(409, str(exc)) from None
+    name = profiles.slug(doc["title"] or doc["filename"]).encode("ascii", "ignore").decode() or "cartes"
+    return Response(data, media_type="application/octet-stream", headers={
+        "Content-Disposition": f'attachment; filename="{name}.apkg"', "X-Card-Count": str(count),
+        "Cache-Control": "no-store"})

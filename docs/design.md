@@ -82,7 +82,7 @@ jobs           id, kind (generate | ocr | embed), model, payload_json,
                document_id, page_no, zone_id (ocr jobs)
 card_drafts    id, chunk_id, job_id, note_type, fields_json, original_fields_json, tags, source_excerpt,
                importance, status (to_review | accepted | edited | rejected),
-               anki_guid, anki_state (none | added_local | synced), reviewed_at, excerpt_found
+               anki_guid, anki_state (none | added_local | synced), reviewed_at, excerpt_found, exported_at
 profiles       id, name, deck, allowed_note_types, prompt_template, examples_json, settings_json
 worker_status  worker_id, last_seen, version, gpu_free, models_json
 app_meta       key, value   (instance_id)
@@ -254,7 +254,8 @@ Card type rules (v0.3): definition or list → Cloze; term ↔ meaning → Basic
 - Sequence: sync → add validated notes → sync. **A lock** guarantees a single operation on the collection at a time.
 - **Deterministic `guid`**, computed from `card_drafts.id`: re-adding carries no risk of duplicates.
 - Full sync required → **always download** from the server, never upload. Then re-add the missing `added_local` notes.
-- The app **never creates or modifies** a note type. It reads the existing ones.
+- The app **never creates or modifies** a note type of the user's collection. It reads the existing ones.
+- **`.apkg` export** (2026-12-02): without a sync server, cards are generated for Basic and Cloze, and the kept cards of a document are downloaded as a file. It always holds **all** of them, since importing again adds no duplicate. It carries two note types of our own, "CardFactory Basic" and "CardFactory Cloze", whose ids are fixed, fields and templates included (otherwise Anki creates "CardFactory Basic+" at the second import). Each note is dated from its review, so the latest edit wins. The app cannot know whether the file was imported: the document is "exported", not `in_anki`, and its PDF is not purged. See `docs/technical/server/anki-package.md`.
 - Traceability: a `src::<doc>` tag and a source field when the note type has one.
 
 **Implementation (`server/app/anki_bridge/`)** — `anki` 26.09.4 pinned (pip spells it `26.9.4`), the same version as the `sync` service:
@@ -363,7 +364,7 @@ License: **AGPL-3.0**, the same as Anki, whose library is used.
 - GPU check for NVIDIA (`nvidia-smi`) and automatic choice of the vendor — *done*
 - Settings page: runtime settings from the UI, worker settings from the server — *done*
 - A new UI: clearer organization (Documents, À relire, Paramètres; document tabs; one main action per stage) and look
-- **`.apkg` export**: usable without a self-hosted sync server (AnkiWeb users import the file)
+- **`.apkg` export**: usable without a self-hosted sync server (AnkiWeb users import the file) — *done*
 
 **Later, not scheduled**: a published image (GHCR), UI translation (English), and **other engines**: OpenAI-compatible
 engines (llama.cpp, vLLM, LM Studio, and commercial APIs reached with a token), a native Anthropic adapter (official

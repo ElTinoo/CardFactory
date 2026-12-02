@@ -34,6 +34,11 @@ Fill in `.env` (never commit it, never paste its values anywhere):
   ```
   Paste it **in single quotes** (`APP_PASSWORD_HASH='scrypt$…'`): Compose would interpolate the `$` signs.
 
+### Without the Anki sync server
+The sync server is optional. Leave `SYNC_USER1`, `ANKI_SYNC_USERNAME` and `ANKI_SYNC_PASSWORD` empty, and start only
+the app: `docker compose up -d --no-deps app`. Cards are then generated for Basic and Cloze, and each document offers
+"Télécharger pour Anki (.apkg)": open the file with Anki (2.1.50 or later), which can keep syncing with AnkiWeb.
+
 ### Check and start
 ```sh
 docker compose run --rm --no-deps app python -m app.cli selfcheck   # paths, permissions, disk, SQLite modes

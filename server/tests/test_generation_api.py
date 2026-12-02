@@ -4,6 +4,8 @@ from fastapi.testclient import TestClient
 from app.anki_bridge.bridge import Deck, Snapshot
 from app.config import Settings
 from app.main import create_app
+from pydantic import SecretStr
+
 from tests.conftest import AUTH, PASSWORD
 from app.anki_bridge.bridge import READY_MARKER
 from tests.gen_helpers import NOTE_TYPES, pretend_downloaded, raw
@@ -181,6 +183,9 @@ def test_refusals(app_client):
     app_client.app.state.anki._snapshot = Snapshot([], [NOTE_TYPES[0]])  # no Cloze in the collection
     r = app_client.post(f"/api/documents/{other}/generate", json={"profile_id": one})
     assert r.status_code == 409 and "Cloze" in r.json()["detail"]
+    bridge = app_client.app.state.anki
+    bridge.settings = bridge.settings.model_copy(update={
+        "anki_sync_endpoint": "http://127.0.0.1:9/", "anki_sync_username": "u", "anki_sync_password": SecretStr("p")})
     app_client.app.state.anki._snapshot = Snapshot([], [])
     r = app_client.post(f"/api/documents/{other}/generate", json={"profile_id": one})
     assert r.status_code == 409 and "synchro" in r.json()["detail"]

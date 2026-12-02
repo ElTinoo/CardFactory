@@ -34,6 +34,7 @@ and points to the source files. Keep it up to date with the code: see [Maintaini
 | [Review](server/review.md) | review actions, document status |
 | [Anki bridge](server/anki-bridge.md) | collection copy, lock, sync rules and pitfalls |
 | [Anki export](server/anki-export.md) | GUIDs, sending cards, sync hooks |
+| [Anki package](server/anki-package.md) | `.apkg` files, without a sync server |
 | [Web UI](server/web-ui.md) | the PWA: views, API client, service worker |
 | [Operations](server/operations.md) | backup, selfcheck, purge, logging |
 | [Settings page](server/settings.md) | runtime settings: UI overrides of the environment |

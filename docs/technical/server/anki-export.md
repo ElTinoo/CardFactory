@@ -2,7 +2,7 @@
 title: Anki export
 tags: [server, anki]
 sources: [server/app/anki_export.py, server/app/api/anki.py]
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # Anki export

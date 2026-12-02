@@ -10,7 +10,7 @@ Code, identifiers and docs in English; the UI is in French for now (translation 
 
 ## Mandatory rules
 - **The worker stays minimal**: it relays LLM requests prepared by the server. No Anki logic and no prompt in `worker/`.
-- **Never create or modify an Anki note type** from the app.
+- **Never create or modify an Anki note type** in the user's collection. Only exception: the `.apkg` files carry our own "CardFactory Basic" / "CardFactory Cloze" types, with fixed ids (never change them).
 - **Full sync: always download**, never upload. One operation on the collection at a time (lock).
 - **Deterministic note `guid`**, computed from the draft id, so re-adding is safe.
 - Always set the context size explicitly: `num_ctx` is mandatory in the neutral request (`app/llm/request.py`), translated to `options.num_ctx` for Ollama.

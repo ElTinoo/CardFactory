@@ -1,4 +1,4 @@
-import { api, del, get, offline, patch, post, upload } from "./api.js";
+import { api, del, download, get, offline, patch, post, upload } from "./api.js";
 import { ago, cardView, clear, clozeNodes, el, isCloze, toast } from "./ui.js";
 
 // CardFactory PWA. Card text comes from an LLM: it is only ever inserted as text (el() / text nodes).
@@ -72,7 +72,7 @@ function workerState(o) {
 
 function ankiState(o) {
   const a = o.anki;
-  if (!a.configured) return { cls: "", text: "Synchro non configurée (ANKI_SYNC_ENDPOINT…)." };
+  if (!a.configured) return { cls: "", text: "Synchro non configurée : téléchargez vos cartes en fichier .apkg depuis chaque document." };
   if (a.last_error) return { cls: "down", text: `Synchro Anki : ${a.last_error}` };
   if (!a.ready) return { cls: "waiting", text: "Collection Anki pas encore téléchargée." };
   return { cls: "ok", text: a.last_sync_at ? `Dernière synchro ${ago(o.now - a.last_sync_at)}.` : "Prête." };
@@ -158,8 +158,14 @@ const STAGE = {
   validated: { label: "Relu, à envoyer", band: "stage-ready", step: 4 },
   in_anki: { label: "Dans Anki", band: "stage-anki", step: 5 },
 };
-const stageOf = (status, toSend = 1) => (status === "validated" && !toSend)
-  ? { label: "Relu", band: "stage-anki", step: 4 } : (STAGE[status] || { label: status, band: "", step: 0 });
+const ankiSync = () => !overviewCache || overviewCache.anki.configured;
+// `toExport`: kept cards new or changed since the last .apkg file (0 = all exported).
+function stageOf(status, toSend, toExport, kept) {
+  if (status === "validated" && !kept) return { label: "Relu", band: "stage-anki", step: 4 };
+  if (status === "validated" && toSend && !toExport) return { label: "Exporté", band: "stage-anki", step: 5 };
+  if (status === "validated" && !ankiSync()) return { ...STAGE.validated, label: "Relu, à télécharger" };
+  return STAGE[status] || { label: status, band: "", step: 0 };
+}
 
 function fiche(band, ...children) {
   return el("article", { class: "fiche" }, el("div", { class: `band ${band}`, "aria-hidden": "true" }),
@@ -186,7 +192,7 @@ async function documentsView() {
 }
 
 function docCard(d, gen) {
-  const stage = stageOf(d.status, d.drafts_to_send);
+  const stage = stageOf(d.status, d.drafts_to_send, d.drafts_to_export, d.drafts_kept);
   const meta = [d.pages ? plural(d.pages, "page", "pages") : null, d.chunk_count ? plural(d.chunk_count, "morceau", "morceaux") : null]
     .filter(Boolean).join(" · ");
   let big = null, action = null, bar = null;
@@ -211,7 +217,11 @@ function docCard(d, gen) {
       action = go("Générer les cartes", `#/doc/${d.id}/generation`, true);
       break;
     case "validated":
-      if (d.drafts_to_send) {
+      if (d.drafts_kept && !d.drafts_to_export) big = [d.drafts_kept, d.drafts_kept === 1 ? "carte exportée" : "cartes exportées"];
+      else if (d.drafts_kept && !ankiSync()) {
+        big = [d.drafts_to_export, d.drafts_to_export === 1 ? "carte à télécharger" : "cartes à télécharger"];
+        action = go("Télécharger pour Anki", `#/doc/${d.id}`, true);
+      } else if (d.drafts_to_send) {
         big = [d.drafts_to_send, d.drafts_to_send === 1 ? "carte à envoyer" : "cartes à envoyer"];
         action = go("Envoyer vers Anki", `#/doc/${d.id}`, true);
       } else big = [d.drafts_kept, d.drafts_kept === 1 ? "carte gardée" : "cartes gardées"];
@@ -302,7 +312,8 @@ async function documentView(id, section) {
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
   const kept = (counts.accepted || 0) + (counts.edited || 0);
   const toSend = review.drafts.filter((d) => ["accepted", "edited"].includes(d.status) && d.anki_state !== "synced").length;
-  const ctx = { id, doc, gen, review, overview, status, title, counts, total, kept, toSend };
+  const toExport = review.drafts.filter((d) => ["accepted", "edited"].includes(d.status) && !d.exported_at).length;
+  const ctx = { id, doc, gen, review, overview, status, title, counts, total, kept, toSend, toExport };
 
   const panel = el("div", { class: "doc-main" });
   const nav = el("nav", { class: "section-nav", "aria-label": "Sections du document" }, SECTIONS.map(([key, label]) => {
@@ -319,14 +330,14 @@ async function documentView(id, section) {
 }
 
 function docFiche(c) {
-  const stage = stageOf(c.status, c.toSend);
+  const stage = stageOf(c.status, c.toSend, c.toExport, c.kept);
   const g = c.gen;
   const steps = [
     "Déposé",
     c.doc.chunk_count ? `Découpé en ${plural(c.doc.chunk_count, "morceau", "morceaux")}` : "Découpé",
     c.total ? `${plural(c.total, "carte générée", "cartes générées")}` : (c.status === "generating" ? `Génération (${g.chunks.done} / ${g.chunks_total})` : "Cartes générées"),
     c.total ? `Relecture (${c.total - (c.counts.to_review || 0)} / ${c.total})` : "Relecture",
-    c.status === "in_anki" ? `Dans Anki (${c.kept})` : "Dans Anki",
+    c.status === "in_anki" ? `Dans Anki (${c.kept})` : stage.label === "Exporté" ? `Exporté (${c.kept})` : ankiSync() ? "Dans Anki" : "Exporté",
   ];
   const list = el("ol", { class: "steps", "aria-label": "Étapes" }, steps.map((label, i) => {
     const cls = i < stage.step ? "done" : i === stage.step ? (stage.failed ? "failed" : "current") : "";
@@ -342,7 +353,8 @@ function docFiche(c) {
   }
   if (c.counts.to_review) actions.push(el("button", { type: "button", class: "primary", onclick: () => { location.hash = `#/review/${c.id}`; } },
     `Relire ${plural(c.counts.to_review, "carte", "cartes")}`));
-  if (c.toSend) actions.push(sendButton(c, !c.counts.to_review));
+  if (c.toSend && ankiSync()) actions.push(sendButton(c, !c.counts.to_review && c.toExport));
+  if (c.kept) actions.push(exportButton(c, !ankiSync() && !c.counts.to_review && c.toExport));
   const meta = [c.doc.pages ? plural(c.doc.pages, "page", "pages") : null, c.doc.filename !== c.title ? c.doc.filename : null].filter(Boolean).join(" · ");
   return fiche(stage.band,
     el("span", { class: "eyebrow" }, stage.label),
@@ -372,6 +384,21 @@ function titleEditor(c) {
   };
   const wrap = el("div", {}, show());
   return wrap;
+}
+
+// The kept cards as a file for Anki (no sync server needed). Importing it again adds no duplicate.
+function exportButton(c, primary) {
+  const again = c.toExport && c.toExport < c.kept ? el("p", { class: "tiny muted" },
+    `${plural(c.toExport, "carte nouvelle ou modifiée", "cartes nouvelles ou modifiées")} depuis le dernier fichier.`) : null;
+  const button = el("button", { type: "button", class: primary ? "primary" : "", onclick: async () => {
+    button.disabled = true;
+    try {
+      const headers = await download(`/documents/${c.id}/apkg`);
+      toast(`Fichier de ${plural(Number(headers.get("X-Card-Count")), "carte", "cartes")} prêt : ouvrez-le avec Anki pour l'importer.`);
+    } catch (e) { toast(e.message, "error"); }
+    route();
+  } }, "Télécharger pour Anki (.apkg)");
+  return el("div", { class: "stack-tight" }, button, again);
 }
 
 function sendButton(c, primary) {
@@ -469,6 +496,7 @@ function miniCard(d, selected, redraw) {
     el("div", { class: "row" },
       el("span", { class: "tag" }, STATUS_TAG[d.status] || d.status),
       d.anki_state === "synced" ? el("span", { class: "tag anki" }, "Dans Anki") : null,
+      d.exported_at && d.anki_state === "none" ? el("span", { class: "tag anki" }, "Exportée") : null,
       d.anki_state === "added_local" ? el("span", { class: "tag" }, "Envoi en cours") : null,
       d.excerpt_found === false ? el("span", { class: "tag warn-tag" }, "extrait non retrouvé") : null));
 }

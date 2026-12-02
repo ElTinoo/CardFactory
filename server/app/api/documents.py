@@ -64,6 +64,7 @@ class DocumentOut(BaseModel):
     drafts_to_review: int | None = None
     drafts_kept: int | None = None  # accepted or edited
     drafts_to_send: int | None = None  # kept, not in Anki yet
+    drafts_to_export: int | None = None  # kept, new or changed since the last .apkg file
     purge_after: int | None = None
     purged_at: int | None = None
 
@@ -251,6 +252,7 @@ def list_documents(conn: Conn) -> list[DocumentOut]:
                 drafts_to_review=r["drafts_to_review"],
                 drafts_kept=r["drafts_kept"],
                 drafts_to_send=r["drafts_to_send"],
+                drafts_to_export=r["drafts_to_export"],
             )
         )
         for r in documents.list_all(conn)

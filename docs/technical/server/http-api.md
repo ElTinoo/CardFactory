@@ -39,7 +39,7 @@ Error bodies are `{"detail": "…"}`; many messages are in French because the UI
 |---|---|---|
 | POST | `/api/documents` | multipart `file`. 413 too large, 415 not a PDF (`%PDF-`), 409 `{"detail","id"}` duplicate (sha256). 201 → `DocumentOut`; wakes the extractor |
 | POST | `/api/documents/images` | multipart `files` (JPEG, PNG, at most 200): one document, a page each, in the order received; 409 same images, 413, 415, 422 unreadable image |
-| GET | `/api/documents` | list, newest first, with `chunk_count`, `ocr_pages`, `texts_to_validate`, `drafts_total`, `drafts_to_review`, `drafts_kept`, `drafts_to_send` |
+| GET | `/api/documents` | list, newest first, with `chunk_count`, `ocr_pages`, `texts_to_validate`, `drafts_total`, `drafts_to_review`, `drafts_kept`, `drafts_to_send`, `drafts_to_export` |
 | GET | `/api/documents/{id}` | `DocumentDetail` (+ `page_info[]`) |
 | GET | `/api/documents/{id}/chunks` | chunks with an estimated `tokens` and `read_pages` (pages read by the model) |
 | POST | `/api/documents/{id}/reextract` | `{"target_tokens"?}`; 409 while extracting, once purged, or once drafts exist |
@@ -85,6 +85,7 @@ chunk_count, ocr_pages, drafts_total, drafts_to_review, purge_after, purged_at`.
 | GET | `/api/anki/status` | `{configured, ready, busy, last_sync_at, last_result, last_error, server_message}` |
 | POST | `/api/anki/sync` | `{"result": synced|full_download, "server_message"}`; 503 not configured, 409 busy, 502 sync error |
 | GET | `/api/anki/decks`, `/api/anki/notetypes` | snapshot of the last sync |
+| POST | `/api/documents/{id}/apkg` | the kept cards as a file (`X-Card-Count` header), marked as exported; 409 no kept card ([Anki package](anki-package.md)) |
 | POST | `/api/documents/{id}/send-to-anki` | `{added, already_present, errors[], second_sync_error, status}`; 503/404/409/502 |
 
 ## Settings — `api/settings.py`

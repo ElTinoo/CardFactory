@@ -52,6 +52,7 @@ def to_dict(row: sqlite3.Row, *, with_chunk: bool = False) -> dict[str, Any]:
         "status": row["status"],
         "anki_state": row["anki_state"],
         "reviewed_at": row["reviewed_at"],
+        "exported_at": row["exported_at"],
     }
     if with_chunk:
         out["chunk_text"] = row["chunk_text"]
@@ -139,8 +140,11 @@ def apply(
             raise ReviewError("tags trop longs", 422)
         new_tags = " ".join(tags.split())
     status = STATUS_OF[action]
+    # A card changed since its last .apkg export is to be exported again.
+    unchanged = (status, new_fields, new_tags) == (draft["status"], current, draft["tags"])
     conn.execute(
-        "UPDATE card_drafts SET status = ?, fields_json = ?, original_fields_json = ?, tags = ?, reviewed_at = ?"
+        "UPDATE card_drafts SET status = ?, fields_json = ?, original_fields_json = ?, tags = ?, reviewed_at = ?,"
+        " exported_at = CASE WHEN ? THEN exported_at END"
         " WHERE id = ?",
         (
             status,
@@ -148,6 +152,7 @@ def apply(
             original,
             new_tags,
             None if status == "to_review" else now,
+            unchanged,
             draft_id,
         ),
     )

@@ -22,10 +22,14 @@ class GenerateBody(BaseModel):
     profile_id: int
 
 
-def _note_types(request: Request):
-    available = request.app.state.anki.snapshot().notetypes
+def available_note_types(request: Request):
+    """Those of the user's collection; without a sync server, Basic and Cloze (exported as .apkg)."""
+    bridge = request.app.state.anki
+    available = bridge.snapshot().notetypes
+    if not available and not bridge.configured:
+        return list(profiles.DEFAULT_NOTE_TYPES)
     if not available:
-        raise HTTPException(409, "aucune copie de la collection Anki téléchargée : lancez d'abord une synchro (page État)")
+        raise HTTPException(409, "aucune copie de la collection Anki téléchargée : lancez d'abord une synchro (pastille Anki)")
     return available
 
 
@@ -116,7 +120,7 @@ def generate(doc_id: int, body: GenerateBody, request: Request, conn: Conn, sett
     if documents.get(conn, doc_id) is None:
         raise HTTPException(404, "document not found")
     try:
-        jobs = generation.start_generation(conn, doc_id, body.profile_id, _note_types(request), settings, clock())
+        jobs = generation.start_generation(conn, doc_id, body.profile_id, available_note_types(request), settings, clock())
     except generation.GenerationError as exc:
         raise HTTPException(409, str(exc)) from None
     return {"jobs": jobs, **generation.progress(conn, doc_id)}
@@ -127,7 +131,7 @@ def retry_failed(doc_id: int, request: Request, conn: Conn, settings: AppSetting
     if documents.get(conn, doc_id) is None:
         raise HTTPException(404, "document not found")
     try:
-        jobs = generation.retry_failed(conn, doc_id, _note_types(request), settings, clock())
+        jobs = generation.retry_failed(conn, doc_id, available_note_types(request), settings, clock())
     except generation.GenerationError as exc:
         raise HTTPException(409, str(exc)) from None
     return {"jobs": jobs, **generation.progress(conn, doc_id)}

@@ -18,6 +18,8 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 - **Worker**: no more 30 s pause between jobs when the GPU still looks busy from the previous answer.
 
 ### Added
+- **`.apkg` export**: the kept cards of a document as a file to import into Anki, and generation without any sync
+  server (Basic and Cloze). Importing again adds no duplicate, and the latest edit wins, here or in Anki.
 - **Scanned pages and photos**: JPEG and PNG images can be uploaded (several together make one document); pages are
   read by the vision model on request, page by page or all those without text, into Markdown shown next to the image,
   corrected and validated by the user before it joins the document.

@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from app import lab
 from app.api import protected
+from app.api.generation import available_note_types
 from app.config import Settings
 from app.deps import Clock, db_conn, get_app_settings, get_clock
 
@@ -123,9 +124,7 @@ def trials(conn: Conn) -> list[dict]:
 
 @protected.post("/lab/trials", status_code=201, tags=["lab"])
 def new_trial(body: TrialNew, request: Request, conn: Conn, settings: AppSettings, clock: Now) -> dict:
-    available = request.app.state.anki.snapshot().notetypes
-    if not available:
-        raise HTTPException(409, "aucune copie de la collection Anki téléchargée : lancez d'abord une synchro (page État)")
+    available = available_note_types(request)
     return _call(lab.start_trial, conn, name=body.name, test_set_id=body.test_set_id,
                  variants=[v.model_dump() for v in body.variants], available=available, settings=settings, now=clock())
 

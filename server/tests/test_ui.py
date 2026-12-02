@@ -194,7 +194,7 @@ def test_upload_generate_and_review(page, live, tmp_path):
     # back on the document: statuses as decided
     page.click("button:has-text('Retour au document')")
     page.wait_for_selector("h2:has-text('Cartes')")
-    expect(page.locator(".doc-side .eyebrow")).to_have_text("Relu, à envoyer")
+    expect(page.locator(".doc-side .eyebrow")).to_have_text("Relu, à télécharger")
     page.click("button.chip:has-text('Toutes')")
     tags = page.locator(".mini .row .tag:first-child")
     expect(tags).to_have_count(4)
@@ -604,4 +604,38 @@ def test_describe_a_figure(page, live, tmp_path):
     expect(page.locator(".chunk-text", has_text="hauteur : 2600 FT")).to_have_count(1, timeout=15000)
     text = page.locator(".chunk-text").first.text_content()
     assert "TEXTE" in text and "[Figure] Deux cylindres" in text
+    assert page.errors == []
+
+
+def test_download_the_cards_without_a_sync_server(page, live, tmp_path):
+    from anki.collection import Collection, ImportAnkiPackageOptions, ImportAnkiPackageRequest
+
+    login(page)
+    upload_and_generate(page, live, tmp_path, "APKG")
+    page.click("button:has-text('Relire 4 cartes')")
+    page.wait_for_selector(".review-card")
+    for n in range(2, 5):
+        page.keyboard.press("g")
+        expect(counter(page)).to_have_text(f"Relecture · carte {n} sur 4")
+    page.keyboard.press("g")
+    page.wait_for_selector("h1:has-text('Relecture terminée')")
+    page.click("button:has-text('Retour au document')")
+    expect(page.locator(".doc-side .eyebrow")).to_have_text("Relu, à télécharger")
+    expect(page.locator("button:has-text('vers Anki')")).to_have_count(0)  # no server to send to
+    with page.expect_download() as info:
+        page.click("button.primary:has-text('Télécharger pour Anki')")
+    assert info.value.suggested_filename.endswith(".apkg")
+    expect(page.locator(".doc-side .eyebrow")).to_have_text("Exporté")
+    expect(page.locator(".mini .tag.anki")).to_have_count(4)
+    if shots := os.environ.get("UI_SHOTS"):
+        page.screenshot(path=f"{shots}/apkg.png")
+    path = tmp_path / "cards.apkg"
+    info.value.save_as(path)
+    col = Collection(str(tmp_path / "user.anki2"))
+    col.import_anki_package(ImportAnkiPackageRequest(package_path=str(path), options=ImportAnkiPackageOptions()))
+    assert col.note_count() == 4
+    col.close()
+    page.click("a:has-text('Vos documents')")
+    expect(page.locator(".doc-card .eyebrow")).to_have_text("Exporté")
+    expect(page.locator(".doc-card")).to_contain_text("cartes exportées")
     assert page.errors == []
