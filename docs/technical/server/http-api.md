@@ -2,7 +2,7 @@
 title: HTTP API
 tags: [server, api]
 sources: [server/app/main.py, server/app/api/, server/app/worker_api/routes.py]
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # HTTP API
@@ -38,14 +38,20 @@ Error bodies are `{"detail": "…"}`; many messages are in French because the UI
 | Method | Path | Notes |
 |---|---|---|
 | POST | `/api/documents` | multipart `file`. 413 too large, 415 not a PDF (`%PDF-`), 409 `{"detail","id"}` duplicate (sha256). 201 → `DocumentOut`; wakes the extractor |
-| GET | `/api/documents` | list, newest first, with `chunk_count`, `ocr_pages`, `drafts_total`, `drafts_to_review`, `drafts_kept`, `drafts_to_send` |
+| POST | `/api/documents/images` | multipart `files` (JPEG, PNG, at most 200): one document, a page each, in the order received; 409 same images, 413, 415, 422 unreadable image |
+| GET | `/api/documents` | list, newest first, with `chunk_count`, `ocr_pages`, `texts_to_validate`, `drafts_total`, `drafts_to_review`, `drafts_kept`, `drafts_to_send` |
 | GET | `/api/documents/{id}` | `DocumentDetail` (+ `page_info[]`) |
-| GET | `/api/documents/{id}/chunks` | chunks with an estimated `tokens` |
+| GET | `/api/documents/{id}/chunks` | chunks with an estimated `tokens` and `read_pages` (pages read by the model) |
 | POST | `/api/documents/{id}/reextract` | `{"target_tokens"?}`; 409 while extracting, once purged, or once drafts exist |
 | PATCH | `/api/documents/{id}` | `{"title"}` (1–200 chars, spaces normalized): the displayed name; cards already generated keep their source field and `src::` tag |
 | GET | `/api/documents/{id}/layout` | the preparation: `{rules, pages: [{page, width, height, excluded, needs_ocr, chunks, lines: [{x0, y0, x1, y1, text, decision, heading}]}], locked, status}` |
 | PUT | `/api/documents/{id}/preparation` | `{pages: {"3": "exclude"|"include"}, zones: [{page, mode: exclude|keep|restore, x0, y0, x1, y1}]}` (PDF points) → saved, document re-chunked; 409 while extracting, once purged or once cards exist; 422 invalid rules |
 | GET | `/api/documents/{id}/pages/{n}/image?w=` | the page as PNG (width 480, 960 or 1440), rendered in a child process and cached; 410 once the PDF is purged |
+| GET | `/api/documents/{id}/reading` | `{pages: {"3": {job: waiting/running/failed/null, error, text, validated, edited, prompt_version}}, active, to_validate, status}` ([Reading pages](reading.md)) |
+| POST | `/api/documents/{id}/reading` | `{pages?: [n]}` (none: every page without text) → `{jobs}`; 409 once the generation started |
+| DELETE | `/api/documents/{id}/reading` | drops the readings not finished |
+| POST | `/api/documents/{id}/reading/validate` | validates every page read |
+| PUT, DELETE | `/api/documents/{id}/pages/{n}/text` | `{text, validated}`: correct, validate; or remove the text; re-chunks when a validated text changes |
 | DELETE | `/api/documents/{id}[?anki=true]` | 204; 409 while extracting. Deletes the PDF, its layout and images, chunks, card drafts and jobs. Notes already in Anki stay there, unless `anki=true`: they are first removed from the collection (sync → remove → sync); if that fails (503 not configured, 409 busy, 502 sync error), nothing is deleted |
 
 `DocumentOut`: `id, filename, title, status, error, pages, size_bytes, chunk_target_tokens, created_at,

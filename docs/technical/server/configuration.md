@@ -2,7 +2,7 @@
 title: Configuration
 tags: [server, config]
 sources: [server/app/config.py, .env.example]
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # Configuration

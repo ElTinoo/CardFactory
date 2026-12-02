@@ -2,7 +2,7 @@
 title: Job queue
 tags: [server, queue]
 sources: [server/app/queue.py, server/app/worker_api/routes.py]
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # Job queue
@@ -40,7 +40,7 @@ Inside `complete()`'s transaction: the job is set `done`, then `SAVEPOINT result
 - The hook may enqueue new jobs in the same transaction (the `facts` → `cards` chaining of
   [Generation](generation.md)).
 
-The worker API passes `generation.HOOKS` (`{"generate": handle_generate_result}`). A `generate` job without
+The worker API passes its `HOOKS` (`generate` → `generation.handle_generate_result`, `ocr` → `reading.handle_result`). A `generate` job without
 `context_json` (created by hand with `app.cli enqueue`) is stored without processing.
 
 ## Concurrency
@@ -51,4 +51,4 @@ SQLite's `busy_timeout` (5 s) absorbs contention. Index `jobs_queue (status, kin
 - An attempt counts at lease time, so an expired lease costs an attempt.
 - `LEASE_MAX=1` on the worker re-checks the GPU before each job; a larger batch leases several jobs whose leases
   run concurrently.
-- `ocr` is accepted by the queue but nothing creates it yet (v0.3); `embed` is refused.
+- `ocr` jobs read a page ([Reading pages](reading.md)); `embed` is refused.

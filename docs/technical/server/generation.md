@@ -2,7 +2,7 @@
 title: Generation
 tags: [server, generation, llm]
 sources: [server/app/pipeline/generation.py, server/app/api/generation.py]
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # Generation
@@ -59,7 +59,7 @@ cards. `tests/test_prompts.py` checks the files reproduce the former in-code pro
 
 `PROMPT_VERSION` (currently `2026-11-28.2`) is stored in each job's context. **Bump it whenever a prompt changes.**
 
-## Processing a result — `handle_generate_result` (`HOOKS["generate"]`)
+## Processing a result — `handle_generate_result` (hook of `generate` jobs)
 1. `parse_content(raw)`: Ollama response → JSON object. No `message.content`, `done_reason == "length"`
    (truncated), invalid JSON or not an object → **`InvalidResult`** (the attempt fails, the job is retried).
 2. **`facts` stage**: `validate_facts` drops invalid items silently (empty, > 1000 chars, bad importance,

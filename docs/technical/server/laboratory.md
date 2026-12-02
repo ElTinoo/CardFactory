@@ -2,7 +2,7 @@
 title: Laboratory
 tags: [server, generation, eval, ui]
 sources: [server/app/lab.py, server/app/api/lab.py, server/app/db/migrations/0012_lab.sql, server/web/static/app.js, prompts/]
-updated: 2026-12-01
+updated: 2026-12-02
 ---
 
 # Laboratory

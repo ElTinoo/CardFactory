@@ -175,12 +175,12 @@ async function documentsView() {
   const input = fileInput();
   const head = el("div", { class: "page-head" },
     el("div", {}, el("h1", {}, "Vos documents"),
-      el("p", { class: "muted" }, "Déposez un PDF : il est découpé, transformé en cartes, puis vous relisez avant l'envoi dans Anki.")),
-    el("button", { type: "button", class: "primary", onclick: () => input.click() }, "+ Déposer un PDF"), input);
+      el("p", { class: "muted" }, "Déposez un PDF ou des photos de pages : le texte est découpé, transformé en cartes, puis vous relisez avant l'envoi dans Anki.")),
+    el("button", { type: "button", class: "primary", onclick: () => input.click() }, "+ Déposer un document"), input);
   const grid = docs.length
     ? el("div", { class: "doc-grid" }, docs.map((d) => docCard(d, progress[d.id])))
     : el("div", { class: "empty" }, el("p", {}, "Aucun document pour l'instant."),
-        el("p", { class: "small" }, "Déposez un PDF avec le bouton ci-dessus, ou faites-le glisser sur la page."));
+        el("p", { class: "small" }, "Déposez un PDF ou des photos avec le bouton ci-dessus, ou faites-les glisser sur la page. Plusieurs photos déposées ensemble forment un seul document, dans l'ordre de leurs noms."));
   clear(main, head, uploadStatus, grid);
   if (docs.some((d) => ["uploaded", "extracting", "generating"].includes(d.status))) poll(documentsView);
 }
@@ -201,6 +201,12 @@ function docCard(d, gen) {
       bar = gen ? el("progress", { max: gen.chunks_total || 1, value: gen.chunks.done, "aria-label": "Morceaux terminés" }) : null;
       break;
     case "chunked":
+      if (d.texts_to_validate || (!d.chunk_count && d.ocr_pages)) {
+        big = d.texts_to_validate ? [d.texts_to_validate, d.texts_to_validate === 1 ? "page lue à valider" : "pages lues à valider"]
+          : [d.ocr_pages, d.ocr_pages === 1 ? "page à lire" : "pages à lire"];
+        action = go(d.texts_to_validate ? "Vérifier le texte" : "Lire les pages", `#/doc/${d.id}/prepare`, true);
+        break;
+      }
       big = [d.chunk_count, d.chunk_count === 1 ? "morceau de texte" : "morceaux de texte"];
       action = go("Générer les cartes", `#/doc/${d.id}/generation`, true);
       break;
@@ -229,26 +235,38 @@ function docCard(d, gen) {
     bar, action));
 }
 
-// Upload: the button, and a PDF dropped anywhere on the page.
+// Upload: the button, and files dropped anywhere on the page. Images sent together make one document.
 const uploadStatus = el("div", { class: "upload-progress", hidden: true },
-  el("progress", { max: 1, value: 0, "aria-label": "Envoi du PDF" }), el("span", { class: "small nowrap" }, "Envoi…"));
+  el("progress", { max: 1, value: 0, "aria-label": "Envoi du document" }), el("span", { class: "small nowrap" }, "Envoi…"));
 
 function fileInput() {
-  const input = el("input", { type: "file", accept: "application/pdf,.pdf", id: "file-input", hidden: true });
-  input.addEventListener("change", () => { sendFile(input.files[0]); input.value = ""; });
+  const input = el("input", { type: "file", accept: "application/pdf,.pdf,image/jpeg,image/png", multiple: true, id: "file-input", hidden: true });
+  input.addEventListener("change", () => { const files = [...input.files]; input.value = ""; sendFiles(files); });
   return input;
 }
 
+async function sendFiles(files) {
+  const images = files.filter((f) => /^image\/(jpeg|png)$/.test(f.type))
+    .sort((a, b) => a.name.localeCompare(b.name, "fr", { numeric: true }));
+  const others = files.filter((f) => !images.includes(f));
+  const docs = [];
+  for (const item of [...others, ...(images.length ? [images] : [])]) docs.push(await sendFile(item));
+  const sent = docs.filter(Boolean);
+  if (docs.length === 1 && sent.length) location.hash = `#/doc/${sent[0].id}`;
+  else if (sent.length) { if (location.hash === "#/") route(); else location.hash = "#/"; }
+}
+
 async function sendFile(file) {
-  if (!file) return;
+  const name = Array.isArray(file) ? (file.length > 1 ? `${file.length} images` : file[0].name) : file.name;
   const bar = uploadStatus.querySelector("progress");
   uploadStatus.hidden = false;
   try {
     const doc = await upload(file, (p) => { bar.value = p; });
-    toast(`« ${file.name} » déposé : extraction en cours.`);
-    location.hash = `#/doc/${doc.id}`;
+    toast(`« ${name} » déposé : extraction en cours.`);
+    return doc;
   } catch (e) {
-    toast(e.status === 409 ? "Ce document a déjà été déposé." : e.message, "error");
+    toast(`« ${name} » : ${e.status === 409 ? "ce document a déjà été déposé." : e.message}`, "error");
+    return null;
   } finally {
     uploadStatus.hidden = true;
     bar.value = 0;
@@ -264,7 +282,7 @@ document.addEventListener("drop", (e) => {
   e.preventDefault();
   dragDepth = 0;
   document.body.classList.remove("dragging");
-  sendFile(e.dataTransfer.files[0]);
+  sendFiles([...e.dataTransfer.files]);
 });
 
 // --- one document -------------------------------------------------------------------------------
@@ -296,7 +314,7 @@ async function documentView(id, section) {
     el("a", { href: "#/", class: "small" }, "← Vos documents"),
     el("div", { class: "doc-layout" }, el("aside", { class: "doc-side" }, docFiche(ctx), nav), panel));
   await renderSection(section, ctx, panel);
-  if (["uploaded", "extracting"].includes(status)) poll(() => documentView(id, location.hash.includes("/prepare") ? "prepare" : null));
+  if (["uploaded", "extracting"].includes(status)) poll(() => documentView(id, section), 2000);
   if (status === "generating") poll(() => refreshGenerating(ctx, section, panel));
 }
 
@@ -316,7 +334,9 @@ function docFiche(c) {
       el("span", {}, label), cls === "current" ? el("span", { class: "visually-hidden" }, " (étape en cours)") : null);
   }));
   const actions = [];
-  if (c.status === "chunked") {
+  if (c.status === "chunked" && !c.doc.chunk_count) {
+    actions.push(el("button", { type: "button", class: "primary", onclick: () => { location.hash = `#/doc/${c.id}/prepare`; } }, "Préparer le texte"));
+  } else if (c.status === "chunked") {
     actions.push(el("button", { type: "button", class: "primary", onclick: () => { location.hash = `#/doc/${c.id}/generation`; } }, "Générer les cartes"));
     actions.push(el("button", { type: "button", onclick: () => { location.hash = `#/doc/${c.id}/prepare`; } }, "Préparer le texte"));
   }
@@ -458,6 +478,11 @@ const STAGES = { facts: "passe 1 (faits)", cards: "passe 2 (cartes)", single: "g
 
 async function generationSection(c) {
   if (c.status === "chunked") {
+    const unread = [c.doc.ocr_pages ? plural(c.doc.ocr_pages, "page sans texte", "pages sans texte") : null,
+      c.doc.texts_to_validate ? `dont ${plural(c.doc.texts_to_validate, "page lue à valider", "pages lues à valider")}` : null].filter(Boolean).join(", ");
+    const missing = unread ? el("p", { class: "small warn" }, `${unread} : sans texte validé, une page ne donne aucune carte. `,
+      el("a", { href: `#/doc/${c.id}/prepare` }, "Ouvrir la préparation")) : null;
+    if (!c.doc.chunk_count) return [el("h2", {}, "Génération"), el("div", { class: "empty" }, missing || "Ce document n'a aucun texte à envoyer.")];
     const profiles = await get("/profiles");
     const select = el("select", { id: "profile", "aria-label": "Profil" },
       profiles.map((p) => el("option", { value: p.id, selected: p.default }, `${p.name} — ${p.description || p.deck}`)));
@@ -473,7 +498,7 @@ async function generationSection(c) {
     return [el("h2", {}, "Génération"), el("div", { class: "panel stack" },
       el("label", { for: "profile", class: "small" }, "Profil de génération (paquet, langue, objectif)"),
       el("div", { class: "row" }, select, go),
-      el("p", { class: "small muted" }, `${plural(c.doc.chunk_count, "morceau", "morceaux")} de texte seront envoyés au worker, un par un.`))];
+      el("p", { class: "small muted" }, `${plural(c.doc.chunk_count, "morceau", "morceaux")} de texte seront envoyés au worker, un par un.`), missing)];
   }
   if (!c.gen.chunks_total || !["generating", "in_review", "validated", "in_anki"].includes(c.status)) {
     return [el("h2", {}, "Génération"), el("div", { class: "empty" },
@@ -539,13 +564,15 @@ const PREP_MODES = [
   ["restore", "Réintégrer une zone"],
 ];
 const PAGE_REASONS = { toc: "sommaire", blank: "page vide", user: "exclue par vous" };
+const READ_JOB = { waiting: "lecture en attente", running: "lecture en cours…", failed: "lecture échouée" };
 const DECISION_LABEL = { repeated: "en-tête ou pied de page répété", page_number: "numéro de page", user: "zone exclue par vous" };
 
 async function prepareSection(c) {
   if (["uploaded", "extracting"].includes(c.status)) {
     return [el("h2", {}, "Préparation"), el("div", { class: "empty" }, "Découpage en cours… la préparation s'affichera ensuite.")];
   }
-  const data = await get(`/documents/${c.id}/layout`);
+  const [data, first] = await Promise.all([get(`/documents/${c.id}/layout`), get(`/documents/${c.id}/reading`)]);
+  let reading = first;
   if (!data.pages.length) {
     return [el("h2", {}, "Préparation"), el("div", { class: "empty" }, "Aperçu indisponible : relancez le découpage (section Avancé).")];
   }
@@ -554,9 +581,11 @@ async function prepareSection(c) {
   const locked = data.locked;
   let mode = "view";
   const pageNodes = new Map();
+  const edits = new Map();  // page → text being corrected, not saved yet
 
   const dirty = () => JSON.stringify(rules) !== saved;
   const save = el("button", { type: "button", class: "primary", disabled: true, onclick: async () => {
+    if (edits.size) return toast(`Validez ou annulez d'abord les corrections de texte (page ${[...edits.keys()].join(", ")}).`, "error");
     save.disabled = true;
     try {
       await api("PUT", `/documents/${c.id}/preparation`, rules);
@@ -570,9 +599,11 @@ async function prepareSection(c) {
     refreshBar();
   } }, "Annuler les changements");
   const changes = el("span", { class: "small muted" });
+  const bar = el("div", { class: "bulk-bar prep-bar", hidden: true }, changes, el("span", { class: "spacer" }), reset, save);
   const refreshBar = () => {
     const d = dirty();
     save.disabled = reset.disabled = !d || !!locked;
+    bar.hidden = !d;
     const nPages = Object.keys(rules.pages).length, nZones = rules.zones.length;
     changes.textContent = `${plural(nPages, "règle de page", "règles de page")} · ${plural(nZones, "zone", "zones")}${d ? " · non enregistré" : ""}`;
   };
@@ -601,9 +632,11 @@ async function prepareSection(c) {
   function pageState(p) {
     const rule = rules.pages[p.page];
     if (rule === "exclude") return { out: true, reason: PAGE_REASONS.user };
+    const read = reading.pages[p.page];
+    if (read?.text != null) return { out: !read.validated, reason: read.validated ? "lue par le modèle, validée" : "lue par le modèle, à valider" };
     if (rule === "include") return { out: false, reason: "réintégrée par vous" };
     if (p.excluded && p.excluded !== "user") return { out: true, reason: PAGE_REASONS[p.excluded] };
-    if (p.needs_ocr) return { out: true, reason: "image sans texte (OCR en v0.3)" };
+    if (p.needs_ocr) return { out: true, reason: "image sans texte" };
     return { out: false, reason: "" };
   }
 
@@ -613,9 +646,11 @@ async function prepareSection(c) {
     const state = pageState(p);
     const rule = rules.pages[n];
     let toggle = null;
+    const read = reading.pages[n];
+    const hasText = read?.text != null;
     if (!locked) {
       if (rule) toggle = el("button", { type: "button", class: "small quiet", onclick: () => { delete rules.pages[n]; drawPage(n); refreshBar(); } }, "Annuler la règle");
-      else if (state.out) toggle = el("button", { type: "button", class: "small", onclick: () => { rules.pages[n] = "include"; drawPage(n); refreshBar(); } }, "Réintégrer la page");
+      else if (state.out && !hasText && !p.needs_ocr) toggle = el("button", { type: "button", class: "small", onclick: () => { rules.pages[n] = "include"; drawPage(n); refreshBar(); } }, "Réintégrer la page");
       else toggle = el("button", { type: "button", class: "small", onclick: () => { rules.pages[n] = "exclude"; drawPage(n); refreshBar(); } }, "Exclure la page");
     }
     const overlay = el("div", { class: "prep-overlay" });
@@ -640,11 +675,97 @@ async function prepareSection(c) {
       width: 960, height: Math.round(960 * p.height / p.width) });
     clear(node,
       el("div", { class: "row prep-head" }, el("strong", {}, `Page ${n}`),
+        read?.job ? el("span", { class: `tag${read.job === "failed" ? " warn-tag" : ""}`, title: read.error }, READ_JOB[read.job]) : null,
         state.reason ? el("span", { class: `tag${state.out ? " warn-tag" : ""}` }, state.reason) : null,
         p.chunks.length ? el("span", { class: "small muted" }, `morceau${p.chunks.length > 1 ? "x" : ""} ${p.chunks.map((k) => k + 1).join(", ")}`) : null,
-        el("span", { class: "spacer" }), toggle),
-      el("div", { class: `prep-sheet${state.out ? " out" : ""}` }, img, overlay));
+        el("span", { class: "spacer" }), readButton(n, read, rule), toggle),
+      read?.error ? el("p", { class: "small warn" }, `La lecture a échoué : ${read.error}`) : null,
+      el("div", { class: hasText ? "prep-read" : "" },
+        el("div", { class: `prep-sheet${state.out && !hasText ? " out" : ""}` }, img, overlay),
+        hasText ? textEditor(n, read) : null));
   }
+
+  function readButton(n, read, rule) {
+    if (locked || rule === "exclude" || ["waiting", "running"].includes(read?.job)) return null;
+    const again = read?.text != null;
+    return el("button", { type: "button", class: `small${again ? " quiet" : ""}`, onclick: async () => {
+      if (again && !confirm("Relire cette page ? Le texte actuel et vos corrections seront remplacés.")) return;
+      edits.delete(n);
+      await startReading([n]);
+    } }, again ? "Relire avec le modèle" : "Lire avec le modèle");
+  }
+
+  // The text read by the model, next to the page: corrected, then validated by the user.
+  function textEditor(n, read) {
+    const area = el("textarea", { class: "read-text", "aria-label": `Texte lu de la page ${n}`, disabled: !!locked, spellcheck: "true" });
+    area.value = edits.get(n) ?? read.text;
+    const ok = el("button", { type: "button", class: "small primary", onclick: () => saveText(n, area.value, true) }, read.validated ? "Enregistrer la correction" : "Valider ce texte");
+    const undo = el("button", { type: "button", class: "small quiet", onclick: () => { edits.delete(n); drawPage(n); } }, "Annuler");
+    const refresh = () => { ok.disabled = read.validated && !edits.has(n); undo.hidden = !edits.has(n); };
+    area.addEventListener("input", () => { if (area.value === read.text) edits.delete(n); else edits.set(n, area.value); refresh(); });
+    refresh();
+    return el("div", { class: "stack-tight" },
+      el("p", { class: "tiny muted" }, "Comparez avec l'image, surtout les chiffres. # = titre, ## = sous-titre, une ligne vide sépare les paragraphes."),
+      area,
+      locked ? null : el("div", { class: "row" }, ok, undo, el("span", { class: "spacer" }),
+        el("button", { type: "button", class: "small quiet danger", onclick: async () => {
+          if (!confirm("Retirer le texte lu de cette page ?")) return;
+          try { await del(`/documents/${c.id}/pages/${n}/text`); edits.delete(n); await refreshReading(); } catch (e) { toast(e.message, "error"); }
+        } }, "Retirer ce texte")));
+  }
+
+  async function saveText(n, text, validated) {
+    try {
+      await api("PUT", `/documents/${c.id}/pages/${n}/text`, { text, validated });
+      edits.delete(n);
+      await refreshReading();
+      toast(`Page ${n} validée : son texte rejoint le document.`);
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  async function startReading(pages) {
+    try {
+      const r = await post(`/documents/${c.id}/reading`, { pages });
+      toast(r.jobs ? `Lecture demandée : ${plural(r.jobs, "page", "pages")}.` : "Aucune page à lire.");
+      await refreshReading();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  // Only the pages whose state changed are drawn again: the scroll and the text being corrected stay put.
+  async function refreshReading() {
+    const before = reading;
+    reading = await get(`/documents/${c.id}/reading`);
+    if (!list.isConnected) return;
+    for (const n of pageNodes.keys()) {
+      if (JSON.stringify(before.pages[n]) !== JSON.stringify(reading.pages[n])) drawPage(n);
+    }
+    drawReading();
+    if (reading.active) poll(refreshReading, 3000);
+  }
+
+  const readingPanel = el("div", { class: "panel row", id: "reading-panel" });
+  function drawReading() {
+    const unread = data.pages.filter((p) => p.needs_ocr && rules.pages[p.page] !== "exclude" && reading.pages[p.page]?.text == null
+      && !["waiting", "running"].includes(reading.pages[p.page]?.job)).map((p) => p.page);
+    readingPanel.hidden = !!locked || !(unread.length || reading.active || reading.to_validate);
+    clear(readingPanel,
+      el("span", { class: "small" }, [
+        unread.length ? `${plural(unread.length, "page sans texte", "pages sans texte")} à lire` : null,
+        reading.active ? `${plural(reading.active, "lecture en cours ou en attente", "lectures en cours ou en attente")} du worker` : null,
+        reading.to_validate ? `${plural(reading.to_validate, "page lue à valider", "pages lues à valider")}` : null].filter(Boolean).join(" · ")),
+      el("span", { class: "spacer" }),
+      reading.active ? el("button", { type: "button", class: "small quiet", onclick: async () => {
+        try { await del(`/documents/${c.id}/reading`); await refreshReading(); } catch (e) { toast(e.message, "error"); }
+      } }, "Annuler la lecture") : null,
+      reading.to_validate > 1 ? el("button", { type: "button", class: "small", onclick: async () => {
+        if (edits.size) return toast("Validez ou annulez d'abord vos corrections en cours.", "error");
+        if (!confirm(`Valider ${reading.to_validate} pages sans les vérifier une par une ? Une erreur de lecture donnerait une carte fausse.`)) return;
+        try { await post(`/documents/${c.id}/reading/validate`); await refreshReading(); } catch (e) { toast(e.message, "error"); }
+      } }, "Tout valider") : null,
+      unread.length ? el("button", { type: "button", class: "small primary", onclick: () => startReading(unread) },
+        unread.length === 1 ? "Lire la page sans texte" : `Lire les ${unread.length} pages sans texte`) : null);
+  }
+
 
   function box(node, b, p) {  // position in % of the page, through the CSSOM (no inline style attribute)
     node.style.left = `${(b.x0 / p.width) * 100}%`;
@@ -698,8 +819,11 @@ async function prepareSection(c) {
     drawPage(p.page);
   }
   refreshBar();
+  drawReading();
+  if (reading.active) poll(refreshReading, 3000);
   return [
     el("h2", {}, "Préparation"),
+    readingPanel,
     locked ? el("div", { class: "panel small" }, `Préparation verrouillée : ${locked}.`) : el("p", { class: "small muted" },
       "Ce que l'outil retire est surligné en rouge, les titres repérés en bleu. Excluez des pages, ou choisissez un outil puis dessinez une zone sur la page. Les règles s'appliquent au prochain découpage."),
     el("div", { class: "panel stack prep-tools" }, modeChips, range,
@@ -708,7 +832,7 @@ async function prepareSection(c) {
         el("span", { class: "legend zone-exclude" }, "zone exclue"), el("span", { class: "legend zone-keep" }, "zone gardée seule"),
         el("span", { class: "legend zone-restore" }, "zone réintégrée"))),
     list,
-    locked ? null : el("div", { class: "bulk-bar prep-bar" }, changes, el("span", { class: "spacer" }), reset, save),
+    locked ? null : bar,
   ];
 }
 
@@ -718,7 +842,8 @@ async function textSection(c) {
   return [el("h2", {}, "Texte découpé"),
     el("p", { class: "small muted" }, "Le document est découpé en morceaux d'après ses titres ; chaque morceau est envoyé au modèle séparément."),
     ...chunks.map((k) => el("details", { class: "panel" },
-      el("summary", {}, el("strong", {}, `Morceau ${k.idx + 1}`), ` · p. ${k.page_start}–${k.page_end} · ${k.heading_path || "—"} · ${k.tokens} tokens`),
+      el("summary", {}, el("strong", {}, `Morceau ${k.idx + 1}`), ` · p. ${k.page_start}–${k.page_end} · ${k.heading_path || "—"} · ${k.tokens} tokens`,
+        k.read_pages.length ? el("span", { class: "tag" }, `lu par le modèle : p. ${k.read_pages.join(", ")}`) : null),
       el("pre", { class: "chunk-text" }, k.text)))];
 }
 
@@ -734,7 +859,7 @@ function advancedSection(c) {
   const ocr = c.doc.page_info.filter((p) => p.needs_ocr).map((p) => p.page_no);
   const info = [];
   if (excluded.length) info.push(`Pages écartées (sommaire, vides) : ${excluded.join(", ")}.`);
-  if (ocr.length) info.push(`Pages à lire en OCR (v0.3) : ${ocr.join(", ")}.`);
+  if (ocr.length) info.push(`Pages sans texte, à lire dans la préparation : ${ocr.join(", ")}.`);
   if (c.doc.purged_at) info.push(`PDF d'origine purgé le ${new Date(c.doc.purged_at * 1000).toLocaleDateString("fr-FR")}.`);
   else if (c.doc.purge_after) info.push(`Le PDF d'origine sera purgé après le ${new Date(c.doc.purge_after * 1000).toLocaleDateString("fr-FR")}.`);
   const target = el("input", { type: "number", id: "target-tokens", min: 200, max: 100000, step: 100, placeholder: String(c.doc.chunk_target_tokens || 1500) });

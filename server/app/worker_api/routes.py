@@ -9,12 +9,15 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app import llm, queue, runtime_settings
+from app import llm, queue, reading, runtime_settings
 from app.pipeline import generation
+from app.pipeline.render import RenderError
 from app.config import Settings
 from app.deps import Clock, db_conn, get_app_settings, get_clock
 
 log = logging.getLogger("cardfactory.worker_api")
+
+HOOKS: dict[str, queue.ResultHook] = {"generate": generation.handle_generate_result, "ocr": reading.handle_result}
 
 
 def require_worker_token(
@@ -135,19 +138,19 @@ def lease(
     )
     if jobs:
         log.info("worker %s leased jobs %s", body.worker_id, [j.id for j in jobs])
-    return LeaseOut(
-        jobs=[
-            LeasedJobOut(
-                id=j.id,
-                kind=j.kind,
-                model=j.model,
-                attempt=j.attempt,
-                lease_until=j.lease_until,
-                request=llm.translate(settings.worker_engine, j.model, j.request),
-            )
-            for j in jobs
-        ]
-    )
+    out = []
+    for j in jobs:
+        try:
+            request = reading.attach_images(conn, settings, j.request)
+        except RenderError as exc:
+            queue.fail(conn, j.id, f"image de la page : {exc}", retryable=False, now=now(), max_attempts=settings.max_attempts)
+            log.warning("job %d: page image unavailable: %s", j.id, exc)
+            continue
+        out.append(LeasedJobOut(
+            id=j.id, kind=j.kind, model=j.model, attempt=j.attempt, lease_until=j.lease_until,
+            request=llm.translate(settings.worker_engine, j.model, request),
+        ))
+    return LeaseOut(jobs=out)
 
 
 @router.post("/jobs/{job_id}/result")
@@ -156,7 +159,7 @@ def result(
 ) -> OutcomeOut:
     try:
         outcome = queue.complete(
-            conn, job_id, body, now(), hooks=generation.HOOKS, max_attempts=settings.max_attempts
+            conn, job_id, body, now(), hooks=HOOKS, max_attempts=settings.max_attempts
         )
     except queue.JobNotFound:
         raise HTTPException(404, "job not found") from None

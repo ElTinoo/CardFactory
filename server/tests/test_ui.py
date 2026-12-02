@@ -3,6 +3,7 @@
 Skipped when Playwright's Chromium is not installed (python -m playwright install chromium).
 """
 
+import os
 import json
 import re
 import threading
@@ -534,4 +535,40 @@ def test_laboratory(page, live, tmp_path):
     expect(page.locator("table.scores thead")).to_contain_text("Brouillon Consignes courtes")
     page.click("button:has-text('Adopter la variante 2')")
     expect(page.locator(".toast")).to_contain_text("Brouillon adopté")
+    assert page.errors == []
+
+
+def test_read_scanned_pages(page, live, tmp_path):
+    from tests.test_reading import BLOCKS, image
+
+    login(page)
+    paths = []
+    for i in (2, 1):
+        paths.append(tmp_path / f"scan{i}.jpg")
+        paths[-1].write_bytes(image(f"scan {i}"))
+    page.set_input_files("#file-input", [str(p) for p in paths])
+    page.wait_for_selector(".prep-page", timeout=30000)
+    expect(page.locator(".prep-page")).to_have_count(2)  # the two photos make one document
+    page.click("button:has-text('Lire les 2 pages sans texte')")
+    expect(page.locator(".tag", has_text="lecture en attente")).to_have_count(2)
+    worker_answers(live, raw({**BLOCKS, "blocks": BLOCKS["blocks"] + [{"type": "paragraph", "level": 0, "text": XSS}]}))
+    area = page.locator("textarea.read-text").first
+    expect(area).to_be_visible(timeout=10000)
+    expect(page.locator("#reading-panel")).to_contain_text("2 pages lues à valider")
+    area.fill(area.input_value().replace("558", "CORRIGE"))
+    page.locator(".prep-page").first.locator("button:has-text('Valider ce texte')").click()
+    expect(page.locator(".tag", has_text="lue par le modèle, validée")).to_have_count(1)
+    expect(page.locator("#reading-panel")).to_contain_text("1 page lue à valider")
+    if shots := os.environ.get("UI_SHOTS"):
+        page.screenshot(path=f"{shots}/reading.png")
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.screenshot(path=f"{shots}/reading-phone.png")
+        assert page.evaluate("document.documentElement.scrollWidth") <= 390
+        page.set_viewport_size({"width": 1280, "height": 800})
+
+    page.click(".section-nav a:has-text('Génération')")
+    expect(page.locator(".warn", has_text="1 page lue à valider")).to_be_visible(timeout=15000)
+    page.click(".section-nav a:has-text('Texte découpé')")
+    expect(page.locator("summary .tag")).to_have_text("lu par le modèle : p. 1")
+    assert "CORRIGE" in page.locator(".chunk-text").first.text_content()
     assert page.errors == []

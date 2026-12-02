@@ -1,7 +1,7 @@
 ---
 title: Glossary
 tags: [overview]
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # Glossary
@@ -20,7 +20,7 @@ updated: 2026-11-30
 | **Neutral request** | `LLMRequest`: an engine-independent description of an LLM call, stored in the job. |
 | **Lease** | Temporary reservation of a job by a worker (`lease_until`); expires if the worker disappears. |
 | **Attempt** | Counted at lease time; `MAX_ATTEMPTS` (3) then `failed`. |
-| **Result hook** | Function run inside `queue.complete()`'s transaction to process a job's answer (`generation.HOOKS`). |
+| **Result hook** | Function run inside `queue.complete()`'s transaction to process a job's answer (`HOOKS` in `worker_api/routes.py`). |
 | **Collection copy** | The app's own `collection.anki2`, a cache synced with the `sync` service. |
 | **Full sync** | Anki's whole-collection transfer; the app only ever *downloads*. |
 | **usn** | Anki's update sequence number; `-1` means "changed locally, not yet pushed". |

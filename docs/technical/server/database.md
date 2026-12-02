@@ -2,7 +2,7 @@
 title: Database
 tags: [server, database]
 sources: [server/app/db/connection.py, server/app/db/migrate.py, server/app/db/migrations/]
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # Database
@@ -40,6 +40,7 @@ generation start.
 | 8 | `0008_worker_gpu.sql` | `worker_status.gpu_vendor/gpu_card/gpu_reason` |
 | 9 | `0009_settings.sql` | `settings` (UI overrides), `worker_status.config_json` |
 | 12 | `0012_lab.sql` | `profile_drafts`, `test_sets`, `test_set_items`, `trials`, `trial_outputs`, `trial_ratings`, `trial_prefs`; index on jobs' trial |
+| 13 | `0013_reading.sql` | `page_texts`; `jobs.document_id`, `jobs.page_no`; `documents.title_custom` |
 | 11 | `0011_profile_origin.sql` | `profiles.origin` (`file` or `ui`), `profiles.updated_at` |
 | 10 | `0010_preparation.sql` | `documents.prep_rules_json`; `document_pages` rebuilt to accept `excluded = 'user'` |
 
@@ -60,8 +61,9 @@ erDiagram
 |---|---|---|
 | `documents` | `sha256` UNIQUE, `status`, `profile_id`, `deck`, `pages`, `title`, `error`, `chunk_target_tokens`, `purge_after`, `purged_at` | statuses: [Life cycles](../overview/lifecycles.md) |
 | `document_pages` | PK (`document_id`, `page_no`), `char_count`, `image_count`, `needs_ocr`, `excluded` (`toc`/`blank`) | rewritten at each extraction |
+| `page_texts` | PK (`document_id`, `page_no`), `text` (Markdown), `validated`, `edited`, `model`, `prompt_version` | kept across extractions ([Reading pages](reading.md)) |
 | `chunks` | UNIQUE (`document_id`, `idx`), `page_start`, `page_end`, `heading_path`, `text` | rewritten at each extraction |
-| `jobs` | `kind` (`generate`/`ocr`/`embed`), `model`, `payload_json` (an `LLMRequest`), `status`, `lease_until`, `attempts`, `result_json`, `error`, `chunk_id`, `context_json` | `CHECK ((status='leased') = (lease_until IS NOT NULL))` |
+| `jobs` | `kind` (`generate`/`ocr`/`embed`), `model`, `payload_json` (an `LLMRequest`), `status`, `lease_until`, `attempts`, `result_json`, `error`, `chunk_id`, `context_json`, `document_id` and `page_no` (`ocr`) | `CHECK ((status='leased') = (lease_until IS NOT NULL))` |
 | `card_drafts` | `note_type`, `fields_json`, `original_fields_json`, `tags`, `source_excerpt`, `importance`, `excerpt_found`, `status`, `anki_guid` UNIQUE, `anki_state`, `anki_note_id`, `reviewed_at` | `fields_json` is plain text; HTML only at export |
 | `profiles` | `name` UNIQUE, `settings_json` (full `ProfileSpec`) | `deck`, `allowed_note_types`, `prompt_template`, `examples_json` are denormalized copies |
 | `sessions` | `token_hash` PK (SHA-256), `created_at`, `last_seen`, `expires_at`, `user_agent` | |

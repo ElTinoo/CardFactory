@@ -13,9 +13,13 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
   of the same stock kind ("Basique"), its fields mapped in order; cards added to the copy but never pushed are re-sent.
 - **Generation progress** is shown per chunk (progress bar, pass in progress, what waits and why: worker absent, GPU
   busy), and only that panel refreshes: the cards list and its selection no longer jump every 4 seconds.
+- A name given to a document survives a new chunking; the document page stays on the section opened while chunking.
 - **Worker**: no more 30 s pause between jobs when the GPU still looks busy from the previous answer.
 
 ### Added
+- **Scanned pages and photos**: JPEG and PNG images can be uploaded (several together make one document); pages are
+  read by the vision model on request, page by page or all those without text, into Markdown shown next to the image,
+  corrected and validated by the user before it joins the document.
 - **Laboratory**: named test sets (random draw or manual pick), profile drafts (prompt version included), trials of
   one variant or two compared blind, rating card by card with preferences, scores when the blind is lifted, and
   adoption of a draft. Trial cards never reach documents or Anki.

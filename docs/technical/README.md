@@ -1,7 +1,7 @@
 ---
 title: CardFactory technical documentation
 tags: [index]
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # CardFactory technical documentation
@@ -28,6 +28,7 @@ and points to the source files. Keep it up to date with the code: see [Maintaini
 | [Job queue](server/job-queue.md) | enqueue, lease, complete, fail, result hooks |
 | [LLM requests](server/llm-requests.md) | neutral `LLMRequest`, Ollama adapter |
 | [Extraction and chunking](server/extraction.md) | upload, child process, PDF rules |
+| [Reading pages](server/reading.md) | photos and scans read by the vision model, validated texts |
 | [Profiles](server/profiles.md) | YAML profiles, note type resolution |
 | [Generation](server/generation.md) | strategies, base prompt files, schemas, validation |
 | [Review](server/review.md) | review actions, document status |

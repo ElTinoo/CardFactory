@@ -48,11 +48,11 @@ export const post = (path, body = {}) => api("POST", path, body);
 export const patch = (path, body) => api("PATCH", path, body);
 export const del = (path) => api("DELETE", path);
 
-/** Upload with progress (fetch cannot report upload progress). */
+/** Upload with progress (fetch cannot report upload progress): a PDF, or an array of images (one document). */
 export function upload(file, onProgress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", "/api/documents");
+    xhr.open("POST", Array.isArray(file) ? "/api/documents/images" : "/api/documents");
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     xhr.onload = () => {
       let data = null;
@@ -63,7 +63,8 @@ export function upload(file, onProgress) {
     };
     xhr.onerror = () => reject(new ApiError(0, "Serveur injoignable"));
     const form = new FormData();
-    form.append("file", file);
+    if (Array.isArray(file)) file.forEach((f) => form.append("files", f));
+    else form.append("file", file);
     xhr.send(form);
   });
 }

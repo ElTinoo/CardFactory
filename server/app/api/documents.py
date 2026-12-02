@@ -3,9 +3,9 @@
 import hashlib
 import json
 import logging
+import os
 import subprocess
 import sys
-import os
 import secrets
 import sqlite3
 from pathlib import Path
@@ -17,14 +17,15 @@ from pydantic import BaseModel, Field
 
 from starlette.concurrency import run_in_threadpool
 
-from app import anki_export, documents
+from app import anki_export, documents, reading
 from app.anki_bridge import AnkiError
 from app.anki_bridge import Busy as AnkiBusy
 from app.api import protected
 from app.config import Settings
 from app.deps import Clock, db_conn, get_app_settings, get_clock
 from app.pipeline import pdf
-from app.pipeline.extractor import SERVER_DIR, cache_dir, file_path, layout_path, remove_derived
+from app.pipeline.extractor import SERVER_DIR, file_path, layout_path, remove_derived
+from app.pipeline.render import RenderError, render_page
 
 log = logging.getLogger("cardfactory.documents")
 
@@ -34,6 +35,8 @@ Now = Annotated[Clock, Depends(get_clock)]
 
 COPY_CHUNK = 1024 * 1024
 PDF_MAGIC = b"%PDF-"
+IMAGE_MAGIC = (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n")
+MAX_IMAGES = 200
 
 
 class PageOut(BaseModel):
@@ -56,6 +59,7 @@ class DocumentOut(BaseModel):
     created_at: int
     chunk_count: int | None = None
     ocr_pages: int | None = None
+    texts_to_validate: int | None = None  # pages read by the model, not validated yet
     drafts_total: int | None = None
     drafts_to_review: int | None = None
     drafts_kept: int | None = None  # accepted or edited
@@ -76,6 +80,7 @@ class ChunkOut(BaseModel):
     heading_path: str | None
     tokens: int
     text: str
+    read_pages: list[int] = []  # pages whose text was read by the vision model
 
 
 class Zone(BaseModel):
@@ -173,6 +178,66 @@ async def upload(
     return DocumentOut(**_doc_out(documents.get(conn, doc_id)))
 
 
+@protected.post("/documents/images", status_code=201, tags=["documents"])
+async def upload_images(
+    request: Request,
+    files: Annotated[list[UploadFile], File()],
+    conn: Conn,
+    settings: AppSettings,
+    clock: Now,
+) -> DocumentOut:
+    """Photos or scans (JPEG, PNG) → one document, a page each, in the order received."""
+    if len(files) > min(MAX_IMAGES, settings.max_pages):
+        raise HTTPException(422, f"trop d'images (au plus {min(MAX_IMAGES, settings.max_pages)})")
+    max_bytes = settings.max_upload_mb * 1024 * 1024
+    incoming = settings.files_dir / ".incoming"
+    incoming.mkdir(parents=True, exist_ok=True)
+    token, digest, total, parts = secrets.token_hex(8), hashlib.sha256(b"images"), 0, []
+    pdf_tmp = incoming / f"{token}.part"
+    try:
+        for i, file in enumerate(files):
+            part = incoming / f"{token}-{i}.part"
+            parts.append(part)
+            one, head = hashlib.sha256(), b""
+            with open(part, "wb") as out:
+                while data := await file.read(COPY_CHUNK):
+                    total += len(data)
+                    if total > max_bytes:
+                        raise HTTPException(413, f"file too large (max {settings.max_upload_mb} MB)")
+                    head = head or data[:8]
+                    one.update(data)
+                    out.write(data)
+            if not head.startswith(IMAGE_MAGIC):
+                raise HTTPException(415, f"{_safe_name(file.filename)} : ni JPEG ni PNG")
+            digest.update(one.digest())
+        sha256 = digest.hexdigest()  # of the images: the PDF made from them differs at each run
+        existing = documents.by_sha256(conn, sha256)
+        if existing is not None:
+            return JSONResponse({"detail": "document already uploaded", "id": existing["id"]}, status_code=409)
+        cmd = [sys.executable, "-m", "app.pipeline.images_child", str(pdf_tmp), *map(str, parts),
+               "--max-memory-mb", str(settings.extract_max_memory_mb)]
+        try:
+            proc = await run_in_threadpool(subprocess.run, cmd, cwd=SERVER_DIR, capture_output=True, text=True,
+                                           timeout=settings.extract_timeout, check=False)
+        except subprocess.TimeoutExpired:
+            raise HTTPException(422, "conversion des images trop longue") from None
+        if proc.returncode != 0 or not pdf_tmp.exists():
+            raise HTTPException(422, (proc.stderr.strip().splitlines() or ["image illisible"])[-1][:200])
+        size = pdf_tmp.stat().st_size
+        os.replace(pdf_tmp, file_path(settings, sha256))
+    finally:
+        for tmp in (*parts, pdf_tmp):
+            tmp.unlink(missing_ok=True)
+    try:
+        doc_id = documents.create(conn, filename=_safe_name(files[0].filename), sha256=sha256, size_bytes=size, now=clock())
+    except sqlite3.IntegrityError:
+        existing = documents.by_sha256(conn, sha256)
+        return JSONResponse({"detail": "document already uploaded", "id": existing["id"]}, status_code=409)
+    log.info("document %d uploaded (%d images, %d bytes)", doc_id, len(files), size)
+    request.app.state.extractor.wake()
+    return DocumentOut(**_doc_out(documents.get(conn, doc_id)))
+
+
 @protected.get("/documents", tags=["documents"])
 def list_documents(conn: Conn) -> list[DocumentOut]:
     return [
@@ -181,6 +246,7 @@ def list_documents(conn: Conn) -> list[DocumentOut]:
                 r,
                 chunk_count=r["chunk_count"],
                 ocr_pages=r["ocr_pages"],
+                texts_to_validate=r["texts_to_validate"],
                 drafts_total=r["drafts_total"],
                 drafts_to_review=r["drafts_to_review"],
                 drafts_kept=r["drafts_kept"],
@@ -200,6 +266,7 @@ def get_document(doc_id: int, conn: Conn) -> DocumentDetail:
             row,
             chunk_count=len(documents.chunks(conn, doc_id)),
             ocr_pages=sum(p["needs_ocr"] for p in page_rows),
+            texts_to_validate=reading.state(conn, doc_id)["to_validate"],
         ),
         page_info=[PageOut(**{k: p[k] for k in p.keys() if k in PageOut.model_fields}) for p in page_rows],
     )
@@ -208,6 +275,7 @@ def get_document(doc_id: int, conn: Conn) -> DocumentDetail:
 @protected.get("/documents/{doc_id}/chunks", tags=["documents"])
 def get_chunks(doc_id: int, conn: Conn) -> list[ChunkOut]:
     _get_or_404(conn, doc_id)
+    read = list(reading.validated_texts(conn, doc_id))
     return [
         ChunkOut(
             id=c["id"],
@@ -217,6 +285,7 @@ def get_chunks(doc_id: int, conn: Conn) -> list[ChunkOut]:
             heading_path=c["heading_path"],
             tokens=max(1, len(c["text"]) // 4),
             text=c["text"],
+            read_pages=[n for n in read if (c["page_start"] or 0) <= n <= (c["page_end"] or 0)],
         )
         for c in documents.chunks(conn, doc_id)
     ]
@@ -243,7 +312,7 @@ def rename_document(doc_id: int, body: RenameBody, conn: Conn) -> DocumentOut:
     title = " ".join(body.title.split())
     if not title:
         raise HTTPException(422, "le nom ne peut pas être vide")
-    conn.execute("UPDATE documents SET title = ? WHERE id = ?", (title, doc_id))
+    conn.execute("UPDATE documents SET title = ?, title_custom = 1 WHERE id = ?", (title, doc_id))
     return DocumentOut(**_doc_out(documents.get(conn, doc_id)))
 
 
@@ -296,22 +365,85 @@ def page_image(doc_id: int, page: int, conn: Conn, settings: AppSettings, w: int
     if row["pages"] and not 1 <= page <= row["pages"]:
         raise HTTPException(404, "page inconnue")
     width = min(RENDER_WIDTHS, key=lambda x: abs(x - w))
-    out = cache_dir(settings, row["sha256"]) / f"{page}-{width}.png"
-    if not out.exists():
-        out.parent.mkdir(parents=True, exist_ok=True)
-        tmp = out.with_suffix(f".{secrets.token_hex(4)}.part")
-        cmd = [sys.executable, "-m", "app.pipeline.render_child", str(file_path(settings, row["sha256"])),
-               str(page), str(width), str(tmp), "--max-memory-mb", str(settings.extract_max_memory_mb)]
-        try:
-            proc = subprocess.run(cmd, cwd=SERVER_DIR, capture_output=True, text=True, timeout=60, check=False)
-        except subprocess.TimeoutExpired:
-            tmp.unlink(missing_ok=True)
-            raise HTTPException(500, "rendu de la page trop long") from None
-        if proc.returncode != 0 or not tmp.exists():
-            tmp.unlink(missing_ok=True)
-            raise HTTPException(500, (proc.stderr.strip().splitlines() or ["rendu impossible"])[-1][:200])
-        os.replace(tmp, out)
+    try:
+        out = render_page(settings, row["sha256"], page, width)
+    except RenderError as exc:
+        raise HTTPException(500, str(exc)) from None
     return FileResponse(out, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
+
+
+# --- pages read by the vision model (app/reading.py) ---------------------------------------------
+
+
+class ReadBody(BaseModel):
+    pages: list[int] | None = Field(default=None, max_length=5000)  # None: every page without text
+
+
+class PageTextBody(BaseModel):
+    text: str = Field(max_length=reading.MAX_TEXT_CHARS)
+    validated: bool
+
+
+def _readable(conn: sqlite3.Connection, doc_id: int, page: int | None = None) -> sqlite3.Row:
+    row = _get_or_404(conn, doc_id)
+    locked = _prep_lock(conn, row)
+    if not locked and row["status"] in (documents.GENERATING, documents.IN_REVIEW, documents.VALIDATED, documents.IN_ANKI):
+        locked = "la génération des cartes a commencé"
+    if locked:
+        raise HTTPException(409, locked)
+    if page is not None and not 1 <= page <= (row["pages"] or 0):
+        raise HTTPException(404, "page inconnue")
+    return row
+
+
+@protected.get("/documents/{doc_id}/reading", tags=["documents"])
+def get_reading(doc_id: int, conn: Conn) -> dict:
+    row = _get_or_404(conn, doc_id)
+    return {**reading.state(conn, doc_id), "status": row["status"]}
+
+
+@protected.post("/documents/{doc_id}/reading", tags=["documents"])
+def start_reading(doc_id: int, body: ReadBody, conn: Conn, settings: AppSettings, clock: Now) -> dict:
+    """Queue the reading of pages by the vision model; a text already there is replaced when the answer comes."""
+    row = _readable(conn, doc_id)
+    if body.pages is not None and any(not 1 <= n <= (row["pages"] or 0) for n in body.pages):
+        raise HTTPException(422, "page hors du document")
+    try:
+        return {"jobs": reading.start(conn, doc_id, body.pages, settings, clock())}
+    except reading.ReadingError as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
+@protected.delete("/documents/{doc_id}/reading", tags=["documents"])
+def cancel_reading(doc_id: int, conn: Conn) -> dict:
+    _get_or_404(conn, doc_id)
+    return {"cancelled": reading.cancel(conn, doc_id)}
+
+
+@protected.post("/documents/{doc_id}/reading/validate", tags=["documents"])
+def validate_reading(doc_id: int, request: Request, conn: Conn, clock: Now) -> dict:
+    """Validate every page read."""
+    _readable(conn, doc_id)
+    n = reading.validate_all(conn, doc_id, clock())
+    request.app.state.extractor.wake()
+    return {"validated": n}
+
+
+@protected.put("/documents/{doc_id}/pages/{page}/text", status_code=204, tags=["documents"])
+def save_page_text(doc_id: int, page: int, body: PageTextBody, request: Request, conn: Conn, clock: Now) -> None:
+    _readable(conn, doc_id, page)
+    try:
+        reading.save_text(conn, doc_id, page, body.text, body.validated, clock())
+    except LookupError:
+        raise HTTPException(404, "cette page n'a pas été lue") from None
+    request.app.state.extractor.wake()
+
+
+@protected.delete("/documents/{doc_id}/pages/{page}/text", status_code=204, tags=["documents"])
+def delete_page_text(doc_id: int, page: int, request: Request, conn: Conn) -> None:
+    _readable(conn, doc_id, page)
+    reading.delete_text(conn, doc_id, page)
+    request.app.state.extractor.wake()
 
 
 @protected.delete("/documents/{doc_id}", status_code=204, tags=["documents"])

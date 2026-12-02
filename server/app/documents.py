@@ -32,6 +32,7 @@ def list_all(conn: sqlite3.Connection) -> list[sqlite3.Row]:
         "SELECT d.*,"
         " (SELECT COUNT(*) FROM chunks c WHERE c.document_id = d.id) AS chunk_count,"
         " (SELECT COUNT(*) FROM document_pages p WHERE p.document_id = d.id AND p.needs_ocr = 1) AS ocr_pages,"
+        " (SELECT COUNT(*) FROM page_texts t WHERE t.document_id = d.id AND t.validated = 0) AS texts_to_validate,"
         " (SELECT COUNT(*) FROM card_drafts k JOIN chunks c ON c.id = k.chunk_id WHERE c.document_id = d.id)"
         " AS drafts_total,"
         " (SELECT COUNT(*) FROM card_drafts k JOIN chunks c ON c.id = k.chunk_id"
@@ -85,7 +86,8 @@ def store_extraction(conn: sqlite3.Connection, doc_id: int, result: dict[str, An
             ],
         )
         conn.execute(
-            "UPDATE documents SET status = ?, pages = ?, title = ?, error = NULL WHERE id = ?",
+            "UPDATE documents SET status = ?, pages = ?, title = CASE WHEN title_custom = 1 THEN title ELSE ? END,"
+            " error = NULL WHERE id = ?",
             (CHUNKED, result["page_count"], result["title"], doc_id),
         )
 

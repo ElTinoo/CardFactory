@@ -2,7 +2,7 @@
 title: Upload, extraction and chunking
 tags: [server, pipeline, pdf]
 sources: [server/app/api/documents.py, server/app/documents.py, server/app/pipeline/extractor.py, server/app/pipeline/extract_child.py, server/app/pipeline/pdf.py]
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # Upload, extraction and chunking
@@ -59,8 +59,9 @@ Pipeline, page by page then document-wide:
 8. `guess_title` — the PDF metadata title (unless "Untitled", "Microsoft…"), else the largest line of page 1, else
    the file name.
 
-Images and diagrams are ignored in v0.1 (pages flagged `needs_ocr`
-await v0.3).
+Images and diagrams are ignored, except on pages [read by the vision model](reading.md): `extract(…, texts={page:
+Markdown})` (validated texts, sent to the child on stdin) replaces these pages' lines by `read_blocks`, whose headings
+and paragraphs enter `build_sections` as they are. A page excluded by the user stays excluded.
 
 ## Preparation (the user's rules)
 `pdf.Rules` (from `documents.prep_rules_json`, migration 0010) is passed to the child (`--rules`) and **wins over the

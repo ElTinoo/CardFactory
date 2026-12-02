@@ -2,7 +2,7 @@
 title: LLM requests and engine adapters
 tags: [server, llm]
 sources: [server/app/llm/request.py, server/app/llm/ollama.py, server/app/llm/__init__.py]
-updated: 2026-11-30
+updated: 2026-12-02
 ---
 
 # LLM requests and engine adapters
@@ -12,7 +12,7 @@ updated: 2026-11-30
 
 | Field | Type | Rule |
 |---|---|---|
-| `messages` | `[Message]` ≥ 1 | `role` system/user/assistant, `content`, `images` (base64, for vision) |
+| `messages` | `[Message]` ≥ 1 | `role` system/user/assistant, `content`, `images` (base64, or `page:<document>:<number>`, rendered at lease time by `reading.attach_images`) |
 | `output_schema` | JSON schema or `None` | mandatory for `generate` and `ocr` jobs (checked by `queue.enqueue`) |
 | `num_ctx` | int > 0 | **always explicit**: engine defaults are far below what models support |
 | `temperature` | 0–2 | optional |

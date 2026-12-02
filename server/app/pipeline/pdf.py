@@ -8,7 +8,9 @@ Pure functions over a pymupdf document; no database, no network. The rules:
 4. headings are short lines larger than the body text, or in a different font
    at least as large, or numbered and bold; levels come from the numbering
    (4.2.1 → 3) when present, else from the heading size (at most 3 levels);
-5. sections are packed into chunks of about `target_tokens`, never cutting a
+5. a page read by the vision model and validated by the user gives its Markdown text
+   instead of its lines (headings included);
+6. sections are packed into chunks of about `target_tokens`, never cutting a
    paragraph, never merging across top-level sections.
 """
 
@@ -53,6 +55,8 @@ class Line:
     x1: float = 0.0
     top: bool = False  # in the top band of the page (slide titles)
     margin: bool = False  # in the top or bottom margin (running headers, footers)
+    # Blocks of a page read by the vision model: 0 = a whole paragraph, 1-3 = a heading; None = a PDF line.
+    read: int | None = None
 
 
 @dataclass
@@ -62,6 +66,7 @@ class PageInfo:
     image_count: int
     needs_ocr: bool = False
     excluded: str | None = None  # "toc" | "blank" | "user"
+    read: bool = False  # its text comes from the vision model
 
 
 @dataclass
@@ -304,6 +309,27 @@ def is_toc_page(lines: list[Line]) -> bool:
     return (keyword and toc_like >= 3) or (len(lines) >= 8 and toc_like / len(lines) >= 0.4)
 
 
+def read_blocks(text: str, page_no: int) -> list[Line]:
+    """The Markdown of a page read by the vision model, as ready-made headings and paragraphs."""
+    out = []
+    for i, block in enumerate(re.split(r"\n\s*\n", text.strip())):
+        paragraph: list[str] = []
+
+        def flush():
+            if paragraph:
+                out.append(Line(page_no, i, "\n".join(paragraph), 0, "", False, read=0))
+                paragraph.clear()
+
+        for line in block.splitlines():
+            if m := re.match(r"^(#{1,6})\s+(\S.*)$", line):
+                flush()
+                out.append(Line(page_no, i, m[2].strip(), 0, "", False, read=min(MAX_LEVEL, len(m[1]))))
+            elif line.strip():
+                paragraph.append(line.rstrip())
+        flush()
+    return out
+
+
 # --- headings ---------------------------------------------------------------------
 
 
@@ -402,7 +428,8 @@ def build_sections(
     lines: list[Line], body: tuple[float, str], page_count: int
 ) -> tuple[list[Section], list[Heading]]:
     block_sizes = collections.Counter((line.page, line.block) for line in lines)
-    flags = [is_heading_candidate(line, body, block_sizes[(line.page, line.block)]) for line in lines]
+    flags = [line.read is None and is_heading_candidate(line, body, block_sizes[(line.page, line.block)])
+             for line in lines]
     candidates = [line for line, f in zip(lines, flags) if f]
     levels_by_cand = assign_levels(candidates, page_count)
 
@@ -427,6 +454,14 @@ def build_sections(
     prev: Line | None = None
     prev_was_heading = False
     for line, is_head in zip(lines, flags):
+        if line.read is not None:
+            flush_paragraph()
+            if line.read:
+                open_section(line.read, line.text, line.page)
+            else:
+                sections[-1].paragraphs.append((line.page, line.text))
+            prev, prev_was_heading = None, False
+            continue
         if is_head:
             level = levels_by_cand[cand_i]
             cand_i += 1
@@ -584,13 +619,13 @@ def guess_title(doc: pymupdf.Document, first_page_lines: list[Line], fallback: s
 
 
 def extract(doc: pymupdf.Document, *, target_tokens: int, fallback_title: str = "Document",
-            rules: Rules | None = None) -> Extraction:
+            rules: Rules | None = None, texts: dict[int, str] | None = None) -> Extraction:
     if doc.needs_pass:
         raise ExtractionError("PDF protégé par mot de passe")
     if not doc.is_pdf:
         raise ExtractionError("ce fichier n'est pas un PDF")
 
-    rules = rules or Rules()
+    rules, texts = rules or Rules(), texts or {}
     raw: dict[int, list[Line]] = {}
     infos: dict[int, PageInfo] = {}
     sizes: dict[int, tuple[float, float]] = {}
@@ -631,6 +666,13 @@ def extract(doc: pymupdf.Document, *, target_tokens: int, fallback_title: str = 
         forced = rules.pages.get(n)
         if forced == "exclude":
             info.excluded = "user"
+        elif n in texts:
+            info.read = True
+            blocks = read_blocks(texts[n], n)
+            info.char_count = sum(len(b.text) for b in blocks)
+            kept.extend(blocks)
+            decisions[n] = [(line, "read") for line, _ in page_decisions]
+            continue
         elif forced != "include":
             if is_toc_page(not_repeated):  # bare page numbers are what gives a TOC away
                 info.excluded = "toc"
@@ -643,13 +685,13 @@ def extract(doc: pymupdf.Document, *, target_tokens: int, fallback_title: str = 
             kept.extend(page_lines)
         decisions[n] = page_decisions
 
-    body = body_style(kept)
+    body = body_style([line for line in kept if line.read is None])
     sections, headings = build_sections(kept, body, doc.page_count)
     chunks = build_chunks(sections, target_tokens)
     heading_level = {(h.page, h.text): h.level for h in headings}
     layout = [layout_page(n, sizes[n], infos[n], decisions[n], heading_level, chunks) for n in raw]
     return Extraction(
-        title=guess_title(doc, raw.get(1, []), fallback_title),
+        title=guess_title(doc, raw.get(1, []), next((b.text for b in kept if b.read), fallback_title)),
         page_count=doc.page_count,
         pages=list(infos.values()),
         chunks=chunks,
@@ -668,7 +710,7 @@ def layout_page(n: int, size: tuple[float, float], info: PageInfo, decisions: li
     page_out = bool(info.excluded or info.needs_ocr)
     return {
         "page": n, "width": round(size[0], 1), "height": round(size[1], 1),
-        "excluded": info.excluded, "needs_ocr": info.needs_ocr,
+        "excluded": info.excluded, "needs_ocr": info.needs_ocr, "read": info.read,
         "chunks": [c.idx for c in chunks if c.page_start <= n <= c.page_end],
         "lines": [
             {"x0": round(line.x0, 1), "y0": round(line.y0, 1), "x1": round(max(line.x1, line.x0 + 1), 1),
@@ -681,7 +723,7 @@ def layout_page(n: int, size: tuple[float, float], info: PageInfo, decisions: li
 
 
 def extract_file(path: str, *, target_tokens: int, max_pages: int, fallback_title: str = "Document",
-                 rules: Rules | None = None) -> Extraction:
+                 rules: Rules | None = None, texts: dict[int, str] | None = None) -> Extraction:
     try:
         doc = pymupdf.open(path, filetype="pdf")
     except Exception as exc:  # pymupdf raises several exception types on broken files
@@ -691,4 +733,4 @@ def extract_file(path: str, *, target_tokens: int, max_pages: int, fallback_titl
             raise ExtractionError(f"trop de pages ({doc.page_count} > {max_pages})")
         if doc.page_count == 0:
             raise ExtractionError("PDF vide")
-        return extract(doc, target_tokens=target_tokens, fallback_title=fallback_title, rules=rules)
+        return extract(doc, target_tokens=target_tokens, fallback_title=fallback_title, rules=rules, texts=texts)

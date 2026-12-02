@@ -1,0 +1,230 @@
+"""Pages read by the vision model: images import, ocr jobs, validated texts in the chunking."""
+
+import base64
+import json
+
+import pymupdf
+import pytest
+
+from app import reading
+from app.pipeline import pdf
+from app.queue import InvalidResult
+from tests.gen_helpers import raw
+from tests.pdf_factory import PageSpec, build, to_bytes
+from tests.test_documents_api import extract_all, upload
+from tests.test_generation_api import AUTH, app_client, profile_id  # noqa: F401  (fixture)
+
+BLOCKS = {"blocks": [
+    {"type": "heading", "level": 1, "text": "Tortilla"},
+    {"type": "paragraph", "level": 0, "text": "Les pommes de terre sont cuites au four."},
+    {"type": "table", "level": 0, "text": "| | Classique |\n|---|---|\n| Kcal | 558 |"},
+    {"type": "heading", "level": 2, "text": "Étapes"},
+    {"type": "list", "level": 0, "text": "1. Préchauffez le four à 190 °C.\n2. Battez les œufs."},
+    {"type": "figure", "level": 0, "text": "Une poêle."},
+]}
+
+
+def image(text="scan", w=300, h=400, fmt="jpeg") -> bytes:
+    doc = pymupdf.open()
+    doc.new_page(width=w, height=h).insert_text((40, 60), text, fontsize=24)
+    return doc[0].get_pixmap().tobytes(fmt)
+
+
+def upload_images(client, *images):
+    return client.post("/api/documents/images", files=[("files", (f"scan{i}.jpg", d, "image/jpeg")) for i, d in enumerate(images)])
+
+
+def scanned(client, n=2) -> int:
+    r = upload_images(client, *[image(f"scan {i}") for i in range(n)])
+    assert r.status_code == 201, r.text
+    extract_all(client)
+    return r.json()["id"]
+
+
+def lease(client, n=10):
+    return client.post(f"/api/worker/lease?max={n}", json={"worker_id": "w"}, headers=AUTH).json()["jobs"]
+
+
+def answer(client, job, data=BLOCKS):
+    body = raw(data) if isinstance(data, str) else raw(json.dumps(data))
+    return client.post(f"/api/worker/jobs/{job['id']}/result", json=body, headers=AUTH)
+
+
+def chunks_text(client, doc):
+    return "\n".join(c["text"] for c in client.get(f"/api/documents/{doc}/chunks").json())
+
+
+# --- images ------------------------------------------------------------------------------------
+
+
+def test_images_become_one_document(app_client, settings):
+    images = [image("un"), image("deux", 400, 300, "png")]
+    r = upload_images(app_client, *images)
+    assert r.status_code == 201, r.text
+    extract_all(app_client)
+    doc = app_client.get(f"/api/documents/{r.json()['id']}").json()
+    assert (doc["pages"], doc["ocr_pages"], doc["status"], doc["chunk_count"]) == (2, 2, "chunked", 0)
+    sizes = [(p["width"], p["height"]) for p in app_client.get(f"/api/documents/{doc['id']}/layout").json()["pages"]]
+    assert sizes[0][0] < sizes[0][1] and sizes[1][0] > sizes[1][1]
+    assert upload_images(app_client, *images).status_code == 409  # same images
+    assert upload_images(app_client, *images[::-1]).status_code == 201  # another order: another document
+    assert not list((settings.files_dir / ".incoming").iterdir())
+
+
+def test_camera_orientation_is_applied(app_client):
+    data = image("couché", 400, 300)
+    exif = b"Exif\x00\x00MM\x00*\x00\x00\x00\x08\x00\x01\x01\x12\x00\x03\x00\x00\x00\x01\x00\x06\x00\x00\x00\x00\x00\x00"
+    rotated = data[:2] + b"\xff\xe1" + (len(exif) + 2).to_bytes(2, "big") + exif + data[2:]
+    doc = upload_images(app_client, rotated).json()["id"]
+    extract_all(app_client)
+    page = app_client.get(f"/api/documents/{doc}/layout").json()["pages"][0]
+    assert page["height"] > page["width"]
+
+
+def test_bad_images_are_refused(app_client, settings):
+    assert upload_images(app_client, b"GIF89a....").status_code == 415
+    r = upload_images(app_client, image(), b"\xff\xd8\xff" + b"garbage" * 20)
+    assert r.status_code == 422, r.text
+    assert not list((settings.files_dir / ".incoming").iterdir()) and not list(settings.files_dir.glob("*.pdf"))
+
+
+# --- reading -------------------------------------------------------------------------------------
+
+
+def test_read_correct_validate_generate(app_client, db):
+    doc = scanned(app_client)
+    assert app_client.post(f"/api/documents/{doc}/reading", json={}).json() == {"jobs": 2}
+    assert app_client.post(f"/api/documents/{doc}/reading", json={}).json() == {"jobs": 0}  # already queued
+    # no picture in the database; rendered for the worker
+    assert "page:" in db.execute("SELECT payload_json FROM jobs").fetchone()[0]
+    r = app_client.post(f"/api/documents/{doc}/generate", json={"profile_id": profile_id(app_client, "one")})
+    assert r.status_code == 409 and "lecture" in r.json()["detail"]
+
+    jobs = lease(app_client)
+    assert [j["kind"] for j in jobs] == ["ocr", "ocr"]
+    sent = base64.b64decode(jobs[0]["request"]["body"]["messages"][1]["images"][0])
+    pix = pymupdf.Pixmap(sent)
+    assert sent.startswith(b"\xff\xd8") and pix.width == reading.IMAGE_WIDTH
+    assert answer(app_client, jobs[0]).json()["status"] == "done"
+    state = app_client.get(f"/api/documents/{doc}/reading").json()
+    assert (state["active"], state["to_validate"]) == (1, 1) and state["pages"]["2"]["job"] == "running"
+    text = state["pages"]["1"]["text"]
+    assert text.startswith("# Tortilla\n\nLes pommes") and "\n\n## Étapes\n\n1. Pré" in text and "[Figure] Une poêle." in text
+    answer(app_client, jobs[1], {"blocks": [{"type": "paragraph", "level": 0, "text": "Page deux."}]})
+
+    # nothing joins the document before validation
+    extract_all(app_client)
+    assert chunks_text(app_client, doc) == ""
+    fixed = text.replace("558", "559")
+    assert app_client.put(f"/api/documents/{doc}/pages/1/text", json={"text": fixed, "validated": True}).status_code == 204
+    extract_all(app_client)
+    got = chunks_text(app_client, doc)
+    assert "| Kcal | 559 |" in got and "1. Préchauffez le four à 190 °C.\n2. Battez" in got and "Page deux" not in got
+    chunk = app_client.get(f"/api/documents/{doc}/chunks").json()[0]
+    assert chunk["read_pages"] == [1] and chunk["heading_path"].startswith("Tortilla")
+    detail = app_client.get(f"/api/documents/{doc}").json()
+    assert (detail["title"], detail["ocr_pages"], detail["texts_to_validate"]) == ("Tortilla", 1, 1)
+    assert app_client.get(f"/api/documents/{doc}/reading").json()["pages"]["1"]["edited"] is True
+
+    assert app_client.post(f"/api/documents/{doc}/reading/validate").json() == {"validated": 1}
+    extract_all(app_client)
+    assert "Page deux." in chunks_text(app_client, doc)
+    # the texts survive another chunking
+    app_client.post(f"/api/documents/{doc}/reextract", json={"target_tokens": 400})
+    extract_all(app_client)
+    assert "559" in chunks_text(app_client, doc)
+    # back to the page without text
+    assert app_client.delete(f"/api/documents/{doc}/pages/1/text").status_code == 204
+    extract_all(app_client)
+    assert "559" not in chunks_text(app_client, doc)
+
+    r = app_client.post(f"/api/documents/{doc}/generate", json={"profile_id": profile_id(app_client, "one")})
+    assert r.status_code == 200, r.text
+    assert app_client.post(f"/api/documents/{doc}/reading", json={"pages": [1]}).status_code == 409  # cards started
+
+
+def test_reading_again_replaces_a_validated_text(app_client):
+    doc = scanned(app_client, 1)
+    app_client.post(f"/api/documents/{doc}/reading", json={})
+    answer(app_client, lease(app_client)[0])
+    app_client.post(f"/api/documents/{doc}/reading/validate")
+    extract_all(app_client)
+    assert "Tortilla" in chunks_text(app_client, doc)
+    assert app_client.post(f"/api/documents/{doc}/reading", json={"pages": [1]}).json() == {"jobs": 1}
+    answer(app_client, lease(app_client)[0], {"blocks": [{"type": "paragraph", "level": 0, "text": "Nouveau."}]})
+    extract_all(app_client)
+    state = app_client.get(f"/api/documents/{doc}/reading").json()
+    assert state["pages"]["1"]["text"] == "Nouveau." and state["to_validate"] == 1
+    assert chunks_text(app_client, doc) == ""  # to validate again
+
+
+def test_failures_cancel_and_refusals(app_client, db, settings):
+    doc = scanned(app_client, 2)
+    url = f"/api/documents/{doc}"
+    app_client.post(f"{url}/reading", json={"pages": [1]})
+    for _ in range(3):
+        answer(app_client, lease(app_client)[0], "not json")
+    page = app_client.get(f"{url}/reading").json()["pages"]["1"]
+    assert page["job"] == "failed" and "JSON" in page["error"]
+
+    app_client.post(f"{url}/reading", json={})
+    leased = lease(app_client, 1)[0]
+    assert app_client.delete(f"{url}/reading").json() == {"cancelled": 2}
+    assert answer(app_client, leased).status_code == 404
+
+    assert app_client.post(f"{url}/reading", json={"pages": [9]}).status_code == 422
+    assert app_client.put(f"{url}/pages/1/text", json={"text": "x", "validated": True}).status_code == 404  # never read
+    assert app_client.put(f"{url}/pages/9/text", json={"text": "x", "validated": True}).status_code == 404
+
+    # the PDF is gone: the job fails with its reason, the worker gets nothing
+    app_client.post(f"{url}/reading", json={"pages": [2]})
+    db.execute("UPDATE documents SET purged_at = 1 WHERE id = ?", (doc,))
+    assert lease(app_client) == []
+    assert "PDF d'origine" in app_client.get(f"{url}/reading").json()["pages"]["2"]["error"]
+    assert app_client.delete(url).status_code == 204
+    assert db.execute("SELECT (SELECT COUNT(*) FROM jobs) + (SELECT COUNT(*) FROM page_texts)").fetchone()[0] == 0
+
+
+def test_a_text_changed_during_the_extraction_is_not_lost(app_client, db):
+    doc = scanned(app_client, 1)
+    app_client.post(f"/api/documents/{doc}/reading", json={})
+    answer(app_client, lease(app_client)[0])
+    db.execute("UPDATE documents SET status = 'extracting' WHERE id = ?", (doc,))
+    app_client.post(f"/api/documents/{doc}/reading/validate")
+    assert app_client.get(f"/api/documents/{doc}").json()["status"] == "extracting"
+    db.execute("UPDATE documents SET status = 'chunked' WHERE id = ?", (doc,))  # what store_extraction does
+    assert reading.rechunk_if_changed(db, doc, {}) is True
+    extract_all(app_client)
+    assert "Tortilla" in chunks_text(app_client, doc)
+
+
+def test_renaming_survives_a_new_chunking(app_client):
+    doc = upload(app_client, to_bytes(build([PageSpec().heading("Titre du PDF").paragraph(4)]))).json()["id"]
+    extract_all(app_client)
+    app_client.patch(f"/api/documents/{doc}", json={"title": "Mon cours"})
+    app_client.post(f"/api/documents/{doc}/reextract", json={})
+    extract_all(app_client)
+    assert app_client.get(f"/api/documents/{doc}").json()["title"] == "Mon cours"
+
+
+# --- pure functions -------------------------------------------------------------------------------
+
+
+def test_a_read_page_takes_its_place_between_ordinary_pages():
+    doc = build([PageSpec().heading("1. Avant").paragraph(4, tag="AVANT"), PageSpec().paragraph(3, tag="MAUVAIS"),
+                 PageSpec().heading("2. Après").paragraph(4, tag="APRES")])
+    ex = pdf.extract(doc, target_tokens=5000, texts={2: "## Sous-titre\nTexte lu.\n\n- a\n- b"})
+    text = "\n".join(c.text for c in ex.chunks)
+    assert "MAUVAIS" not in text and text.index("AVANT") < text.index("Texte lu.") < text.index("APRES")
+    assert "## Sous-titre\n\nTexte lu.\n\n- a\n- b" in text
+    assert ex.pages[1].read and not ex.pages[1].needs_ocr and ex.layout[1]["read"]
+    out = pdf.extract(doc, target_tokens=5000, texts={2: "Texte lu."}, rules=pdf.Rules.parse({"pages": {"2": "exclude"}}))
+    assert "Texte lu." not in "\n".join(c.text for c in out.chunks)  # the user's exclusion wins
+
+
+def test_to_markdown_ignores_bad_blocks_and_refuses_bad_answers():
+    data = {"blocks": [{"type": "heading", "level": 0, "text": "# T"}, {"type": "x", "text": "a"}, "b", {"type": "list", "text": " "}]}
+    assert reading.to_markdown(data) == "# T"
+    assert reading.to_markdown({"blocks": []}) == ""
+    with pytest.raises(InvalidResult):
+        reading.to_markdown({"text": "a"})

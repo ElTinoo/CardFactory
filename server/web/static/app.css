@@ -263,6 +263,12 @@ body.prep-drawing .prep-overlay { cursor: crosshair; touch-action: none; }
 .editor-title { margin: 12px 0 18px; }
 .setting textarea, .setting input:not([type=checkbox]):not([type=number]) { width: 100%; }
 
+/* pages read by the vision model: the image and its text side by side */
+.prep-read { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: stretch; }
+.prep-read > .stack-tight { min-height: 100%; }
+.read-text { flex: 1; min-height: 22em; font-size: 14px; line-height: 1.5; }
+@media (max-width: 900px) { .prep-read { grid-template-columns: minmax(0, 1fr); } }
+
 /* laboratory */
 .lab-tabs { margin: -8px 0 20px; }
 .lab-tabs a.chip { display: inline-flex; align-items: center; text-decoration: none; }

@@ -10,7 +10,7 @@ class Message(BaseModel):
 
     role: Literal["system", "user", "assistant"]
     content: str
-    # Base64-encoded images (vision / OCR).
+    # Base64-encoded images, or "page:<document>:<number>", rendered when the job is leased (app/reading.py).
     images: list[str] = []
 
 

@@ -489,6 +489,9 @@ def start_generation(conn, doc_id: int, profile_id: int, available: list[NoteTyp
         raise GenerationError("document introuvable")
     if doc["status"] != documents.CHUNKED:
         raise GenerationError(f"le document doit être découpé (statut actuel : {doc['status']})")
+    if conn.execute("SELECT 1 FROM jobs WHERE document_id = ? AND kind = 'ocr' AND status IN ('pending', 'leased')",
+                    (doc_id,)).fetchone():
+        raise GenerationError("des pages sont en cours de lecture : attendez la fin ou annulez la lecture")
     if documents.has_drafts(conn, doc_id) or active_jobs(conn, doc_id):
         raise GenerationError("des cartes ont déjà été générées pour ce document")
     found = profiles.get(conn, profile_id)
@@ -651,8 +654,6 @@ def handle_generate_result(conn: sqlite3.Connection, job: sqlite3.Row, raw: Any,
         conn.execute("UPDATE jobs SET error = ? WHERE id = ?", (outcome.summary(), job["id"]))
     refresh_document_status(conn, ctx["document"]["id"])
 
-
-HOOKS: dict[str, queue.ResultHook] = {"generate": handle_generate_result}
 
 
 # --- direct run (development tools, no queue, no worker) ---------------------------------------

@@ -69,14 +69,16 @@ Consequences:
 
 ```
 documents      id, filename, sha256 UNIQUE, pages, status, profile_id, deck,
-               created_at, purge_after, purged_at, title, size_bytes, error, chunk_target_tokens
+               created_at, purge_after, purged_at, title, title_custom, size_bytes, error, chunk_target_tokens
 document_pages document_id, page_no, char_count, image_count, needs_ocr,
                excluded (toc | blank)
+page_texts     document_id, page_no, text, validated, edited, model, prompt_version, updated_at
 chunks         id, document_id, idx, page_start, page_end, heading_path, text
 sessions       token_hash, created_at, last_seen, expires_at, user_agent
 jobs           id, kind (generate | ocr | embed), model, payload_json,
                status (pending | leased | done | failed), lease_until, attempts,
-               result_json, error, created_at, finished_at, chunk_id, context_json
+               result_json, error, created_at, finished_at, chunk_id, context_json,
+               document_id, page_no (ocr jobs)
 card_drafts    id, chunk_id, job_id, note_type, fields_json, original_fields_json, tags, source_excerpt,
                importance, status (to_review | accepted | edited | rejected),
                anki_guid, anki_state (none | added_local | synced), reviewed_at, excerpt_found
@@ -153,7 +155,8 @@ Implementation details (`server/app/queue.py`):
   5. paragraphs are rebuilt from the vertical gap (many PDFs put each line in its own block); cells of a table row are joined with "|"; a lone "1." or bullet is attached to the next line;
   6. sections are grouped into chunks of about `CHUNK_TARGET_TOKENS` (1 500 by default, at 4 characters per token), without splitting a paragraph or mixing two level-1 sections; a section too long is split between two sentences; a tiny chunk is merged with its neighbour. Each document can have its own target (`POST /api/documents/{id}/reextract`).
 - **Preparation** (2026-11-30): right after chunking, the user sees each page as an image with the extraction's decisions drawn over it, and corrects them with rules that win over the automatic ones (pages out or in, zones excluded, kept only or restored, drawn as rectangles). The document is re-chunked with them; they can change until cards exist.
-- `document_pages` keeps, per page, the number of characters and images, and flags `needs_ocr` pages with images but no text (read in v0.3).
+- `document_pages` keeps, per page, the number of characters and images, and flags `needs_ocr` pages with images but no text.
+- **Reading pages** (2026-12-02): photos (JPEG, PNG) sent together become one PDF, a page each. On request, never automatically (each page takes the GPU about 25 s), an `ocr` job has the vision model transcribe a page into typed blocks (heading, paragraph, list, table, figure), kept as Markdown. The user corrects it next to the image and **validates** it; only then does it replace the page's own text at the next chunking: a misread number would give a wrong card that looks faithful. The job stores a reference to the page, the image is rendered when the worker leases it. Measured on real scans: 1600 pixels wide, no thinking, temperature 0. See `docs/technical/server/reading.md`.
 - **Known limits**: on a two-column slide, the file order interleaves the columns (the content stays in the same chunk, the heading path may be approximate); a bold, larger numbered list item may pass for a heading; images and diagrams are ignored in v0.1.
 - **Calibration**: `python -m app.cli extract file.pdf [--target-tokens N]`; regression checks on real documents live in `eval/local/` with the documents (never versioned: copyright), run with `pytest -c pyproject.toml --rootdir . -m eval ../eval/local`.
 3. **Generation** → JSON constrained by a schema built from the real fields of each note type. Two strategies, compared below.
@@ -366,7 +369,7 @@ SDK), the `direct` mode (the server calls the engine itself, no worker) and toke
 default; an external service will need an explicit choice (plan drafted on 2026-11-30).
 
 **v0.3**
-- Photos and scanned pages → OCR by the vision model
+- Photos and scanned pages → OCR by the vision model — *done*; next: describing a zone drawn on a page (diagrams)
 - Multi-pass generation and automatic card type choice
 - Profile management in the UI, duplicate detection (embeddings), Android sharing in the PWA
 

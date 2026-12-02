@@ -40,3 +40,8 @@ compose.override.yml
 eval/**/*.pdf
 eval/local/
 
+
+# Test scans: never versioned
+/eval/*.jpg
+/eval/*.jpeg
+/eval/*.png
