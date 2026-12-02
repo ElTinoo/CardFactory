@@ -20,13 +20,13 @@ import re
 import sqlite3
 import time
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from difflib import SequenceMatcher
 from typing import Any
 
 from pathlib import Path
 
-from app import documents, profiles, prompts, queue
+from app import documents, highlights, profiles, prompts, queue
 from app.anki_bridge.bridge import NoteType
 from app.config import Settings
 from app.llm import ollama
@@ -47,6 +47,8 @@ CHARS_PER_TOKEN_PROMPT = 3  # conservative for num_ctx (the chunker uses 4)
 CTX_STEP = 4096
 MIN_CTX = 8192
 
+# The model sometimes adds the quote at the end of a field (seen with the cards stage, which has no such field).
+LEAKED_EXCERPT = re.compile(r"\n\s*\"?source_excerpt\"?\s*:.*\Z", re.DOTALL)
 CLOZE_DELETION = re.compile(r"\{\{c(\d+)::(.*?)\}\}", re.DOTALL)
 
 
@@ -87,6 +89,11 @@ class Fact:
     importance: int
     source_excerpt: str
     excerpt_found: bool
+    highlights: list[str] = field(default_factory=list)  # the words the learner highlighted in it
+
+    @property
+    def highlighted(self) -> bool:
+        return bool(self.highlights)
 
 
 @dataclass
@@ -97,6 +104,7 @@ class Draft:
     source_excerpt: str
     excerpt_found: bool
     fact: int | None = None
+    highlighted: bool = False
 
 
 @dataclass
@@ -267,9 +275,23 @@ def user_prompt(chunk: ChunkInput, facts: list[Fact] | None = None) -> str:
     pages = f"{chunk.page_start}–{chunk.page_end}" if chunk.page_start else "?"
     head = f"Document: {chunk.doc_title}\nSection: {chunk.heading_path or '—'}\nPages: {pages}\n\n"
     if facts is not None:
-        listed = "\n".join(f"{f.index}. [{f.kind}, importance {f.importance}] {f.text}" for f in facts)
+        listed = "\n".join(f"{f.index}. [{f.kind}, importance {f.importance}] {f.text}"
+                           + "".join(f"\n   highlighted: {' '.join(h.split())}" for h in f.highlights) for f in facts)
         head += f"Facts to turn into cards:\n{listed}\n\n"
+        if any(f.highlighted for f in facts):
+            head += f"{highlight_rule('highlight-cards')}\n\n"
+        return f"{head}<passage>\n{highlights.strip(chunk.text)}\n</passage>"  # the selection is done
+    if highlights.OPEN in chunk.text:
+        head += f"{highlight_rule()}\n\n"
     return f"{head}<passage>\n{chunk.text}\n</passage>"
+
+
+def highlight_rule(folder: str = "highlight") -> str:
+    """The latest prompts/<highlight|highlight-cards>/<version>.md: only sent with a passage that has highlights, whatever the
+    profile's prompt version, so the other requests do not change. Without the file (a prompts folder of the user's),
+    only the server's own rules apply."""
+    files = sorted((PROMPTS_DIR / folder).glob("*.md"), key=lambda p: p.stem)
+    return files[-1].read_text(encoding="utf-8").strip() if files else ""
 
 
 def compute_num_ctx(prompt_chars: int, max_output: int, max_ctx: int) -> int:
@@ -318,7 +340,7 @@ ELLIPSIS = re.compile(r"\s*(?:\[\s*(?:…|\.{3})\s*\]|\(\s*(?:…|\.{3})\s*\)|�
 def excerpt_found(excerpt: str, chunk_text: str) -> bool:
     """The quoted excerpt is in the chunk (after normalization), or nearly so. A quote with cuts ("A […] B")
     is found when each of its pieces is."""
-    src = _norm(chunk_text)
+    src = _norm(highlights.strip(chunk_text))
     if _piece_found(_norm(excerpt), src):
         return True
     pieces = [p for p in ELLIPSIS.split(_norm(excerpt)) if p.strip(" .,;:\"'")]
@@ -362,11 +384,17 @@ def _is_importance(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 5
 
 
+def _boosted(importance: int, highlighted: bool) -> int:
+    return max(importance, highlights.BOOST) if highlighted else importance
+
+
 def validate_facts(data: dict, chunk_text: str) -> list[Fact]:
+    """The facts, those of highlighted passages with a high importance; a passage without any gives one."""
     items = data.get("facts")
     if not isinstance(items, list):
         raise InvalidResult('clé "facts" absente ou invalide')
     facts, seen = [], set()
+    marked, covered = highlights.Highlights(chunk_text), set()
     for item in items:
         if not isinstance(item, dict):
             continue
@@ -380,16 +408,32 @@ def validate_facts(data: dict, chunk_text: str) -> list[Fact]:
             continue
         seen.add(key)
         excerpt = item.get("source_excerpt") if isinstance(item.get("source_excerpt"), str) else ""
+        if marked.passages:
+            text, excerpt = highlights.strip(text), highlights.strip(excerpt)
         kind = item.get("kind") if item.get("kind") in FACT_KINDS else "other"
-        facts.append(Fact(len(facts) + 1, text.strip(), kind, item["importance"], excerpt.strip(),
-                          excerpt_found(excerpt, chunk_text)))
+        touched = marked.touched(excerpt, text)
+        covered |= touched
+        facts.append(Fact(len(facts) + 1, text.strip(), kind, _boosted(item["importance"], bool(touched)),
+                          excerpt.strip(), excerpt_found(excerpt, chunk_text),
+                          [marked.passages[i].text for i in sorted(touched)]))
+    forgotten: dict[str, list[str]] = {}  # two highlights in one sentence: one fact
+    for i, p in enumerate(marked.passages):
+        if i not in covered:
+            forgotten.setdefault(p.sentence, []).append(p.text)
+    for sentence, words in forgotten.items():
+        facts.append(Fact(len(facts) + 1, sentence, "other", highlights.BOOST, sentence, True, words))
     return facts
 
 
 def select_facts(facts: list[Fact], min_importance: int) -> list[Fact]:
     """Facts above the threshold, renumbered 1..n for pass 2."""
-    kept = [f for f in facts if f.importance >= min_importance]
-    return [Fact(i + 1, f.text, f.kind, f.importance, f.source_excerpt, f.excerpt_found) for i, f in enumerate(kept)]
+    kept = [f for f in facts if f.importance >= min_importance or f.highlighted]
+    return [replace(f, index=i + 1) for i, f in enumerate(kept)]
+
+
+def facts_summary(facts: list[Fact], kept: list[Fact]) -> str:
+    marked = sum(f.highlighted for f in kept)
+    return f"{len(kept)} fait(s) retenu(s) sur {len(facts)}" + (f", dont {marked} surligné(s)" if marked else "")
 
 
 def check_fields(nt: NoteType, item: dict) -> tuple[dict[str, str] | None, str | None]:
@@ -429,10 +473,14 @@ def validate_cards(
     by_index = {f.index: f for f in facts or []}
     outcome = CardsOutcome([])
     seen = set()
+    marked = highlights.Highlights(chunk_text if stage == "single" else "")
     for nt, item in cards:
         if nt is None or not isinstance(item, dict):
             outcome.dropped["carte invalide"] += 1
             continue
+        item = {k: LEAKED_EXCERPT.sub("", v) if k in nt.fields and isinstance(v, str) else v for k, v in item.items()}
+        if marked.passages:
+            item = {k: highlights.strip(v) if isinstance(v, str) else v for k, v in item.items()}
         fields, reason = check_fields(nt, item)
         if reason:
             outcome.dropped[reason] += 1
@@ -444,29 +492,34 @@ def validate_cards(
                 outcome.dropped["fait inconnu"] += 1
                 continue
             importance, excerpt, found, fact_index = fact.importance, fact.source_excerpt, fact.excerpt_found, fact.index
+            highlighted = fact.highlighted
         else:
             importance = item.get("importance")
             if not _is_importance(importance):
                 outcome.dropped["importance invalide"] += 1
                 continue
-            if importance < spec.min_importance:
-                outcome.dropped["importance sous le seuil"] += 1
-                continue
             excerpt = item.get("source_excerpt") if isinstance(item.get("source_excerpt"), str) else ""
             excerpt = excerpt.strip()
+            highlighted = bool(marked.touched(excerpt))
+            importance = _boosted(importance, highlighted)
+            if importance < spec.min_importance and not highlighted:
+                outcome.dropped["importance sous le seuil"] += 1
+                continue
             found = excerpt_found(excerpt, chunk_text)
         key = _norm(re.sub(r"\{\{c\d+::(.*?)(::.*?)?\}\}", r"\1", fields[nt.fields[0]]))
         if key in seen:
             outcome.dropped["doublon"] += 1
             continue
         seen.add(key)
-        outcome.drafts.append(Draft(nt.name, fields, importance, excerpt, found, fact_index))
+        outcome.drafts.append(Draft(nt.name, fields, importance, excerpt, found, fact_index, highlighted))
     _drop_repeated_clozes(outcome, note_types)
     if len(outcome.drafts) > spec.max_cards_per_chunk:
-        ranked = sorted(outcome.drafts, key=lambda d: -d.importance)  # stable: keeps the model's order
-        extra = len(outcome.drafts) - spec.max_cards_per_chunk
-        outcome.drafts = ranked[: spec.max_cards_per_chunk]
-        outcome.dropped["au-delà du maximum"] += extra
+        # Stable: keeps the model's order. Cards of highlighted passages first, and never cut.
+        ranked = sorted(outcome.drafts, key=lambda d: (not d.highlighted, -d.importance))
+        limit = max(spec.max_cards_per_chunk, sum(d.highlighted for d in ranked))
+        if extra := len(ranked) - limit:
+            outcome.dropped["au-delà du maximum"] += extra
+        outcome.drafts = ranked[:limit]
     return outcome
 
 
@@ -694,8 +747,7 @@ def handle_generate_result(conn: sqlite3.Connection, job: sqlite3.Row, raw: Any,
     if ctx["stage"] == "facts":
         facts = validate_facts(data, chunk.text)
         kept = select_facts(facts, spec.min_importance)
-        note = f"{len(kept)} fait(s) retenu(s) sur {len(facts)}"
-        conn.execute("UPDATE jobs SET error = ? WHERE id = ?", (note, job["id"]))
+        conn.execute("UPDATE jobs SET error = ? WHERE id = ?", (facts_summary(facts, kept), job["id"]))
         if kept:
             _enqueue_stage(conn, ctx, "cards", chunk, now, kept)
         else:

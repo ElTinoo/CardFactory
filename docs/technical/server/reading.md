@@ -2,7 +2,7 @@
 title: Reading pages
 tags: [server, extraction, llm, ui]
 sources: [server/app/reading.py, server/app/pipeline/render.py, server/app/pipeline/render_child.py, server/app/pipeline/images_child.py, server/app/db/migrations/0013_reading.sql, server/app/db/migrations/0014_zones.sql, prompts/ocr/, prompts/zone/]
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # Reading pages
@@ -44,3 +44,4 @@ Generation is refused while readings run; once it has started, texts are locked.
 
 ## Trying another prompt
 Add `prompts/ocr/<later name>.md` (or `prompts/zone/…`): it is used at the next reading. Never edit a file already used.
+Since `2026-12-03.1`, text highlighted with a marker comes between `<mark>` and `</mark>` ([Highlighted passages](highlights.md)).

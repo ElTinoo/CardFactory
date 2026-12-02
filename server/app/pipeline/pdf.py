@@ -12,7 +12,9 @@ Pure functions over a pymupdf document; no database, no network. The rules:
    instead of its lines (headings included); validated descriptions of figures are added to
    their page's text;
 6. sections are packed into chunks of about `target_tokens`, never cutting a
-   paragraph, never merging across top-level sections.
+   paragraph, never merging across top-level sections;
+7. words under a highlight or underline annotation are put between <mark> and </mark> in the
+   chunks (app/highlights.py), except in headings.
 """
 
 import collections
@@ -20,6 +22,8 @@ import re
 from dataclasses import asdict, dataclass, field
 
 import pymupdf
+
+from app import highlights
 
 CHARS_PER_TOKEN = 4  # rough estimate, good enough for sizing chunks
 REPEAT_MIN_PAGES = 3
@@ -36,6 +40,13 @@ NUMBERED = re.compile(r"^((?:\d+\.)*\d+)\.?\s+\S")
 PAGE_NUMBER = re.compile(r"^(?:page\s*)?\d{1,4}(?:\s*(?:/|of|sur)\s*\d{1,4})?$", re.IGNORECASE)
 TOC_KEYWORD = re.compile(r"^(?:table\s+of\s+contents|contents|sommaire|table\s+des\s+mati[eè]res)\s*:?$", re.I)
 TOC_LINE = re.compile(r"(?:\.{2,}|\s{2,}|\t|\|)\s*\d{1,4}\s*$|^page\s+\d{1,4}\s*:", re.IGNORECASE)
+
+
+# A highlight, while the text is being built: one character each, so that no rule on the text cuts a tag.
+# Private-use characters, removed from the PDF's own text.
+HL_OPEN, HL_CLOSE = "\ue000", "\ue001"
+HL_CHARS = re.compile(f"[{HL_OPEN}{HL_CLOSE}]")
+HIGHLIGHT_ANNOTS = (pymupdf.PDF_ANNOT_HIGHLIGHT, pymupdf.PDF_ANNOT_UNDERLINE, pymupdf.PDF_ANNOT_SQUIGGLY)
 
 
 class ExtractionError(Exception):
@@ -58,6 +69,7 @@ class Line:
     margin: bool = False  # in the top or bottom margin (running headers, footers)
     # Blocks of a page read by the vision model: 0 = a whole paragraph, 1-3 = a heading; None = a PDF line.
     read: int | None = None
+    marks: list[tuple[int, int]] = field(default_factory=list)  # highlighted parts of `text`
 
 
 @dataclass
@@ -187,12 +199,41 @@ def _normalize(text: str) -> str:
 # --- reading --------------------------------------------------------------------
 
 
+def highlighted_areas(page: pymupdf.Page) -> list[pymupdf.Rect]:
+    """Boxes of the highlight and underline annotations, one per line of text they cover."""
+    try:
+        points = [a.vertices or [] for a in page.annots(types=HIGHLIGHT_ANNOTS)]
+        return [pymupdf.Quad(v[i : i + 4]).rect for v in points for i in range(0, len(v) - 3, 4)]
+    except Exception:  # a broken annotation is no reason to refuse the document
+        return []
+
+
+def _highlighted_words(chars: list[dict], areas: list[pymupdf.Rect]) -> list[tuple[int, int]]:
+    """Positions, in the line's text (words joined by one space), of the words covered at least by half."""
+    marks, pos = [], 0
+    for word in re.finditer(r"\S+", "".join(c["c"] for c in chars)):
+        boxes = [chars[i]["bbox"] for i in range(*word.span())]
+        centers = [((x0 + x1) / 2, (y0 + y1) / 2) for x0, y0, x1, y1 in boxes]
+        covered = sum(any(a.x0 <= x <= a.x1 and a.y0 <= y <= a.y1 for a in areas) for x, y in centers)
+        if covered * 2 >= len(centers):
+            marks.append((pos, pos + len(word[0])))
+        pos += len(word[0]) + 1
+    return marks
+
+
 def read_lines(page: pymupdf.Page, page_no: int) -> list[Line]:
     """Visible text lines in content-stream order (keeps slide text boxes and columns together)."""
     lines = []
-    data = page.get_text("dict", clip=page.rect, flags=pymupdf.TEXT_PRESERVE_WHITESPACE)
+    areas = highlighted_areas(page)
+    data = page.get_text("rawdict" if areas else "dict", clip=page.rect, flags=pymupdf.TEXT_PRESERVE_WHITESPACE)
     for b_idx, block in enumerate(data["blocks"]):
         for line in block.get("lines", []):
+            for s in line["spans"]:
+                if areas:
+                    s["chars"] = [c for c in s["chars"] if not HL_CHARS.match(c["c"])]
+                    s["text"] = "".join(c["c"] for c in s["chars"])
+                else:
+                    s["text"] = HL_CHARS.sub("", s["text"])
             spans = [s for s in line["spans"] if s["text"].strip()]
             if not spans:
                 continue
@@ -213,6 +254,7 @@ def read_lines(page: pymupdf.Page, page_no: int) -> list[Line]:
                     x1=x1,
                     top=y0 < TOP_BAND * page.rect.height,
                     margin=y0 < MARGIN_BAND * page.rect.height or y1 > (1 - MARGIN_BAND) * page.rect.height,
+                    marks=_highlighted_words([c for s in line["spans"] for c in s["chars"]], areas) if areas else [],
                 )
             )
     return merge_fragments(lines)
@@ -222,6 +264,10 @@ NUMBER_ONLY = re.compile(r"^(?:\d+\.)*\d+\.?$")
 BULLET_ONLY = re.compile(r"^[·•●▪◦‣■□➢➤\-–*]$")
 
 
+def _shifted(marks: list[tuple[int, int]], by: int) -> list[tuple[int, int]]:
+    return [(a + by, b + by) for a, b in marks]
+
+
 def merge_fragments(lines: list[Line]) -> list[Line]:
     """Rejoin what PDF writers split: "1." + "General Procedures", "•" + item, table cells of one row."""
     out: list[Line] = []
@@ -229,12 +275,14 @@ def merge_fragments(lines: list[Line]) -> list[Line]:
         prev = out[-1] if out else None
         if prev is not None and prev.page == line.page:
             if NUMBER_ONLY.match(prev.text) and line.size == prev.size and not PAGE_NUMBER.match(line.text):
+                prev.marks += _shifted(line.marks, len(prev.text) + 1)
                 prev.text = f"{prev.text} {line.text}"
                 prev.family, prev.bold, prev.y1 = line.family, line.bold or prev.bold, line.y1
                 prev.x1 = max(prev.x1, line.x1)
                 continue
             if BULLET_ONLY.match(prev.text):
                 prev.text = f"• {line.text}"
+                prev.marks = _shifted(line.marks, 2)
                 prev.size, prev.family, prev.bold, prev.y1 = line.size, line.family, line.bold, line.y1
                 prev.x1 = max(prev.x1, line.x1)
                 continue
@@ -245,6 +293,7 @@ def merge_fragments(lines: list[Line]) -> list[Line]:
                 and line.size == prev.size
             )
             if same_row:
+                prev.marks += _shifted(line.marks, len(prev.text) + 3)
                 prev.text = f"{prev.text} | {line.text}"
                 prev.x1 = max(prev.x1, line.x1)
                 continue
@@ -313,7 +362,8 @@ def is_toc_page(lines: list[Line]) -> bool:
 def read_blocks(text: str, page_no: int) -> list[Line]:
     """The Markdown of a page read by the vision model, as ready-made headings and paragraphs."""
     out = []
-    for i, block in enumerate(re.split(r"\n\s*\n", text.strip())):
+    text = HL_CHARS.sub("", text).replace(highlights.OPEN, HL_OPEN).replace(highlights.CLOSE, HL_CLOSE)
+    for i, block in enumerate(_close_marks(re.split(r"\n\s*\n", text.strip()))):
         paragraph: list[str] = []
 
         def flush():
@@ -321,8 +371,8 @@ def read_blocks(text: str, page_no: int) -> list[Line]:
                 out.append(Line(page_no, i, "\n".join(paragraph), 0, "", False, read=0))
                 paragraph.clear()
 
-        for line in block.splitlines():
-            if m := re.match(r"^(#{1,6})\s+(\S.*)$", line):
+        for line in _close_marks(block.splitlines()):
+            if m := re.match(r"^(#{1,6})\s+(\S.*)$", HL_CHARS.sub("", line)):
                 flush()
                 out.append(Line(page_no, i, m[2].strip(), 0, "", False, read=min(MAX_LEVEL, len(m[1]))))
             elif line.strip():
@@ -410,13 +460,44 @@ class Section:
 
 def _join(lines: list[Line]) -> str:
     out = ""
+    marks: list[tuple[int, int]] = []
     for line in lines:
         if out.endswith("-") and line.text[:1].islower():
-            out = out[:-1] + line.text
-        elif " | " in line.text or line.text.startswith("• "):
-            out = f"{out}\n{line.text}" if out else line.text  # table rows, list items: one per line
-        else:
-            out = f"{out} {line.text}" if out else line.text
+            out = out[:-1]
+            marks = [(a, min(b, len(out))) for a, b in marks]
+        elif out:
+            # table rows, list items: one per line
+            out += "\n" if " | " in line.text or line.text.startswith("• ") else " "
+        marks += _shifted(line.marks, len(out))
+        out += line.text
+    return _with_marks(out, marks)
+
+
+def _with_marks(text: str, marks: list[tuple[int, int]]) -> str:
+    """Insert the highlights, neighbouring words in one piece."""
+    joined: list[list[int]] = []
+    for a, b in sorted(marks):
+        if joined and not text[joined[-1][1] : a].strip(" \n|•"):
+            joined[-1][1] = max(b, joined[-1][1])
+        elif a < b:
+            joined.append([a, b])
+    for a, b in reversed(joined):
+        text = f"{text[:a]}{HL_OPEN}{text[a:b]}{HL_CLOSE}{text[b:]}"
+    return text
+
+
+def _close_marks(pieces: list[str]) -> list[str]:
+    """Text cut in pieces: a highlight running over the cut is closed, then opened again."""
+    out, inside = [], False
+    for piece in pieces:
+        balanced = HL_OPEN if inside else ""
+        for c in piece:
+            if c == HL_OPEN and inside or c == HL_CLOSE and not inside:
+                continue
+            if c in (HL_OPEN, HL_CLOSE):
+                inside = not inside
+            balanced += c
+        out.append(re.sub(f"{HL_OPEN}(\\s*){HL_CLOSE}", r"\1", balanced + (HL_CLOSE if inside else "")))
     return out
 
 
@@ -511,7 +592,10 @@ def _split_long(paragraph: str, max_chars: int) -> list[str]:
     if len(paragraph) <= max_chars:
         return [paragraph]
     parts, current = [], ""
-    for sentence in re.split(r"(?<=[.!?])\s+", paragraph):
+    for sentence in re.split(rf"(?<=[.!?])\s+|(?<=[.!?]{HL_CLOSE})\s+", paragraph):
+        if current and len(sentence) > max_chars:
+            parts.append(current)  # before the pieces of this sentence: the order of the text
+            current = ""
         while len(sentence) > max_chars:  # no sentence boundary: hard split
             parts.append(sentence[:max_chars])
             sentence = sentence[max_chars:]
@@ -522,7 +606,7 @@ def _split_long(paragraph: str, max_chars: int) -> list[str]:
             current = f"{current} {sentence}" if current else sentence
     if current:
         parts.append(current)
-    return parts
+    return _close_marks(parts)
 
 
 def _units(section: Section, max_chars: int) -> list[Section]:
@@ -604,6 +688,7 @@ def build_chunks(sections: list[Section], target_tokens: int) -> list[Chunk]:
     for group in groups:
         pages = [p for u in group for p in u.pages] or [0]
         text = "\n\n".join(u.text() for u in group).strip()
+        text = text.replace(HL_OPEN, highlights.OPEN).replace(HL_CLOSE, highlights.CLOSE)
         if text:
             chunks.append(Chunk(len(chunks), min(pages), max(pages), _chunk_path(group), text))
     return chunks
@@ -681,7 +766,7 @@ def extract(doc: pymupdf.Document, *, target_tokens: int, fallback_title: str = 
             decisions[n] = [(line, "read") for line, _ in page_decisions]
             continue
         elif forced != "include":
-            if is_toc_page(not_repeated):  # bare page numbers are what gives a TOC away
+            if is_toc_page(not_repeated) and not any(line.marks for line in page_lines):  # bare page numbers are what gives a TOC away
                 info.excluded = "toc"
             elif info.char_count < NEEDS_OCR_MAX_CHARS:
                 if info.image_count:

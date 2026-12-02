@@ -269,7 +269,7 @@ def handle_trial_result(conn: sqlite3.Connection, job: sqlite3.Row, raw: Any, no
     if ctx["stage"] == "facts":
         facts = generation.validate_facts(data, item["text"])
         kept = generation.select_facts(facts, spec.min_importance)
-        conn.execute("UPDATE jobs SET error = ? WHERE id = ?", (f"{len(kept)} fait(s) retenu(s) sur {len(facts)}", job["id"]))
+        conn.execute("UPDATE jobs SET error = ? WHERE id = ?", (generation.facts_summary(facts, kept), job["id"]))
         if kept:
             _enqueue(conn, ctx, "cards", item, now, kept)
         else:

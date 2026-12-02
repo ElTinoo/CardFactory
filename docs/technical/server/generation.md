@@ -2,7 +2,7 @@
 title: Generation
 tags: [server, generation, llm]
 sources: [server/app/pipeline/generation.py, server/app/api/generation.py]
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # Generation
@@ -98,6 +98,9 @@ paraphrase or a hallucination; the review UI warns.
 ### Drafts (`insert_drafts`)
 Fields stored as plain text; the profile's `source_field` filled with "title — p. a–b" when the note type has it;
 tags = profile tags + `src::<slug of the document title>`; status `to_review`.
+
+Highlighted passages change the selection: [Highlighted passages](highlights.md). A `source_excerpt: …` the model adds at
+the end of a field is removed (`LEAKED_EXCERPT`).
 
 ## Progress and status
 - `progress(conn, doc_id)` → `jobs_pending` (pending + leased), `jobs_done`, `jobs_failed`, `drafts`, and **per

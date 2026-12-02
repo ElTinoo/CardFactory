@@ -157,6 +157,8 @@ body.dragging main { outline: 3px dashed var(--accent); outline-offset: -8px; }
 details > summary { cursor: pointer; min-height: 32px; }
 .deletion { background: var(--accent-soft); color: var(--accent-soft-text); border-radius: 4px; padding: 0 3px; font-weight: 600; }
 mark { background: var(--mark); color: inherit; border-radius: 3px; }
+mark.learner { background: none; text-decoration: underline 3px var(--stage-review); text-underline-offset: 3px; }
+mark.learner.quoted { background: var(--mark); }
 
 /* review */
 .review { max-width: 640px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }

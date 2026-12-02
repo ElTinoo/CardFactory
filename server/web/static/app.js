@@ -825,7 +825,7 @@ async function prepareSection(c) {
 
   const pageEditor = (n, read) => textEditor(n, read, {
     url: `/documents/${c.id}/pages/${n}/text`, remove: `/documents/${c.id}/pages/${n}/text`, label: `Texte lu de la page ${n}`,
-    hint: "Comparez avec l'image, surtout les chiffres. # = titre, ## = sous-titre, une ligne vide sépare les paragraphes.",
+    hint: "Comparez avec l'image, surtout les chiffres. # = titre, ## = sous-titre, une ligne vide sépare les paragraphes, <mark>…</mark> entoure un passage surligné.",
     removeLabel: "Retirer ce texte", removeAsk: "Retirer le texte lu de cette page ?", done: `Page ${n} validée : son texte rejoint le document.` });
 
   // Figures: zones drawn by the user, described by the model; the description is added to the page's text.
@@ -982,11 +982,12 @@ async function textSection(c) {
   const chunks = c.doc.chunk_count ? await get(`/documents/${c.id}/chunks`) : [];
   if (!chunks.length) return [el("h2", {}, "Texte découpé"), el("div", { class: "empty" }, "Pas encore de texte découpé.")];
   return [el("h2", {}, "Texte découpé"),
-    el("p", { class: "small muted" }, "Le document est découpé en morceaux d'après ses titres ; chaque morceau est envoyé au modèle séparément."),
+    el("p", { class: "small muted" }, "Le document est découpé en morceaux d'après ses titres ; chaque morceau est envoyé au modèle séparément. Les passages que vous avez surlignés ne sont jamais écartés par le tri ; le reste est trié comme d'habitude."),
     ...chunks.map((k) => el("details", { class: "panel" },
       el("summary", {}, el("strong", {}, `Morceau ${k.idx + 1}`), ` · p. ${k.page_start}–${k.page_end} · ${k.heading_path || "—"} · ${k.tokens} tokens`,
-        k.read_pages.length ? el("span", { class: "tag" }, `lu par le modèle : p. ${k.read_pages.join(", ")}`) : null),
-      el("pre", { class: "chunk-text" }, k.text)))];
+        k.read_pages.length ? el("span", { class: "tag" }, `lu par le modèle : p. ${k.read_pages.join(", ")}`) : null,
+        k.text.includes("<mark>") ? " " : null, k.text.includes("<mark>") ? el("span", { class: "tag warn-tag" }, "passages surlignés") : null),
+      el("pre", { class: "chunk-text" }, highlight(k.text))))];
 }
 
 function ankiBox(c) {
@@ -1213,21 +1214,28 @@ async function reviewView(id) {
   await show();
 }
 
-/** The chunk text with the quoted excerpt highlighted, piece by piece when it has cuts ("A […] B"); text nodes only. */
-function highlight(text, excerpt) {
+/** The chunk text, with the passages the learner highlighted (<mark> tags) and the quoted excerpt, piece by piece
+    when it has cuts ("A […] B"); text nodes only. */
+function highlight(marked, excerpt = "") {
+  const learner = [];
+  let text = "";
+  for (const part of marked.split(/(<\/?mark>)/)) {
+    if (part === "<mark>") learner.push([text.length, Infinity]);
+    else if (part === "</mark>") { if (learner.length) learner[learner.length - 1][1] = text.length; } else text += part;
+  }
   const lower = text.toLowerCase();
   const find = (piece) => { const at = piece ? lower.indexOf(piece.toLowerCase()) : -1; return at < 0 ? null : [at, at + piece.length]; };
   const whole = find((excerpt || "").trim());
-  const marks = (whole ? [whole] : (excerpt || "").split(/\[\s*(?:…|\.{3})\s*\]|\(\s*(?:…|\.{3})\s*\)|…|\.{3}/)
-    .map((p) => p.trim()).filter((p) => p.length >= 8).map(find).filter(Boolean)).sort((x, y) => x[0] - y[0]);
-  const out = [];
-  let pos = 0;
-  for (const [from, to] of marks) {
-    if (from < pos) continue;
-    out.push(text.slice(pos, from), el("mark", {}, text.slice(from, to)));
-    pos = to;
-  }
-  return [...out, text.slice(pos)];
+  const quoted = whole ? [whole] : (excerpt || "").split(/\[\s*(?:…|\.{3})\s*\]|\(\s*(?:…|\.{3})\s*\)|…|\.{3}/)
+    .map((p) => p.trim()).filter((p) => p.length >= 8).map(find).filter(Boolean);
+  const cuts = [...new Set([0, text.length, ...[...learner, ...quoted].flat().map((n) => Math.min(n, text.length))])].sort((a, b) => a - b);
+  const inside = (ranges, at) => ranges.some(([from, to]) => from <= at && at < to);
+  return cuts.slice(0, -1).map((from, i) => {
+    const piece = text.slice(from, cuts[i + 1]);
+    const [byLearner, isQuote] = [inside(learner, from), inside(quoted, from)];
+    return byLearner || isQuote
+      ? el("mark", { class: byLearner ? (isQuote ? "learner quoted" : "learner") : "quoted" }, piece) : piece;
+  });
 }
 
 // --- start ----------------------------------------------------------------------------------------
@@ -1682,7 +1690,7 @@ function trialItem(t, it, index) {
   return el("article", { class: "panel stack lab-item" },
     el("div", { class: "row" }, el("strong", {}, `Morceau ${index + 1}`),
       el("span", { class: "small muted" }, `${it.doc_title} · ${it.heading_path || "—"} · p. ${it.pages[0]}${it.pages[1] && it.pages[1] !== it.pages[0] ? `–${it.pages[1]}` : ""}`)),
-    el("details", {}, el("summary", { class: "small" }, "Texte du morceau"), el("pre", { class: "chunk-text" }, it.text)),
+    el("details", {}, el("summary", { class: "small" }, "Texte du morceau"), el("pre", { class: "chunk-text" }, highlight(it.text))),
     el("div", { class: `lab-columns cols-${t.n_variants}` }, columns),
     t.n_variants === 2 ? prefs : null, t.n_variants === 2 ? note : null);
 }
@@ -1737,7 +1745,7 @@ async function testSetView(id) {
     el("p", { class: "muted small" }, `${s.mode === "random" ? "Tirage au hasard" : "Sélection à la main"} · ${plural(s.size, "morceau", "morceaux")}`),
     ...s.items.map((it, i) => el("details", { class: "panel" },
       el("summary", {}, el("strong", {}, `Morceau ${i + 1}`), ` · ${it.doc_title} · ${it.heading_path || "—"} · ${Math.round(it.text.length / 4)} tokens`),
-      el("pre", { class: "chunk-text" }, it.text))));
+      el("pre", { class: "chunk-text" }, highlight(it.text)))));
 }
 
 async function testSetEditor() {

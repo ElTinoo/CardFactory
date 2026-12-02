@@ -705,3 +705,22 @@ def test_similar_cards_are_flagged(page, live, tmp_path):
     page.keyboard.press("g")
     expect(page.locator(".review-card .similar")).to_contain_text("onerror")  # shown as text
     assert page.evaluate("window.__xss") is None and page.errors == []
+
+
+def test_highlighted_passages_are_shown(page, live, tmp_path):
+    from tests.test_highlights import make
+
+    login(page)
+    path = tmp_path / "marked.pdf"
+    path.write_bytes(make().tobytes())
+    page.set_input_files("#file-input", str(path))
+    page.wait_for_url(re.compile(r"#/doc/\d+$"))
+    expect(page.locator("button:has-text('Générer les cartes')").first).to_be_visible(timeout=30000)
+    page.click(".section-nav a:has-text('Texte découpé')")
+    expect(page.locator("summary .warn-tag")).to_have_text("passages surlignés")
+    page.locator(".panel summary").first.click()
+    expect(page.locator(".chunk-text mark.learner")).to_have_text("800 feet")
+    expect(page.locator(".chunk-text")).not_to_contain_text("<mark>")
+    if shots := os.environ.get("UI_SHOTS"):
+        page.screenshot(path=f"{shots}/highlights.png")
+    assert page.errors == []

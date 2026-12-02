@@ -2,7 +2,7 @@
 title: Web UI (PWA)
 tags: [server, web, ui]
 sources: [server/web/]
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # Web UI (PWA)
@@ -68,6 +68,9 @@ zone (draw with mouse or finger: `touch-action: none` only while a drawing tool 
 in, undo the rule), "Ne garder que les pages a à b". Changes stay local until "Enregistrer et redécouper"
 (`PUT /preparation`), then the view follows the re-chunking. Read-only once cards exist. Overlay positions are set in %
 through the CSSOM.
+
+### Chunk text (`highlight`)
+Shows the learner's highlights (`<mark>` tags, underlined) and the card's quote (yellow background), as text nodes only.
 
 ### Similar cards (`similarBox`)
 The closest cards are shown under the card during the review and in the list, which gets a "Doublons possibles" filter

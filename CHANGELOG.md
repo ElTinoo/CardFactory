@@ -5,6 +5,9 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 ## [Unreleased]
 
 ### Added
+- **Highlighted passages count more**: words highlighted or underlined in the PDF, or with a marker on a page read by the
+  model, are never dropped by the selection and are rated important. The rest of the page is selected as before. Chunk a
+  document again to take its highlights into account.
 - **Possible duplicates flagged during the review**: a card close to another one, of any document (rejected ones included)
   or of the Anki collection, shows it, and the cards list has a filter. Nothing is dropped automatically. Needs
   `ollama pull qwen3-embedding:4b` on the GPU machine and the worker of this version; without them, nothing changes.
@@ -15,6 +18,8 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 ### Fixed
 - **The same fact written twice, as a question and as a cloze**: the model now writes a single list of cards, choosing the
   type card by card, and a cloze repeating the answer of a question on the same fact is dropped.
+- A `source_excerpt: …` the model sometimes added at the end of a card's answer is removed.
+- A sentence longer than a chunk could put the text before it out of order.
 - Sending cards to a filtered deck is refused: Anki silently put them in "Default".
 
 ## [0.2.0] — 2026-12-02

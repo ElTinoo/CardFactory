@@ -2,7 +2,7 @@
 title: Upload, extraction and chunking
 tags: [server, pipeline, pdf]
 sources: [server/app/api/documents.py, server/app/documents.py, server/app/pipeline/extractor.py, server/app/pipeline/extract_child.py, server/app/pipeline/pdf.py]
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # Upload, extraction and chunking
@@ -63,6 +63,8 @@ Images and diagrams are ignored, except on pages [read by the vision model](read
 Markdown})` (validated texts, sent to the child on stdin) replaces these pages' lines by `read_blocks`, whose headings
 and paragraphs enter `build_sections` as they are. `figures={page: [Markdown]}` adds `[Figure] …` paragraphs at the end
 of their page. A page excluded by the user stays excluded.
+
+Words under a highlight annotation are marked: [Highlighted passages](highlights.md).
 
 ## Preparation (the user's rules)
 `pdf.Rules` (from `documents.prep_rules_json`, migration 0010) is passed to the child (`--rules`) and **wins over the
