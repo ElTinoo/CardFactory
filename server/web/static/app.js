@@ -1544,7 +1544,10 @@ async function profileEditor(id, draftId = null) {
   const p = structuredClone(profile);
   const usable = notetypes.filter((n) => n.stock_kind !== 6);
   const fieldsOf = (name) => {
-    const nt = usable.find((n) => n.name === name) || usable.find((n) => n.stock_kind === { basic: 1, cloze: 5 }[name.toLowerCase()]);
+    const nt = usable.find((n) => n.name === name) || (() => {
+      const same = usable.filter((n) => n.stock_kind === { basic: 1, cloze: 5 }[name.toLowerCase()]);
+      return same.find((n) => !n.name.startsWith("CardFactory ")) || same[0];  // ours come from importing a .apkg file
+    })();
     return nt ? nt.fields : STOCK_FIELDS[name.toLowerCase()] || ["Front", "Back"];
   };
   const field = (label, input, help) => el("div", { class: "setting" },

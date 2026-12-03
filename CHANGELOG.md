@@ -23,6 +23,9 @@ going back needs the backup.
 - In the preparation, only the tools stay visible while scrolling: the rest of the toolbar no longer hides the page.
 
 ### Fixed
+- After importing a `.apkg` file, a collection holds both "Basic" (or "Basique") and "CardFactory Basic": the generation was
+  refused ("plusieurs types de note dérivent de…"). The collection's own types are now preferred.
+- A note type renamed in Anki kept its old name in the app until the next restart.
 - After the deletion of a document whose cards were in Anki, the cards of the next document could take their identifiers:
   they were then reported as already present and never added (or, with a `.apkg`, replaced the old ones).
 

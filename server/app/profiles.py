@@ -10,7 +10,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from app.anki_bridge.bridge import NoteType
+from app.anki_bridge.bridge import NoteType, users_types
 
 log = logging.getLogger("cardfactory.profiles")
 
@@ -176,7 +176,7 @@ def find_note_type(name: str, available: list[NoteType]) -> NoteType:
             return nt
     kind = STOCK_ALIASES.get(name.lower())
     if kind is not None:
-        candidates = [nt for nt in available if nt.stock_kind == kind]
+        candidates = users_types([nt for nt in available if nt.stock_kind == kind], lambda nt: (nt.id, nt.name))
         if len(candidates) == 1:
             return candidates[0]
         if len(candidates) > 1:

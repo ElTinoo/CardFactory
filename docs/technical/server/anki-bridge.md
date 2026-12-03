@@ -71,4 +71,6 @@ one is in `status.media_error`.
 ## Reading
 - `read_notetypes(col)` → `NoteType(id, name, kind "standard"|"cloze", fields, sort_field, stock_kind)`;
   `stock_kind` = `originalStockKind` (1 Basic, 5 Cloze, 6 Image Occlusion → `image_occlusion` property).
+- `users_types(candidates, key)`: among types of one stock kind, the user's own rather than `OWN_TYPES` (added to the
+  collection by importing our `.apkg` files). Used wherever a type is found by its kind.
 - `read_decks(col)` → `Deck(id, name)`, filtered decks excluded.

@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from anki.collection import Collection
 
 from app import documents, occlusion
-from app.anki_bridge.bridge import IMAGE_OCCLUSION_KIND, AnkiBridge, AnkiError, find_note_by_guid
+from app.anki_bridge.bridge import IMAGE_OCCLUSION_KIND, AnkiBridge, AnkiError, find_note_by_guid, users_types
 from app.config import Settings
 from app.db.connection import connect
 from app.pipeline.render import RenderError
@@ -95,6 +95,13 @@ def _generated_for(conn: sqlite3.Connection | None, draft: sqlite3.Row) -> dict 
                 None)
 
 
+def _of_kind(col: Collection, kind: int) -> list[dict]:
+    """The collection's note types of this stock kind: the user's, not those added by importing our .apkg files."""
+    found = [m for m in (col.models.get(e.id) for e in col.models.all_names_and_ids())
+             if int(m.get("originalStockKind") or 0) == kind]
+    return users_types(found, lambda m: (m["id"], m["name"]))
+
+
 def _target_model(col: Collection, conn: sqlite3.Connection | None, draft: sqlite3.Row) -> dict:
     """By name; else the unique note type of the collection with the same stock kind (Basic → Basique)."""
     model = col.models.by_name(draft["note_type"])
@@ -105,8 +112,7 @@ def _target_model(col: Collection, conn: sqlite3.Connection | None, draft: sqlit
     kind = (generated or {}).get("stock_kind") or 0
     if not kind:
         raise ExportError(missing)
-    candidates = [m for m in (col.models.get(e.id) for e in col.models.all_names_and_ids())
-                  if int(m.get("originalStockKind") or 0) == kind]
+    candidates = _of_kind(col, kind)
     if len(candidates) != 1:
         found = ", ".join(f"« {m['name']} »" for m in candidates) or "aucun type du même modèle d'origine"
         raise ExportError(f"{missing} ({found})")
@@ -149,8 +155,7 @@ NO_OCCLUSION_TYPE = ("votre collection n'a pas le type de note « Image Occlusio
 
 def _occlusion_model(col: Collection) -> dict:
     """The collection's own Image Occlusion type, whatever its name; the app never creates it."""
-    found = [m for m in (col.models.get(e.id) for e in col.models.all_names_and_ids())
-             if int(m.get("originalStockKind") or 0) == IMAGE_OCCLUSION_KIND]
+    found = _of_kind(col, IMAGE_OCCLUSION_KIND)
     if not found:
         raise ExportError(NO_OCCLUSION_TYPE)
     return next((m for m in found if m["name"] == "Image Occlusion"), found[0])

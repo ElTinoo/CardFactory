@@ -97,6 +97,18 @@ class Snapshot:
     notetypes: list[NoteType] = field(default_factory=list)
 
 
+# The types carried by our .apkg files (app/anki_package.py). Importing one adds them to the user's collection.
+OWN_TYPES = {1764600000001: "CardFactory Basic", 1764600000002: "CardFactory Cloze", 1764600000003: "CardFactory Image Occlusion"}
+
+
+def users_types(candidates: list, key: Callable[[Any], tuple[int, str]]) -> list:
+    """Among note types of the same stock kind, the user's own; ours only when there is nothing else. `key`: (id, name)."""
+    def ours(item) -> bool:
+        type_id, name = key(item)
+        return int(type_id) in OWN_TYPES or name in OWN_TYPES.values()
+    return [c for c in candidates if not ours(c)] or candidates
+
+
 def read_notetypes(col: Collection) -> list[NoteType]:
     out = []
     for entry in col.models.all_names_and_ids():
@@ -248,6 +260,7 @@ class AnkiBridge:
                     self._auth = None  # stale key: log in again once
                     continue
                 raise
+        col.models._clear_cache()  # the library keeps the note types as they were before the sync (a renamed one, e.g.)
         if out.new_endpoint:
             self._auth = SyncAuth(hkey=auth.hkey, endpoint=out.new_endpoint)
 
