@@ -367,30 +367,65 @@ def test_settings_page(page, live):
     login(page)
     page.click("header nav a:has-text('Paramètres')")
     page.wait_for_selector("h1:has-text('Paramètres')")
+    # one section at a time, each with its subsections
+    expect(page.locator(".settings-nav a")).to_have_text(
+        ["Génération", "Documents", "Cartes proches", "Worker et GPU", "Connexion", "Serveur"], use_inner_text=True)
+    expect(page.locator(".settings-form")).to_have_attribute("data-section", "generation")
+    shots = os.environ.get("UI_SHOTS")
+    if shots:
+        page.screenshot(path=f"{shots}/settings-generation.png")
+    page.click(".settings-nav a:has-text('Documents')")
     documents = page.locator("form[data-section=documents]")
-    expect(documents.locator("text=Taille maximale d'un PDF")).to_be_visible()
+    expect(documents.locator("h3")).to_have_text(["Import", "Découpage", "Extraction du texte", "Conservation"])
+    save = documents.locator("button:has-text('Enregistrer')")
+    expect(save).to_be_hidden()  # nothing to save yet
 
-    # change a setting: it is saved, marked as changed here, and applies at once
+    # a value typed survives a look at another section
     documents.locator("input[name=max_upload_mb]").fill("7")
-    documents.locator("button:has-text('Enregistrer')").click()
+    page.click(".settings-nav a:has-text('Connexion')")
+    expect(page.locator("form[data-section=sessions]")).to_be_visible()
+    expect(page.locator(".settings-nav a:has-text('Documents') .unsaved")).to_be_visible()
+    page.click(".settings-nav a:has-text('Documents')")
+    expect(documents.locator("input[name=max_upload_mb]")).to_have_value("7")
+
+    # saved, marked as changed here, and applied at once
+    save.click()
     expect(page.locator("text=Paramètres enregistrés.")).to_be_visible()
     expect(documents.locator("text=modifié ici")).to_be_visible()
+    expect(page.locator(".unsaved:visible")).to_have_count(0)
     assert setting(page, live, "max_upload_mb")["value"] == 7
+    if shots:
+        page.screenshot(path=f"{shots}/settings-documents.png", full_page=True)
 
     # back to the default
     documents.locator("button:has-text('Rétablir')").click()
     expect(documents.locator("text=modifié ici")).to_have_count(0)
     assert setting(page, live, "max_upload_mb")["value"] == 100
 
-    # an invalid value is refused with the server's message
+    # an invalid value is refused with the server's message; "Annuler" forgets it
     documents.locator("input[name=max_pages]").evaluate("el => el.removeAttribute('min')")
     documents.locator("input[name=max_pages]").fill("0")
-    documents.locator("button:has-text('Enregistrer')").click()
+    save.click()
     expect(page.locator(".toast-error", has_text="Nombre maximal de pages")).to_be_visible()
+    documents.locator("button:has-text('Annuler')").click()
+    expect(documents.locator("input[name=max_pages]")).not_to_have_value("0")
 
     # worker settings offer the vendors; secrets are shown as present, never their values
+    page.click(".settings-nav a:has-text('Worker et GPU')")
     expect(page.locator("form[data-section=worker] select[name=worker_gpu_check] option")).to_have_count(5)
-    expect(page.locator("text=WORKER_TOKEN configuré")).to_be_visible()
+    if shots:
+        page.screenshot(path=f"{shots}/settings-worker.png", full_page=True)
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.reload()
+    expect(page.locator(".settings-nav a.active")).to_be_in_viewport(ratio=1)
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390
+    if shots:
+        page.screenshot(path=f"{shots}/settings-phone.png")
+    page.set_viewport_size({"width": 1280, "height": 720})
+    page.click(".settings-nav a:has-text('Serveur')")
+    expect(page.locator(".param", has_text="WORKER_TOKEN")).to_contain_text("configuré")
+    if shots:
+        page.screenshot(path=f"{shots}/settings-server.png", full_page=True)
     assert TOKEN not in page.content()
     assert page.errors == []
 

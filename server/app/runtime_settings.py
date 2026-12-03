@@ -22,49 +22,57 @@ from app.config import Settings
 @dataclass(frozen=True)
 class Spec:
     section: str
+    group: str  # subsection of the page
     label: str
     help: str = ""
     choices: tuple[str, ...] = ()
     unit: str = ""
 
 
+# In the order of the page: sections, then subsections, then settings.
 EDITABLE: dict[str, Spec] = {
-    # worker and GPU (sent to the worker; None = the worker's own default)
-    "worker_gpu_check": Spec("worker", "Contrôle du GPU", "auto : l'outil installé (rocm-smi ou nvidia-smi)",
-                             ("auto", "amd", "nvidia", "off")),
-    "worker_gpu_card": Spec("worker", "Carte contrôlée", "card0… (AMD) ou 0… (NVIDIA) ; vide : la plus grande"),
-    "worker_min_free_vram_mb": Spec("worker", "VRAM libre minimale", unit="Mo"),
-    "worker_max_gpu_use": Spec("worker", "Occupation maximale du GPU", unit="%"),
-    "worker_poll_interval": Spec("worker", "Intervalle de sondage", "quand il n'y a rien à faire", unit="s"),
-    # generation
-    "generation_model": Spec("generation", "Modèle", "nom du modèle dans le moteur (ollama list)"),
-    "generation_max_ctx": Spec("generation", "Contexte maximal", unit="tokens"),
-    "generation_max_tokens": Spec("generation", "Sortie maximale sans thinking", unit="tokens"),
-    "generation_think_max_tokens": Spec("generation", "Sortie maximale avec thinking", "raisonnement compris",
-                                        unit="tokens"),
-    "default_profile": Spec("generation", "Profil proposé par défaut", "nom d'un profil ; vide : le premier, hors exemples"),
-    # similar cards
-    "similar_cards": Spec("similar", "Signaler les cartes proches", "pendant la relecture ; rien n'est supprimé", ("on", "off")),
-    "similar_threshold": Spec("similar", "Ressemblance minimale", "plus bas : plus de cartes signalées, parfois à tort", unit="%"),
-    "embedding_model": Spec("similar", "Modèle d'empreintes",
-                            "à installer sur la machine du worker (ollama pull) ; en changer fait tout recalculer"),
-    # documents
-    "max_upload_mb": Spec("documents", "Taille maximale d'un PDF", unit="Mo"),
-    "max_pages": Spec("documents", "Nombre maximal de pages"),
-    "chunk_target_tokens": Spec("documents", "Taille cible des morceaux", unit="tokens"),
-    "purge_after_days": Spec("documents", "Purge des PDF après l'envoi dans Anki",
+    "generation_model": Spec("generation", "Modèle et profil", "Modèle", "nom du modèle dans le moteur (ollama list)"),
+    "default_profile": Spec("generation", "Modèle et profil", "Profil proposé par défaut",
+                            "nom d'un profil ; vide : le premier, hors exemples"),
+    "generation_max_ctx": Spec("generation", "Limites du modèle", "Contexte maximal",
+                               "texte envoyé et réponse compris ; plus haut : plus de mémoire GPU", unit="tokens"),
+    "generation_think_max_tokens": Spec("generation", "Limites du modèle", "Réponse maximale avec raisonnement",
+                                        "choix des faits à retenir, raisonnement compris", unit="tokens"),
+    "generation_max_tokens": Spec("generation", "Limites du modèle", "Réponse maximale sans raisonnement",
+                                  "rédaction des cartes", unit="tokens"),
+    "max_upload_mb": Spec("documents", "Import", "Taille maximale d'un PDF", unit="Mo"),
+    "max_pages": Spec("documents", "Import", "Nombre maximal de pages"),
+    "chunk_target_tokens": Spec("documents", "Découpage", "Taille cible des morceaux",
+                                "s'applique au prochain découpage", unit="tokens"),
+    "extract_timeout": Spec("documents", "Extraction du texte", "Durée maximale", unit="s"),
+    "extract_max_memory_mb": Spec("documents", "Extraction du texte", "Mémoire maximale", "0 : sans limite", unit="Mo"),
+    "purge_after_days": Spec("documents", "Conservation", "Purge des PDF après l'envoi dans Anki",
                              "s'applique aux documents envoyés ensuite", unit="jours"),
-    "extract_max_memory_mb": Spec("documents", "Mémoire maximale de l'extraction", "0 : sans limite", unit="Mo"),
-    "extract_timeout": Spec("documents", "Durée maximale de l'extraction", unit="s"),
-    # job queue
-    "lease_seconds": Spec("queue", "Durée de réservation d'un job", unit="s"),
-    "max_attempts": Spec("queue", "Essais par job"),
-    # sessions
-    "session_idle_hours": Spec("sessions", "Déconnexion après inactivité", unit="h"),
-    "session_max_days": Spec("sessions", "Durée de vie maximale d'une session", unit="jours"),
+    "similar_cards": Spec("similar", "Signalement", "Signaler les cartes proches",
+                          "pendant la relecture ; rien n'est supprimé", ("on", "off")),
+    "similar_threshold": Spec("similar", "Signalement", "Ressemblance minimale",
+                              "plus bas : plus de cartes signalées, parfois à tort", unit="%"),
+    "embedding_model": Spec("similar", "Modèle de comparaison", "Modèle d'empreintes",
+                            "à installer sur la machine du worker (ollama pull) ; en changer fait tout recalculer"),
+    # worker_*: sent to the worker; None = the worker's own default
+    "worker_gpu_check": Spec("worker", "Surveillance du GPU", "Outil de contrôle",
+                             "auto : l'outil installé (rocm-smi ou nvidia-smi)", ("auto", "amd", "nvidia", "off")),
+    "worker_gpu_card": Spec("worker", "Surveillance du GPU", "Carte contrôlée",
+                            "card0… (AMD) ou 0… (NVIDIA) ; vide : la plus grande"),
+    "worker_min_free_vram_mb": Spec("worker", "Quand travailler", "Mémoire GPU libre minimale",
+                                    "en dessous, le worker attend", unit="Mo"),
+    "worker_max_gpu_use": Spec("worker", "Quand travailler", "Occupation maximale du GPU",
+                               "au-dessus, le worker attend", unit="%"),
+    "worker_poll_interval": Spec("worker", "Quand travailler", "Intervalle entre deux demandes",
+                                 "quand il n'y a rien à faire", unit="s"),
+    "lease_seconds": Spec("worker", "File de tâches", "Durée de réservation d'une tâche",
+                          "passé ce délai sans réponse, la tâche est redonnée", unit="s"),
+    "max_attempts": Spec("worker", "File de tâches", "Essais par tâche", "ensuite, elle est en échec"),
+    "session_idle_hours": Spec("sessions", "Sessions", "Déconnexion après inactivité", unit="h"),
+    "session_max_days": Spec("sessions", "Sessions", "Durée de vie maximale d'une session", unit="jours"),
 }
-SECTIONS = {"worker": "Worker et GPU", "generation": "Génération", "similar": "Cartes proches", "documents": "Documents",
-            "queue": "File de jobs", "sessions": "Sessions"}
+SECTIONS = {"generation": "Génération", "documents": "Documents", "similar": "Cartes proches", "worker": "Worker et GPU",
+            "sessions": "Connexion"}
 WORKER_PREFIX = "worker_"
 
 
@@ -146,7 +154,8 @@ def describe(base: Settings, overrides: dict[str, Any], env: dict[str, str] | No
                 if getattr(m, attr, None) is not None:
                     bounds[attr] = getattr(m, attr)
         out.append({
-            "key": key, "section": spec.section, "section_label": SECTIONS[spec.section], "label": spec.label,
+            "key": key, "section": spec.section, "section_label": SECTIONS[spec.section], "group": spec.group,
+            "label": spec.label,
             "help": spec.help, "unit": spec.unit, "choices": list(spec.choices),
             "type": "int" if field.annotation in (int, int | None) else "str",
             "value": overrides.get(key, default), "default": default, "origin": origin, **bounds,

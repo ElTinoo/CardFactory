@@ -9,13 +9,13 @@ const pills = document.getElementById("status-pills");
 let pollTimer = null;
 let keyHandler = null;
 
-// --- routing: #/  #/doc/12[/generation|/text|/advanced]  #/review/12  #/settings ------------------
+// --- routing: #/  #/doc/12[/generation|/text|/advanced]  #/review/12  #/settings[/worker|…] ------------------
 
 const routes = [
   [/^#?\/?$/, () => documentsView()],
   [/^#\/doc\/(\d+)(?:\/(cards|prepare|generation|text|advanced))?$/, (id, section) => documentView(Number(id), section || null)],
   [/^#\/review\/(\d+)$/, (id) => reviewView(Number(id))],
-  [/^#\/settings$/, () => settingsView()],
+  [/^#\/settings(?:\/([a-z]+))?$/, (section) => settingsView(section)],
   [/^#\/profiles$/, () => profilesView()],
   [/^#\/profiles\/(new|\d+)$/, (id) => profileEditor(id === "new" ? null : Number(id))],
   [/^#\/lab(?:\/(trials|sets|drafts))?$/, (tab) => labView(tab || "trials")],
@@ -26,12 +26,15 @@ const routes = [
   [/^#\/status$/, () => { location.hash = "#/"; openStatus(); return Promise.resolve(); }],  // the old status page
 ];
 
+const settingsDraft = new Map(); // settings typed and not saved yet, kept from one section to another
+
 function route() {
   clearTimeout(pollTimer);
   if (keyHandler) document.removeEventListener("keydown", keyHandler);
   keyHandler = null;
   const hash = location.hash || "#/";
   const section = ["#/settings", "#/profiles", "#/lab"].find((h) => hash.startsWith(h)) || "#/";
+  if (section !== "#/settings") settingsDraft.clear();
   for (const link of document.querySelectorAll("header.top nav a")) {
     const active = link.getAttribute("href") === section;
     link.classList.toggle("active", active);
@@ -1247,16 +1250,25 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").cat
 
 // --- settings ------------------------------------------------------------------------------
 
-const ORIGINS = { default: "par défaut", env: "variable d'environnement", ui: "modifié ici" };
+const CHOICES = { on: "Activé", off: "Désactivé" };
+const SECTION_HELP = {
+  generation: "Le modèle qui lit vos documents et écrit les cartes.",
+  documents: "De l'import d'un PDF jusqu'à sa suppression.",
+  similar: "Les doublons possibles, signalés pendant la relecture.",
+  worker: "Le programme qui fait tourner le modèle sur la machine équipée du GPU. Une valeur fixée dans son worker.env reste prioritaire.",
+  sessions: "La durée de votre connexion à cette interface.",
+  server: "Ces valeurs viennent du fichier .env du serveur et ne se modifient pas ici.",
+};
 
 function settingInput(s) {
   const value = s.value ?? "";
+  const attrs = { name: s.key, id: `set-${s.key}` };
   if (s.choices.length) {
     const options = (s.value === null ? [""] : []).concat(s.choices);
-    return el("select", { name: s.key, "aria-label": s.label },
-      options.map((c) => el("option", { value: c, selected: c === value }, c === "" ? "(valeur du worker)" : c)));
+    const name = (c) => (c === "" ? "par défaut" : s.choices.includes("on") ? CHOICES[c] : c);
+    return el("select", attrs, options.map((c) => el("option", { value: c, selected: c === value }, name(c))));
   }
-  const attrs = { name: s.key, "aria-label": s.label, value };
+  attrs.value = value;
   if (s.type === "int") {
     Object.assign(attrs, { type: "number", step: 1, inputmode: "numeric" });
     if (s.ge !== undefined) attrs.min = s.ge;
@@ -1266,7 +1278,7 @@ function settingInput(s) {
   } else {
     attrs.type = "text";
   }
-  if (s.value === null) attrs.placeholder = s.key.startsWith("worker_") ? "valeur du worker" : "—";
+  if (s.value === null) attrs.placeholder = s.key.startsWith("worker_") ? "par défaut" : "—";
   return el("input", attrs);
 }
 
@@ -1276,68 +1288,104 @@ function readInput(input, s) {
   return s.type === "int" ? Number(raw) : raw;
 }
 
+// Label and help on the left, value on the right; where the value comes from, only when it is not the default.
 function settingRow(s, workerInfo, onReset) {
   const short = s.key.replace(/^worker_/, "");
   const pinned = s.key.startsWith("worker_") && workerInfo && workerInfo.pinned.includes(short);
-  const notes = [ORIGINS[s.origin]];
-  if (s.origin === "ui" && s.default !== null) notes.push(`défaut : ${s.default}`);
-  if (pinned) notes.push(`fixé sur la machine du worker « ${workerInfo.id} » (${workerInfo.effective[short]}) : ce réglage ne s'y applique pas`);
-  return el("div", { class: "setting" },
-    el("label", { class: "setting-label" }, s.label, s.unit ? el("span", { class: "muted" }, ` (${s.unit})`) : null),
-    el("div", { class: "row" }, settingInput(s),
-      s.origin === "ui" ? el("button", { type: "button", class: "small", onclick: () => onReset(s.key) }, "Rétablir") : null),
-    s.help ? el("p", { class: "muted small" }, s.help) : null,
-    el("p", { class: `small ${pinned ? "warn" : "muted"}` }, notes.join(" · ")));
+  const standard = s.default === null ? null : `défaut : ${CHOICES[s.default] || s.default}`;
+  return el("div", { class: "param" },
+    el("div", { class: "param-text" },
+      el("label", { for: `set-${s.key}` }, s.label),
+      s.help ? el("p", { class: "muted small" }, s.help) : null,
+      pinned ? el("p", { class: "warn small" },
+        `Fixé sur la machine du worker « ${workerInfo.id} » (${workerInfo.effective[short]}) : ce réglage ne s'y applique pas.`) : null),
+    el("div", { class: "param-value" },
+      el("div", { class: "param-input" }, settingInput(s), s.unit ? el("span", { class: "muted small" }, s.unit) : null),
+      s.origin === "default" ? null : el("div", { class: "param-origin small muted" },
+        s.origin === "env" ? "fixé dans le fichier .env" : ["modifié ici", standard].filter(Boolean).join(" · "),
+        s.origin === "ui" ? el("button", { type: "button", class: "small quiet", onclick: () => onReset(s.key) }, "Rétablir") : null)));
 }
 
-async function settingsView() {
+async function settingsView(current = "generation") {
   const data = await get("/settings");
-  const save = async (changes) => {
-    try { await api("PUT", "/settings", changes); toast("Paramètres enregistrés."); settingsView().catch(showError); }
-    catch (e) { toast(e.message, "error"); }
-  };
-  const reset = (key) => save({ [key]: null });
-
   const sections = new Map();
   for (const s of data.settings) {
-    if (!sections.has(s.section)) sections.set(s.section, { label: s.section_label, items: [] });
-    sections.get(s.section).items.push(s);
+    if (!sections.has(s.section)) sections.set(s.section, { label: s.section_label, groups: new Map(), items: [] });
+    const section = sections.get(s.section);
+    section.items.push(s);
+    section.groups.set(s.group, [...(section.groups.get(s.group) || []), s]);
   }
-  const panels = [];
-  for (const [key, section] of sections) {
-    const form = el("form", { class: "panel settings-form", "data-section": key },
-      el("h2", {}, section.label),
-      key === "worker" ? el("p", { class: "muted small" },
-        "Envoyés au worker à chaque passage. Une valeur fixée dans son worker.env reste prioritaire.") : null,
-      section.items.map((s) => settingRow(s, data.worker, reset)),
-      el("div", { class: "row" }, el("span", { class: "spacer" }), el("button", { class: "primary", type: "submit" }, "Enregistrer")));
-    form.addEventListener("submit", (e) => {
-      e.preventDefault();
-      const changes = {};
-      for (const s of section.items) {
-        const value = readInput(form.elements[s.key], s);
-        if (value !== s.value) changes[s.key] = value;
-      }
-      if (!Object.keys(changes).length) return toast("Aucun changement.");
-      save(changes);
-    });
-    panels.push(form);
-  }
+  if (current !== "server" && !sections.has(current)) { location.hash = "#/settings"; return; }
 
-  const i = data.info;
-  const line = (label, value) => el("p", { class: "small" }, el("span", { class: "muted" }, `${label} : `), String(value ?? "—"));
-  const info = el("div", { class: "panel" }, el("h2", {}, "Configuration du serveur (lecture seule)"),
-    el("p", { class: "muted small" }, "Ces valeurs viennent du fichier .env du serveur et ne se modifient pas ici."),
-    line("Base de données", `${i.paths.database} (journal ${i.journal_mode})`),
-    line("Fichiers", i.paths.files),
-    line("Copie de la collection Anki", i.paths.collection),
-    line("Profils", i.paths.profiles),
-    line("Serveur de synchro Anki", i.anki.endpoint ? `${i.anki.endpoint} (compte ${i.anki.username})` : "non configuré"),
-    line("Moteur LLM", i.engine),
-    line("Secrets", Object.entries(i.secrets).map(([k, ok]) => `${k} ${ok ? "configuré" : "absent"}`).join(" · ")),
-    line("Versions", `CardFactory ${i.versions.cardfactory} · Anki ${i.versions.anki} · pymupdf ${i.versions.pymupdf}`));
+  const links = new Map([...sections].map(([key, { label }]) => [key, label]).concat([["server", "Serveur"]]));
+  const dots = new Map();
+  const nav = el("nav", { class: "section-nav settings-nav", "aria-label": "Sections des paramètres" }, [...links].map(([key, label]) => {
+    dots.set(key, el("span", { class: "unsaved", title: "Modifications non enregistrées" }, "non enregistré"));
+    return el("a", { href: `#/settings/${key}`, class: key === current ? "active" : "", "aria-current": key === current ? "page" : null },
+      el("span", {}, label), dots.get(key));
+  }));
+  const drawDots = () => {
+    for (const [key, dot] of dots) dot.hidden = !(sections.get(key)?.items || []).some((s) => settingsDraft.has(s.key));
+  };
 
-  clear(main, el("h1", {}, "Paramètres"), panels, info);
+  const panel = el("div", { class: "doc-main" }, el("div", {},
+    el("h2", { class: "settings-title" }, links.get(current)), el("p", { class: "muted" }, SECTION_HELP[current])));
+  panel.append(...(current === "server" ? serverInfo(data.info) : [settingsForm(current, sections.get(current), data.worker, drawDots)]));
+  drawDots();
+  clear(main, el("h1", {}, "Paramètres"), el("div", { class: "doc-layout" }, el("aside", { class: "doc-side settings-side" }, nav), panel));
+  nav.scrollLeft = nav.querySelector(".active").offsetLeft - nav.offsetLeft - 20; // a phone shows the menu on one line
+}
+
+function settingsForm(key, section, workerInfo, onEdit) {
+  const save = async (changes) => {
+    try {
+      await api("PUT", "/settings", changes);
+      for (const k of Object.keys(changes)) settingsDraft.delete(k);
+      toast("Paramètres enregistrés.");
+      if (form.isConnected) settingsView(key).catch(showError);
+    } catch (e) { toast(e.message, "error"); }
+  };
+  const cancel = el("button", { class: "quiet", type: "button", onclick: () => {
+    for (const s of section.items) settingsDraft.delete(s.key);
+    settingsView(key).catch(showError);
+  } }, "Annuler");
+  const actions = el("div", { class: "row settings-actions" }, el("span", { class: "spacer" }), cancel,
+    el("button", { class: "primary", type: "submit" }, "Enregistrer"));
+  const form = el("form", { class: "settings-form", "data-section": key },
+    [...section.groups].map(([title, items]) => el("section", { class: "panel" },
+      el("h3", {}, title),
+      items.map((s) => settingRow(s, workerInfo, (k) => save({ [k]: null }))))),
+    actions);
+  for (const s of section.items) if (settingsDraft.has(s.key)) form.elements[s.key].value = settingsDraft.get(s.key);
+
+  const refresh = () => {
+    actions.hidden = !section.items.some((s) => settingsDraft.has(s.key));
+    onEdit();
+  };
+  form.addEventListener("input", (e) => {
+    const s = section.items.find((x) => x.key === e.target.name);
+    if (readInput(e.target, s) === s.value) settingsDraft.delete(s.key); else settingsDraft.set(s.key, e.target.value);
+    refresh();
+  });
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    save(Object.fromEntries(section.items.filter((s) => settingsDraft.has(s.key)).map((s) => [s.key, readInput(form.elements[s.key], s)])));
+  });
+  refresh();
+  return form;
+}
+
+function serverInfo(i) {
+  const group = (title, rows) => el("section", { class: "panel" }, el("h3", {}, title), rows.map(([label, value]) =>
+    el("div", { class: "param" }, el("div", { class: "param-text" }, label), el("div", { class: "param-value info" }, String(value ?? "—")))));
+  return [
+    group("Fichiers", [["Base de données", i.paths.database], ["Journal de la base", i.journal_mode], ["Documents", i.paths.files],
+      ["Copie de la collection Anki", i.paths.collection], ["Profils", i.paths.profiles]]),
+    group("Synchronisation Anki", [["Serveur", i.anki.endpoint || "non configuré"], ["Compte", i.anki.username]]),
+    group("Secrets", Object.entries(i.secrets).map(([k, ok]) => [k, ok ? "configuré" : "absent"])),
+    group("Versions", [["CardFactory", i.versions.cardfactory], ["Anki", i.versions.anki], ["pymupdf", i.versions.pymupdf],
+      ["Moteur du modèle", i.engine]]),
+  ];
 }
 
 

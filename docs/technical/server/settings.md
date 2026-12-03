@@ -2,7 +2,7 @@
 title: Settings page (runtime settings)
 tags: [server, config, ui]
 sources: [server/app/runtime_settings.py, server/app/api/settings.py, server/app/main.py, server/app/db/migrations/0009_settings.sql]
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # Settings page (runtime settings)
@@ -39,22 +39,23 @@ hooks). Called at startup (lifespan, after the migrations) and after each `PUT`.
 never the values), engine, versions.
 
 ## The page (`#/settings`)
-One form per section, built from `GET /api/settings` (input type, bounds, choices, unit). "Enregistrer" sends
-the changed values of that section; an emptied field goes back to the default; "Rétablir" removes one override.
-Each setting shows its origin, its default when changed here, and for worker settings whether the worker's machine
-pins it. A read-only panel shows the server configuration. `default_profile` marks one profile `default` in
+A menu of sections (`#/settings/<section>`), one shown at a time, each split in subsections (`Spec.group`); the order of
+`EDITABLE` is the order of the page. Built from `GET /api/settings` (input type, bounds, choices, unit). "Enregistrer" shows
+up once a value changes and sends the changed values of that section; values typed and not saved are kept from one section
+to another (`settingsDraft`). An emptied field goes back to the default; "Rétablir" removes one override.
+A setting shows its origin when it is not the default, its default when changed here, and for worker settings whether the worker's machine
+pins it. The "Serveur" section shows the server configuration, read-only. `default_profile` marks one profile `default` in
 `GET /api/profiles`, preselected on the document page and in the Laboratory. Unset: the
 first profile that is not a domain example (`exemple-*`), whose learning goal would select nothing in another subject.
 
 ## Editable settings
 | Section | Keys |
 |---|---|
-| Worker et GPU | `worker_gpu_check`, `worker_gpu_card`, `worker_min_free_vram_mb`, `worker_max_gpu_use`, `worker_poll_interval` (default `None`: the worker's own value) |
+| Worker et GPU | `worker_gpu_check`, `worker_gpu_card`, `worker_min_free_vram_mb`, `worker_max_gpu_use`, `worker_poll_interval` (default `None`: the worker's own value); job queue: `lease_seconds`, `max_attempts` |
 | Génération | `generation_model`, `generation_max_ctx`, `generation_max_tokens`, `generation_think_max_tokens`, `default_profile` |
 | Cartes proches | `similar_cards` (on/off), `similar_threshold`, `embedding_model` |
 | Documents | `max_upload_mb`, `max_pages`, `chunk_target_tokens`, `purge_after_days`, `extract_max_memory_mb`, `extract_timeout` |
-| File de jobs | `lease_seconds`, `max_attempts` |
-| Sessions | `session_idle_hours`, `session_max_days` |
+| Connexion | `session_idle_hours`, `session_max_days` |
 
 Adding one: a `Settings` field with its constraints, an `EDITABLE` entry, and make sure the code reads it from the
 configuration in force (not from a copy taken at startup); document it here and in [Configuration](configuration.md).

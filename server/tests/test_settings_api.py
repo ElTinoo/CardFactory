@@ -48,7 +48,7 @@ def test_background_components_get_the_new_values(auth_client):
 
 @pytest.mark.parametrize("changes,message", [
     ({"max_upload_mb": 0}, "Taille maximale"),
-    ({"worker_gpu_check": "intel"}, "Contrôle du GPU"),
+    ({"worker_gpu_check": "intel"}, "Outil de contrôle"),
     ({"app_password_hash": "x"}, "non modifiable"),
     ({"worker_token": "x"}, "non modifiable"),
     ({"app_db_path": "/tmp/x"}, "non modifiable"),

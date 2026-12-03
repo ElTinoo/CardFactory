@@ -15,6 +15,9 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
   existing decks as suggestions), then from the document page, for the cards not in Anki yet. A profile's deck can
   contain `{document}`, e.g. `Courses::{document}`, for one sub-deck per document.
 
+### Changed
+- The settings page has a menu of sections, each split in subsections, instead of one long list.
+
 ### Fixed
 - **The same fact written twice, as a question and as a cloze**: the model now writes a single list of cards, choosing the
   type card by card, and a cloze repeating the answer of a question on the same fact is dropped.

@@ -46,7 +46,7 @@ Hash routing; `route()` clears the polling timer and the keyboard handler of the
 | `#/review/<id>` | `reviewView` | review of **one document**, one card at a time |
 | `#/profiles`, `#/profiles/<id|new>` | `profilesView`, `profileEditor` | [profiles](profiles.md#editing-in-the-ui): list, create, modify, duplicate, delete |
 | `#/lab[/trials|/sets|/drafts]`, `#/lab/trials/<id>`, `#/lab/sets/<new|id>`, `#/lab/drafts/<id>` | `labView`, `trialView`, `testSetEditor`, `testSetView`, `profileEditor(null, draftId)` | the [Laboratory](laboratory.md) |
-| `#/settings` | `settingsView` | the [settings page](settings.md) |
+| `#/settings[/<section>]` | `settingsView` | the [settings page](settings.md) |
 
 **Status pills** (header, every page): Worker and Anki, colored dot (`ok`, `waiting`, `down`), refreshed every 20 s
 and on each view from `GET /api/overview`. Clicking one opens a panel: worker state and GPU reason, jobs, Anki state
