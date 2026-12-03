@@ -15,7 +15,7 @@ let keyHandler = null;
 
 const routes = [
   [/^#?\/?$/, () => documentsView()],
-  [/^#\/doc\/(\d+)(?:\/(cards|prepare|generation|text|advanced))?$/, (id, section) => documentView(Number(id), section || null)],
+  [/^#\/doc\/(\d+)(?:\/(cards|document|prepare|generation|text|advanced))?$/, (id, section) => documentView(Number(id), section || null)],
   [/^#\/review\/(\d+)$/, (id) => reviewView(Number(id))],
   [/^#\/settings(?:\/([a-z]+))?$/, (section) => settingsView(section)],
   [/^#\/profiles$/, () => profilesView()],
@@ -344,10 +344,11 @@ async function documentView(id, section) {
   };
 
   const panel = el("div", { class: "doc-main" });
+  const inNav = section === "document" ? "cards" : section;  // another view of the cards
   const nav = el("nav", { class: "section-nav", "aria-label": "Sections du document" }, SECTIONS.map(([key, label]) => {
     const n = key === "cards" ? total : key === "text" ? doc.chunk_count : null;
-    return el("a", { href: `#/doc/${id}${key === "cards" ? "" : `/${key}`}`, class: key === section ? "active" : "",
-      "aria-current": key === section ? "page" : null }, el("span", {}, label), n ? el("span", { class: "muted" }, String(n)) : null);
+    return el("a", { href: `#/doc/${id}${key === "cards" ? "" : `/${key}`}`, class: key === inNav ? "active" : "",
+      "aria-current": key === inNav ? "page" : null }, el("span", {}, label), n ? el("span", { class: "muted" }, String(n)) : null);
   }));
   clear(main,
     el("a", { href: "#/", class: "small" }, "← Vos documents"),
@@ -482,6 +483,7 @@ function sendButton(c, primary) {
 
 async function renderSection(section, c, panel) {
   if (section === "generation") return clear(panel, await generationSection(c));
+  if (section === "document") return clear(panel, await documentSection(c));
   if (section === "text") return clear(panel, await textSection(c));
   if (section === "prepare") return clear(panel, await prepareSection(c));
   if (section === "advanced") return clear(panel, advancedSection(c));
@@ -502,6 +504,11 @@ function maybeDuplicate(d) {
   return d.status !== "rejected" && (d.similar || []).some((s) => d.status === "to_review" || s.state !== "rejected");
 }
 let cardFilter = "to_review";
+
+// Two views of the cards: the list, and the document they come from.
+const cardsHead = (c, view) => el("div", { class: "row" }, el("h2", {}, "Cartes"), el("span", { class: "spacer" }),
+  el("nav", { class: "row", "aria-label": "Vue des cartes" }, [["cards", "Liste"], ["document", "Document"]].map(([key, label]) =>
+    el("a", { class: `chip view-chip${key === view ? " active-chip" : ""}`, href: `#/doc/${c.id}/${key}`, "aria-current": key === view ? "page" : null }, label))));
 
 function cardsSection(c) {
   const drafts = c.review.drafts;
@@ -545,7 +552,7 @@ function cardsSection(c) {
     updateBar();
   };
   draw();
-  return [el("div", { class: "row" }, el("h2", {}, "Cartes")), figures, chips, grid, bar];
+  return [cardsHead(c, "cards"), figures, chips, grid, bar];
 }
 
 const STATUS_TAG = { accepted: "Gardée", edited: "Modifiée", rejected: "Rejetée", to_review: "À relire" };
@@ -679,106 +686,30 @@ async function refreshGenerating(c, section, panel) {
   poll(() => refreshGenerating(c, section, panel));
 }
 
-// Preparation: the pages as images, what the extraction did drawn over them, and the user's corrections
-// (exclude or force in a page; draw zones to exclude, to keep only, or to restore). Saved rules re-chunk.
-const PREP_MODES = [
-  ["cards", "Voir les cartes"],  // once there are some
-  ["view", "Consulter"],
-  ["exclude", "Exclure une zone"],
-  ["keep", "Ne garder que"],
-  ["restore", "Réintégrer une zone"],
-  ["describe", "Décrire un schéma"],
-  ["occlude", "Cacher les étiquettes"],
-];
-const PAGE_REASONS = { toc: "sommaire", blank: "page vide", user: "exclue par vous" };
-const READ_JOB = { waiting: "lecture en attente", running: "lecture en cours…", failed: "lecture échouée" };
-const FIGURE_JOB = { waiting: "description en attente", running: "description en cours…", failed: "description échouée" };
-const OCCLUSION_JOB = { waiting: "repérage en attente", running: "repérage en cours…", failed: "repérage échoué" };
+// The cards on the passages they come from: the review, document in hand.
 // State of a passage: the first of these that one of its cards is in.
-const CARD_STATES = [["to_review", "à relire"], ["edited", "modifiée"], ["accepted", "gardée"], ["rejected", "rejetée"]];
-const DECISION_LABEL = { repeated: "en-tête ou pied de page répété", page_number: "numéro de page", user: "zone exclue par vous" };
+const CARD_STATES = ["to_review", "edited", "accepted", "rejected"];
 
-async function prepareSection(c) {
-  if (["uploaded", "extracting"].includes(c.status)) {
-    return [el("h2", {}, "Préparation"), el("div", { class: "empty" }, "Découpage en cours… la préparation s'affichera ensuite.")];
-  }
+async function documentSection(c) {
   const drafts = new Map(c.review.drafts.map((d) => [d.id, d]));
-  const [data, first, placement] = await Promise.all([get(`/documents/${c.id}/layout`), get(`/documents/${c.id}/reading`),
-    drafts.size ? get(`/documents/${c.id}/placement`) : { cards: {}, unplaced: [] }]);
-  let reading = first;
-  if (!data.pages.length) {
-    return [el("h2", {}, "Préparation"), el("div", { class: "empty" }, "Aperçu indisponible : relancez le découpage (section Avancé).")];
-  }
-  const saved = JSON.stringify(data.rules);
-  const rules = JSON.parse(saved);
-  const locked = data.locked;
-  document.body.classList.remove("prep-drawing");  // left on by a tool, in another document
-  let mode = drafts.size ? "cards" : "view";
-  let cardShown = null;  // in this mode: only the cards in this state
+  const head = [cardsHead(c, "document")];
+  if (!drafts.size) return [...head, el("div", { class: "empty" }, "Aucune carte pour l'instant.")];
+  const [data, reading, placement] = await Promise.all([get(`/documents/${c.id}/layout`), get(`/documents/${c.id}/reading`),
+    get(`/documents/${c.id}/placement`)]);
+  if (!data.pages.length) return [...head, el("div", { class: "empty" }, "Les pages ne sont plus disponibles : le PDF d'origine a été purgé.")];
+  let cardShown = null;  // only the cards in this state
   const pageNodes = new Map();
-  const edits = new Map();  // page → text being corrected, not saved yet
 
-  const dirty = () => JSON.stringify(rules) !== saved;
-  const save = el("button", { type: "button", class: "primary", disabled: true, onclick: async () => {
-    if (edits.size) return toast("Validez ou annulez d'abord les corrections de texte en cours.", "error");  // the masks stay (maskDrafts)
-    save.disabled = true;
-    try {
-      await api("PUT", `/documents/${c.id}/preparation`, rules);
-      toast("Règles enregistrées : redécoupage en cours.");
-      route();
-    } catch (e) { toast(e.message, "error"); refreshBar(); }
-  } }, "Enregistrer et redécouper");
-  const reset = el("button", { type: "button", class: "quiet", disabled: true, onclick: () => {
-    Object.assign(rules, JSON.parse(saved));
-    for (const n of pageNodes.keys()) drawPage(n);
-    refreshBar();
-  } }, "Annuler les changements");
-  const changes = el("span", { class: "small muted" });
-  const bar = el("div", { class: "bulk-bar prep-bar", hidden: true }, changes, el("span", { class: "spacer" }), reset, save);
-  const refreshBar = () => {
-    const d = dirty();
-    save.disabled = reset.disabled = !d || !!locked;
-    bar.hidden = !d;
-    const nPages = Object.keys(rules.pages).length, nZones = rules.zones.length;
-    changes.textContent = `${plural(nPages, "règle de page", "règles de page")} · ${plural(nZones, "zone", "zones")}${d ? " · non enregistré" : ""}`;
-  };
-
-  const modeChips = el("div", { class: "row", role: "group", "aria-label": "Outil" });
-  const isDrawing = () => !["view", "cards"].includes(mode);
-  const setMode = (key) => {
-    const redraw = (mode === "cards") !== (key === "cards");
-    mode = key;
-    pop.close();
-    drawModes();
-    drawLegend();
-    document.body.classList.toggle("prep-drawing", isDrawing());
-    if (redraw) for (const n of pageNodes.keys()) drawPage(n);
-  };
-  const drawModes = () => clear(modeChips, PREP_MODES.filter(([key]) => key !== "cards" || drafts.size).map(([key, label]) => el("button", { type: "button", class: "chip",
-    "aria-pressed": String(mode === key), disabled: key === "occlude" ? data.purged : !!locked && !["view", "cards"].includes(key),
-    onclick: () => setMode(key) }, label)));
-  drawModes();
-
-  // The cards on the passages they come from. `cardsOn`: {lines: {index: ids}, ranges: [[start, end, id]], zones: {id: ids}} of a page.
-  const legend = el("div", { class: "row small prep-legend" });
-  function drawLegend() {
-    if (mode !== "cards") {
-      clear(legend,
-        el("span", { class: "legend removed" }, "retiré par l'outil"), el("span", { class: "legend heading" }, "titre"),
-        el("span", { class: "legend zone-exclude" }, "zone exclue"), el("span", { class: "legend zone-keep" }, "zone gardée seule"),
-        el("span", { class: "legend zone-restore" }, "zone réintégrée"),
-        el("span", { class: "legend zone-describe" }, "schéma décrit"), el("span", { class: "legend zone-occlude" }, "étiquettes cachées"));
-      return;
-    }
+  const filters = el("div", { class: "row", role: "group", "aria-label": "Filtrer les cartes" });
+  function drawFilters() {
     const chip = (state, label, n) => el("button", { type: "button", class: `chip${state ? ` card-chip ${state}` : ""}`, "aria-pressed": String(cardShown === state),
-      onclick: () => { cardShown = state; pop.close(); drawLegend(); for (const p of pageNodes.keys()) drawPage(p); } }, `${label} ${n}`);
+      onclick: () => { cardShown = state; pop.close(); drawFilters(); for (const n of pageNodes.keys()) drawPage(n); } }, `${label} ${n}`);
     const count = (state) => [...drafts.values()].filter((d) => d.status === state).length;
-    clear(legend, chip(null, "Toutes", drafts.size),
+    clear(filters, chip(null, "Toutes", drafts.size),
       chip("to_review", "À relire", count("to_review")), chip("accepted", "Gardées", count("accepted")),
-      chip("edited", "Modifiées", count("edited")), chip("rejected", "Rejetées", count("rejected")),
-      el("span", { class: "muted" }, "Un passage sans couleur n'a donné aucune carte."),
-      placement.unplaced.length ? el("span", { class: "muted" }, `${plural(placement.unplaced.length, "carte", "cartes")} sans passage retrouvé : voir « Cartes ».`) : null);
+      chip("edited", "Modifiées", count("edited")), chip("rejected", "Rejetées", count("rejected")));
   }
+  // Of a page: {lines: {index: ids}, ranges: [[start, end, id]] (text read by the model), zones: {id: ids}, ids}.
   function cardsOn(n) {
     const out = { lines: {}, ranges: [], zones: {}, ids: new Set() };
     for (const [key, places] of Object.entries(placement.cards)) {
@@ -794,7 +725,7 @@ async function prepareSection(c) {
     }
     return out;
   }
-  const stateOf = (ids) => CARD_STATES.find(([s]) => ids.some((id) => drafts.get(id).status === s))[0];
+  const stateOf = (ids) => CARD_STATES.find((s) => ids.some((id) => drafts.get(id).status === s));
   const pop = cardPop({
     content: (ids) => ids.map((id) => popCard(drafts.get(id))),
     onchange: (ids) => {
@@ -809,7 +740,7 @@ async function prepareSection(c) {
       try {
         Object.assign(d, await patch(`/drafts/${d.id}`, { action, ...extra }));
         for (const n of new Set((placement.cards[d.id] || []).map((p) => p.page))) drawPage(n);
-        drawLegend();
+        drawFilters();
         pop.refresh();
         await c.refreshFiche(reading.occlusions);
       } catch (e) { toast(e.message, "error"); }
@@ -847,6 +778,117 @@ async function prepareSection(c) {
     }));
   }
   const firstOf = (seen, ids) => { const key = ids.join(" "); const first = !seen.has(key); seen.add(key); return first; };
+
+  function drawPage(n) {
+    const p = data.pages[n - 1], read = reading.pages[n], on = cardsOn(n), seen = new Set();
+    const overlay = el("div", { class: "prep-overlay" });
+    for (const [i, ids] of Object.entries(on.lines)) {
+      overlay.append(box(pop.bind(el("div", { class: `prep-line card ${stateOf(ids)}` }), ids, firstOf(seen, ids)), p.lines[i], p));
+    }
+    for (const z of reading.zones.filter((x) => x.page === n && on.zones[x.id])) {
+      const ids = on.zones[z.id];
+      overlay.append(box(pop.bind(el("div", { class: `prep-zone card ${stateOf(ids)}` }, el("span", { class: "zone-label" }, "schéma décrit")), ids, true), z, p));
+    }
+    const figures = reading.occlusions.filter((o) => o.page === n && o.validated);
+    for (const o of figures) {
+      overlay.append(box(el("a", { class: "prep-zone occlude", href: `#/doc/${c.id}/prepare`, title: "Ouvrir dans la préparation" },
+        el("span", { class: "zone-label" }, `étiquettes cachées : ${plural(o.masks.length, "carte", "cartes")}`)), o, p));
+    }
+    const img = el("img", { src: `/api/documents/${c.id}/pages/${n}/image?w=960`, alt: `Page ${n}`, loading: "lazy",
+      width: 960, height: Math.round(960 * p.height / p.width) });
+    const hasText = read?.validated && read.text != null;
+    clear(pageNodes.get(n),
+      el("div", { class: "row prep-head" }, el("strong", {}, `Page ${n}`),
+        el("span", { class: "tag" }, on.ids.size ? plural(on.ids.size, "carte", "cartes") : "aucune carte")),
+      el("div", { class: hasText ? "prep-read" : "" }, el("div", { class: "prep-sheet" }, img, overlay),
+        hasText ? textWithCards(read.text, on.ranges) : null));
+  }
+
+  const list = el("div", { class: "prep-pages" });
+  for (const p of data.pages) {
+    const node = el("section", { class: "prep-page", "aria-label": `Page ${p.page}` });
+    pageNodes.set(p.page, node);
+    list.append(node);
+    drawPage(p.page);
+  }
+  drawFilters();
+  return [...head,
+    el("p", { class: "small muted" }, "Survolez ou touchez un passage coloré pour voir ses cartes. Un passage sans couleur n'en a donné aucune.",
+      placement.unplaced.length ? ` ${plural(placement.unplaced.length, "carte", "cartes")} sans passage retrouvé : voir la liste.` : null),
+    el("div", { class: "panel prep-tools" }, filters), list, pop.node];
+}
+
+function box(node, b, p) {  // position in % of the page, through the CSSOM (no inline style attribute)
+  node.style.left = `${(b.x0 / p.width) * 100}%`;
+  node.style.top = `${(b.y0 / p.height) * 100}%`;
+  node.style.width = `${((b.x1 - b.x0) / p.width) * 100}%`;
+  node.style.height = `${((b.y1 - b.y0) / p.height) * 100}%`;
+  return node;
+}
+
+// Preparation: the pages as images, what the extraction did drawn over them, and the user's corrections
+// (exclude or force in a page; draw zones to exclude, to keep only, or to restore). Saved rules re-chunk.
+const PREP_MODES = [
+  ["view", "Consulter"],
+  ["exclude", "Exclure une zone"],
+  ["keep", "Ne garder que"],
+  ["restore", "Réintégrer une zone"],
+  ["describe", "Décrire un schéma"],
+  ["occlude", "Cacher les étiquettes"],
+];
+const PAGE_REASONS = { toc: "sommaire", blank: "page vide", user: "exclue par vous" };
+const READ_JOB = { waiting: "lecture en attente", running: "lecture en cours…", failed: "lecture échouée" };
+const FIGURE_JOB = { waiting: "description en attente", running: "description en cours…", failed: "description échouée" };
+const OCCLUSION_JOB = { waiting: "repérage en attente", running: "repérage en cours…", failed: "repérage échoué" };
+const DECISION_LABEL = { repeated: "en-tête ou pied de page répété", page_number: "numéro de page", user: "zone exclue par vous" };
+
+async function prepareSection(c) {
+  if (["uploaded", "extracting"].includes(c.status)) {
+    return [el("h2", {}, "Préparation"), el("div", { class: "empty" }, "Découpage en cours… la préparation s'affichera ensuite.")];
+  }
+  const [data, first] = await Promise.all([get(`/documents/${c.id}/layout`), get(`/documents/${c.id}/reading`)]);
+  let reading = first;
+  if (!data.pages.length) {
+    return [el("h2", {}, "Préparation"), el("div", { class: "empty" }, "Aperçu indisponible : relancez le découpage (section Avancé).")];
+  }
+  const saved = JSON.stringify(data.rules);
+  const rules = JSON.parse(saved);
+  const locked = data.locked;
+  document.body.classList.remove("prep-drawing");  // left on by a tool, in another document
+  let mode = "view";
+  const pageNodes = new Map();
+  const edits = new Map();  // page → text being corrected, not saved yet
+
+  const dirty = () => JSON.stringify(rules) !== saved;
+  const save = el("button", { type: "button", class: "primary", disabled: true, onclick: async () => {
+    if (edits.size) return toast("Validez ou annulez d'abord les corrections de texte en cours.", "error");  // the masks stay (maskDrafts)
+    save.disabled = true;
+    try {
+      await api("PUT", `/documents/${c.id}/preparation`, rules);
+      toast("Règles enregistrées : redécoupage en cours.");
+      route();
+    } catch (e) { toast(e.message, "error"); refreshBar(); }
+  } }, "Enregistrer et redécouper");
+  const reset = el("button", { type: "button", class: "quiet", disabled: true, onclick: () => {
+    Object.assign(rules, JSON.parse(saved));
+    for (const n of pageNodes.keys()) drawPage(n);
+    refreshBar();
+  } }, "Annuler les changements");
+  const changes = el("span", { class: "small muted" });
+  const bar = el("div", { class: "bulk-bar prep-bar", hidden: true }, changes, el("span", { class: "spacer" }), reset, save);
+  const refreshBar = () => {
+    const d = dirty();
+    save.disabled = reset.disabled = !d || !!locked;
+    bar.hidden = !d;
+    const nPages = Object.keys(rules.pages).length, nZones = rules.zones.length;
+    changes.textContent = `${plural(nPages, "règle de page", "règles de page")} · ${plural(nZones, "zone", "zones")}${d ? " · non enregistré" : ""}`;
+  };
+
+  const modeChips = el("div", { class: "row", role: "group", "aria-label": "Outil" });
+  const drawModes = () => clear(modeChips, PREP_MODES.map(([key, label]) => el("button", { type: "button", class: "chip",
+    "aria-pressed": String(mode === key), disabled: key === "occlude" ? data.purged : !!locked && key !== "view",
+    onclick: () => { mode = key; drawModes(); document.body.classList.toggle("prep-drawing", mode !== "view"); } }, label)));
+  drawModes();
 
   const from = el("input", { type: "number", min: 1, max: data.pages.length, id: "keep-from", class: "page-input", placeholder: "1" });
   const to = el("input", { type: "number", min: 1, max: data.pages.length, id: "keep-to", class: "page-input", placeholder: String(data.pages.length) });
@@ -888,12 +930,7 @@ async function prepareSection(c) {
       else toggle = el("button", { type: "button", class: "small", onclick: () => { rules.pages[n] = "exclude"; drawPage(n); refreshBar(); } }, "Exclure la page");
     }
     const overlay = el("div", { class: "prep-overlay" });
-    const onPage = mode === "cards" ? cardsOn(n) : null;
-    const seen = new Set();
-    for (const [i, ids] of Object.entries(onPage ? onPage.lines : {})) {
-      overlay.append(box(pop.bind(el("div", { class: `prep-line card ${stateOf(ids)}` }), ids, firstOf(seen, ids)), p.lines[i], p));
-    }
-    for (const line of onPage ? [] : p.lines) {
+    for (const line of p.lines) {
       let cls = null, title = null;
       if (DECISION_LABEL[line.decision]) { cls = `removed ${line.decision}`; title = DECISION_LABEL[line.decision]; }
       else if (line.heading && !state.out) { cls = "heading"; title = `titre de niveau ${line.heading}`; }
@@ -910,11 +947,7 @@ async function prepareSection(c) {
       overlay.append(zone);
     });
     const figures = zonesOn(reading, n);
-    figures.forEach((z, i) => {
-      const ids = onPage?.zones[z.id];
-      const zone = el("div", { class: `prep-zone describe${ids ? ` card ${stateOf(ids)}` : ""}` }, el("span", { class: "zone-label" }, `schéma ${i + 1}`));
-      overlay.append(box(ids ? pop.bind(zone, ids, true) : zone, z, p));
-    });
+    figures.forEach((z, i) => overlay.append(box(el("div", { class: "prep-zone describe" }, el("span", { class: "zone-label" }, `schéma ${i + 1}`)), z, p)));
     const hidden = occlusionsOn(reading, n);
     hidden.forEach((o, i) => overlay.append(box(el("div", { class: "prep-zone occlude" }, el("span", { class: "zone-label" }, `étiquettes cachées ${i + 1}`)), o, p)));
     drawing(overlay, p, n);
@@ -924,13 +957,12 @@ async function prepareSection(c) {
       el("div", { class: "row prep-head" }, el("strong", {}, `Page ${n}`),
         read?.job ? el("span", { class: `tag${read.job === "failed" ? " warn-tag" : ""}`, title: read.error }, READ_JOB[read.job]) : null,
         state.reason ? el("span", { class: `tag${state.out ? " warn-tag" : ""}` }, state.reason) : null,
-        onPage ? el("span", { class: "tag" }, onPage.ids.size ? plural(onPage.ids.size, "carte", "cartes") : "aucune carte") : null,
         p.chunks.length ? el("span", { class: "small muted" }, `morceau${p.chunks.length > 1 ? "x" : ""} ${p.chunks.map((k) => k + 1).join(", ")}`) : null,
         el("span", { class: "spacer" }), readButton(n, read, rule), toggle),
       read?.error ? el("p", { class: "small warn" }, `La lecture a échoué : ${read.error}`) : null,
       el("div", { class: hasText ? "prep-read" : "" },
         el("div", { class: `prep-sheet${state.out && !hasText ? " out" : ""}` }, img, overlay),
-        hasText ? (onPage ? textWithCards(read.text, onPage.ranges) : pageEditor(n, read)) : null),
+        hasText ? pageEditor(n, read) : null),
       ...figures.map(figurePanel), ...hidden.map(occlusionPanel));
   }
 
@@ -1120,14 +1152,6 @@ async function prepareSection(c) {
   }
 
 
-  function box(node, b, p) {  // position in % of the page, through the CSSOM (no inline style attribute)
-    node.style.left = `${(b.x0 / p.width) * 100}%`;
-    node.style.top = `${(b.y0 / p.height) * 100}%`;
-    node.style.width = `${((b.x1 - b.x0) / p.width) * 100}%`;
-    node.style.height = `${((b.y1 - b.y0) / p.height) * 100}%`;
-    return node;
-  }
-
   function drawing(overlay, p, n) {
     let start = null, temp = null;
     const at = (e) => {
@@ -1136,7 +1160,7 @@ async function prepareSection(c) {
         Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)) * p.height];
     };
     overlay.addEventListener("pointerdown", (e) => {
-      if (!isDrawing() || (locked && mode !== "occlude") || e.button !== 0 || e.target.closest("button")) return;
+      if (mode === "view" || (locked && mode !== "occlude") || e.button !== 0 || e.target.closest("button")) return;
       e.preventDefault();
       start = at(e);
       temp = el("div", { class: `prep-zone ${mode} drawing` });
@@ -1166,7 +1190,6 @@ async function prepareSection(c) {
     overlay.addEventListener("pointercancel", () => { if (temp) temp.remove(); start = null; });
   }
 
-  drawLegend();
   const list = el("div", { class: "prep-pages" });
   for (const p of data.pages) {
     const node = el("section", { class: "prep-page", "aria-label": `Page ${p.page}` });
@@ -1180,11 +1203,17 @@ async function prepareSection(c) {
   return [
     el("h2", {}, "Préparation"),
     readingPanel,
-    locked ? el("div", { class: "panel small" }, `Préparation verrouillée : ${locked}.${data.purged ? "" : " « Cacher les étiquettes » d'un schéma reste possible."}`) : el("p", { class: "small muted" },
+    locked ? el("div", { class: "panel small" }, `Préparation verrouillée : ${locked}.${data.purged ? "" : " « Cacher les étiquettes » d'un schéma reste possible."}`,
+      c.total ? [" ", el("a", { href: `#/doc/${c.id}/document` }, "Voir les cartes sur le document")] : null) : el("p", { class: "small muted" },
       "Ce que l'outil retire est surligné en rouge, les titres repérés en bleu. Excluez des pages, ou choisissez un outil puis dessinez une zone sur la page. Les règles s'appliquent au prochain découpage. Pour un schéma, une carte ou une photo utile, « Décrire un schéma » demande au modèle un texte, que vous vérifiez ; « Cacher les étiquettes » en fait des cartes où il faut retrouver chaque étiquette à sa place."),
-    el("div", { class: "panel stack" }, locked ? null : range, legend),
+    el("div", { class: "panel stack" }, locked ? null : range,
+      el("div", { class: "row small prep-legend" },
+        el("span", { class: "legend removed" }, "retiré par l'outil"), el("span", { class: "legend heading" }, "titre"),
+        el("span", { class: "legend zone-exclude" }, "zone exclue"), el("span", { class: "legend zone-keep" }, "zone gardée seule"),
+        el("span", { class: "legend zone-restore" }, "zone réintégrée"),
+        el("span", { class: "legend zone-describe" }, "schéma décrit"), el("span", { class: "legend zone-occlude" }, "étiquettes cachées"))),
     el("div", { class: "panel prep-tools" }, modeChips),  // stays visible above the pages
-    list, pop.node,
+    list,
     locked ? null : bar,
   ];
 }
@@ -1278,7 +1307,8 @@ async function reviewView(id) {
   clear(main, el("div", { class: "review" },
     el("div", { class: "review-head" },
       el("a", { class: "back", href: `#/doc/${id}`, "aria-label": "Retour au document" }, icon(PATHS.back, 20, 2)),
-      el("div", {}, el("div", { class: "display strong" }, data.document.title), counter)),
+      el("div", {}, el("div", { class: "display strong" }, data.document.title), counter),
+      el("span", { class: "spacer" }), el("a", { class: "review-view", href: `#/doc/${id}/document` }, "Vue document")),
     el("div", { class: "review-progress", "aria-hidden": "true" }, bar),
     root));
 

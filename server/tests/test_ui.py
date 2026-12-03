@@ -855,18 +855,22 @@ def test_hide_the_labels_of_a_figure(page, live, tmp_path):
 def test_the_cards_on_the_page_they_come_from(page, live, tmp_path):
     login(page)
     upload_and_generate(page, live, tmp_path, "PLACE")
-    page.click(".section-nav a:has-text('Préparation')")
+    page.click("button:has-text('Relire 4 cartes')")
+    page.click("a:has-text('Vue document')")
     page.wait_for_selector(".prep-page")
+    expect(page.locator(".section-nav a.active")).to_contain_text("Cartes")
     expect(page.locator("button.chip[aria-pressed=true]").first).to_have_text("Toutes 4")
     lines, pop = page.locator(".prep-line.card"), page.locator(".card-pop")
     expect(lines.first).to_have_class(re.compile("to_review"))
-    expect(page.locator(".prep-legend")).to_contain_text("1 carte sans passage retrouvé")
-    expect(page.locator(".prep-line.removed")).to_have_count(0)  # the decisions are for the other modes
+    expect(page.locator(".doc-main")).to_contain_text("1 carte sans passage retrouvé")
 
     lines.first.evaluate("el => el.scrollIntoView({block: 'center'})")
     lines.first.hover()
     expect(pop).to_be_visible()
     expect(pop.locator(".pop-card")).to_have_count(3)  # three cards quote this sentence
+    passage, b = lines.first.bounding_box(), pop.bounding_box()
+    assert b["y"] >= passage["y"] + passage["height"] or b["y"] + b["height"] <= passage["y"]  # beside it, not over it
+    assert b["y"] >= 64 and b["y"] + b["height"] <= 720
     if shots := os.environ.get("UI_SHOTS"):
         page.screenshot(path=f"{shots}/cards-page.png")
     page.mouse.move(5, 5)
@@ -911,6 +915,11 @@ def test_the_cards_on_the_page_they_come_from(page, live, tmp_path):
     if shots := os.environ.get("UI_SHOTS"):
         page.screenshot(path=f"{shots}/cards-phone.png")
     page.locator(".card-pop-close").click()
-    page.click("button.chip:has-text('Consulter')")
+    page.click("a.chip:has-text('Liste')")
+    expect(page.locator(".mini")).to_have_count(1)  # the list opens on those to review
+    page.click(".section-nav a:has-text('Préparation')")  # for the text only
+    page.wait_for_selector(".prep-page")
     expect(lines).to_have_count(0)
+    page.click("a:has-text('Voir les cartes sur le document')")
+    expect(lines.first).to_be_visible()
     assert page.errors == []

@@ -375,3 +375,6 @@ table.scores thead th { font-family: var(--display); }
 .pop-card .card-face .q { font-weight: 600; overflow-wrap: anywhere; }
 .pop-card .card-face .a { color: var(--muted); font-size: 14px; margin-top: 6px; white-space: pre-line; overflow-wrap: anywhere; }
 @media (max-width: 640px) { .card-pop { left: 8px; right: 8px; bottom: 8px; width: auto; max-height: 55vh; } }
+.view-chip { display: inline-flex; align-items: center; text-decoration: none; }
+a.prep-zone { text-decoration: none; }
+.review-view { font-size: 14px; white-space: nowrap; }

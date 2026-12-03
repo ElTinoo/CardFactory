@@ -5,7 +5,7 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 ## [Unreleased]
 
 ### Added
-- **The cards on the page they come from**: in the preparation, each passage that gave cards is coloured by their state;
+- **The cards on the page they come from**: "Cartes" has a "Document" view, where each passage that gave cards is coloured by their state;
   hover it, or tap it, to see them, keep them, edit them or reject them. A passage without colour gave no card.
 
 ## [0.4.0] — 2026-12-03

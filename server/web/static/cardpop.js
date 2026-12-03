@@ -12,12 +12,15 @@ export function cardPop({ content, onchange }) {
     el("button", { type: "button", class: "card-pop-close", "aria-label": "Fermer", onclick: () => close(true) }, "×"), body);
 
   function position() {
-    node.style.left = node.style.top = "";
+    node.style.left = node.style.top = node.style.maxHeight = "";
     if (matchMedia("(max-width: 640px)").matches || !anchor?.isConnected) return;  // the style sheet places it
-    const a = anchor.getBoundingClientRect(), w = node.offsetWidth, h = node.offsetHeight, gap = 6;
-    const below = a.bottom + gap + h <= innerHeight;
-    node.style.left = `${Math.max(8, Math.min(a.left, innerWidth - w - 8))}px`;
-    node.style.top = `${Math.max(72, below ? a.bottom + gap : a.top - gap - h)}px`;
+    // Never over the passage: below if it fits, else on the side with more room, scrolling inside.
+    const a = anchor.getBoundingClientRect(), gap = 6, header = 72;
+    const under = innerHeight - a.bottom - gap - 8, over = a.top - gap - header;
+    const below = node.offsetHeight <= under || under >= over;
+    node.style.maxHeight = `${Math.max(120, Math.min(520, below ? under : over))}px`;
+    node.style.left = `${Math.max(8, Math.min(a.left, innerWidth - node.offsetWidth - 8))}px`;
+    node.style.top = `${below ? a.bottom + gap : a.top - gap - node.offsetHeight}px`;
   }
   function reveal() {  // on a phone, the passage stays in sight above the panel
     if (!matchMedia("(max-width: 640px)").matches) return;
