@@ -4,6 +4,15 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-03
+
+Better cards from what matters to you: highlighted passages count more, possible duplicates are flagged, and you choose
+the Anki deck. New colours and a clearer settings page.
+
+**Upgrading from 0.2.0**: back up, set `CARDFACTORY_IMAGE_TAG=0.3.0` in `.env`, rebuild, and reinstall the worker
+(`docs/deployment.md`, "Updates"). To have duplicates flagged, run `ollama pull qwen3-embedding:4b` on the GPU machine; if
+its `worker.env` sets `LEASE_KINDS`, add `embed`. The database is migrated at the first start; going back needs the backup.
+
 ### Added
 - **Highlighted passages count more**: words highlighted or underlined in the PDF, or with a marker on a page read by the
   model, are never dropped by the selection and are rated important. The rest of the page is selected as before. Chunk a

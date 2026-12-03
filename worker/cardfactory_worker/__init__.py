@@ -5,4 +5,4 @@ server, sends them to the local engine (Ollama) and returns the raw answers.
 It knows nothing about Anki, prompts or note types.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"

@@ -239,7 +239,7 @@ Card type rules (v0.3): definition or list → Cloze; term ↔ meaning → Basic
 - `cf_session` cookie: `HttpOnly`, `Secure`, `SameSite=Lax`. Write requests whose `Origin` header does not match the host are refused (403).
 - **Deny by default**: a middleware refuses any `/api/*` request without a session, before routing, except login, logout and the worker API (which has its own token).
 - **Attempts limited globally** (not per IP: behind a VPN every device may share one address): after 5 failures in 15 min, a 1 min block, then 2, 4… up to 15 min. In-memory counter; open sessions are not affected.
-- To revisit: Android sharing (Web Share Target, a POST) may require adjusting `SameSite` in v0.3. Behind a proxy, uvicorn runs with `--proxy-headers` and `--forwarded-allow-ips`.
+- To revisit: Android sharing (Web Share Target, a POST) may require adjusting `SameSite`. Behind a proxy, uvicorn runs with `--proxy-headers` and `--forwarded-allow-ips`.
 
 ## 7 ter. UI and review (PWA)
 
@@ -375,22 +375,23 @@ License: **AGPL-3.0**, the same as Anki, whose library is used.
 - Settings page: runtime settings from the UI, worker settings from the server — *done*
 - A new UI: clearer organization (Documents, À relire, Paramètres; document tabs; one main action per stage) and look
 - **`.apkg` export**: usable without a self-hosted sync server (AnkiWeb users import the file) — *done*
+- Photos and scanned pages read by the vision model, description of figures, profiles in the UI — *done*
 
 **Later, not scheduled**: a published image (GHCR), UI translation (English), and **other engines**: OpenAI-compatible
 engines (llama.cpp, vLLM, LM Studio, and commercial APIs reached with a token), a native Anthropic adapter (official
 SDK), the `direct` mode (the server calls the engine itself, no worker) and token/cost accounting. Local stays the
 default; an external service will need an explicit choice (plan drafted on 2026-11-30).
 
-**v0.3**
-- Photos and scanned pages → OCR by the vision model — *done*; description of figures drawn on a page — *done*
-- Multi-pass generation and automatic card type choice
-- Profile management in the UI, duplicate detection (embeddings) — *done*, Android sharing in the PWA
+**v0.3.0, what matters to the learner** — *done* (2026-12-03)
+- Highlighted passages as a priority (§7), possible duplicates flagged (§7), choice of the Anki deck
+- Settings page in sections, new colours
 
-**v0.4 and beyond**
-- Image Occlusion
-- Examples drawn from edited reviews
-- Automated test set (`eval/`)
-- Cards from highlighted text — *done* (2026-12-03), as a priority rather than a filter: see §7
+**Next, in this order**
+1. Image Occlusion
+2. Learning from the review: examples drawn from the edited cards
+3. Android sharing in the PWA
+
+**Later**: an automated test set (`eval/`)
 
 ## 13. Out of scope (on purpose)
 Redis, Celery, microservices, WebSocket, multi-user (for now), fine-tuning, a native mobile app, a note type editor.

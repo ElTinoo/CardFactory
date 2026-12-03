@@ -12,6 +12,9 @@ You review every card before it enters Anki.
   validated, and its source quote is checked against the document.
 - **Scans and figures too**: a vision model reads scanned pages and describes the diagrams you point at; you check the
   text before it is used.
+- **Your highlights count**: what you highlighted in the PDF, or with a marker on a photographed page, is never dropped by
+  the selection.
+- **Possible duplicates are flagged** during the review, against your other cards and your Anki collection.
 - **You stay in control**: card-by-card review with keyboard shortcuts or swipes, on a computer or a phone.
 - **Safe with your collection**: your note types are never created or modified, a full upload is never done, and sending
   or importing the same cards again creates no duplicate.

@@ -20,7 +20,7 @@ Two ways to get the cards into Anki, to choose now (you can change later):
 ```sh
 git clone https://github.com/ElTinoo/CardFactory.git /opt/cardfactory
 cd /opt/cardfactory
-git checkout v0.2.0
+git checkout v0.3.0
 cp .env.example .env && chmod 600 .env
 ```
 
