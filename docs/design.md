@@ -387,9 +387,10 @@ default; an external service will need an explicit choice (plan drafted on 2026-
 - Highlighted passages as a priority (§7), possible duplicates flagged (§7), choice of the Anki deck
 - Settings page in sections, new colours
 
-**Next, in this order**
-1. Image Occlusion — *done* (2026-12-03)
-2. Learning from the review: examples drawn from the edited cards
+**v0.4.0, cards from diagrams** — *done* (2026-12-03)
+- Image Occlusion: masks proposed by the model, corrected by the user (§7), images sent through the sync (§8)
+
+**Next**: learning from the review, with examples drawn from the edited cards
 
 Dropped (2026-12-03): the Android share menu. Opening the site and choosing photos in the gallery does the same, without
 depending on each Android version.

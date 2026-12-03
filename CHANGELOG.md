@@ -4,6 +4,15 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-03
+
+Cards from diagrams: hide the labels of a figure and recall each one from its position. **Also fixes cards that could never
+reach Anki after the deletion of a document: upgrading from any earlier version is recommended.**
+
+**Upgrading from 0.3.0**: back up, set `CARDFACTORY_IMAGE_TAG=0.4.0` in `.env` and rebuild (`docs/deployment.md`,
+"Updates"). The worker of 0.3.0 keeps working: only its version number changes. The database is migrated at the first start;
+going back needs the backup.
+
 ### Added
 - **Hidden labels on a figure (Image Occlusion)**: in the preparation, "Cacher les étiquettes" and a frame around a diagram;
   the model proposes a mask over each label, you correct them, and each mask gives one card. Works on photos without text
