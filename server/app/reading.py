@@ -7,7 +7,8 @@ replace the page's own text layer (app/pipeline/pdf.py). Changing a validated te
 The user can also draw a zone around a figure: the model describes it, and the validated description is added to
 the page's text (`page_zones`).
 
-The job's payload holds a reference ("page:<document>:<number>" or "zone:<id>"), not the image: it is rendered when the worker leases the job (`attach_images`), so the database never stores pictures.
+The job's payload holds a reference ("page:<document>:<number>", "zone:<id>" or
+"occlusion:<id>", app/occlusion.py), not the image: it is rendered when the worker leases the job (`attach_images`), so the database never stores pictures.
 """
 
 import base64
@@ -62,7 +63,7 @@ class ReadingError(ValueError):
 
 
 def prompt(folder: str = "ocr") -> tuple[str, str]:
-    """(version, text) of the latest prompts/<ocr|zone>/<version>.md (by name)."""
+    """(version, text) of the latest prompts/<ocr|zone|occlusion>/<version>.md (by name)."""
     files = sorted((PROMPTS_DIR / folder).glob("*.md"), key=lambda p: p.stem)
     if not files:
         raise ReadingError(f"prompt de lecture introuvable (prompts/{folder})")
@@ -149,13 +150,14 @@ def cancel(conn: sqlite3.Connection, doc_id: int) -> int:
 
 def attach_images(conn: sqlite3.Connection, settings: Settings, request: LLMRequest) -> LLMRequest:
     """Replace the page references by the rendered pages (base64 JPEG). RenderError when impossible."""
-    if not any(i.startswith(("page:", "zone:")) for m in request.messages for i in m.images):
+    if not any(i.startswith(("page:", "zone:", "occlusion:")) for m in request.messages for i in m.images):
         return request
 
     def load(ref: str) -> str:
         clip = None
-        if ref.startswith("zone:"):
-            zone = conn.execute("SELECT * FROM page_zones WHERE id = ?", (int(ref.split(":")[1]),)).fetchone()
+        if ref.startswith(("zone:", "occlusion:")):
+            table = "page_zones" if ref.startswith("zone:") else "occlusions"
+            zone = conn.execute(f"SELECT * FROM {table} WHERE id = ?", (int(ref.split(":")[1]),)).fetchone()
             if zone is None:
                 raise RenderError("cette zone n'existe plus")
             doc_id, page, clip = zone["document_id"], zone["page_no"], tuple(zone[k] for k in ("x0", "y0", "x1", "y1"))
@@ -306,7 +308,7 @@ def delete_text(conn: sqlite3.Connection, doc_id: int, *, page: int | None = Non
 _JOB_STATES = {"pending": "waiting", "leased": "running", "failed": "failed"}
 
 
-def _with_job(entry: dict, job: sqlite3.Row | None) -> dict:
+def with_job(entry: dict, job: sqlite3.Row | dict | None) -> dict:
     entry["job"] = _JOB_STATES.get(job["status"]) if job is not None else None
     entry["error"] = job["error"] if entry["job"] == "failed" else None
     return entry
@@ -324,8 +326,8 @@ def state(conn: sqlite3.Connection, doc_id: int) -> dict[str, Any]:
 
     rows = {r["page_no"]: r for r in conn.execute("SELECT * FROM page_texts WHERE document_id = ?", (doc_id,))}
     read = set(rows) | {p for (p, z), j in jobs.items() if z is None and j["status"] in _JOB_STATES}
-    pages = {str(n): _with_job(entry(rows.get(n)), jobs.get((n, None))) for n in sorted(read)}
-    zones = [_with_job({**entry(r), **{k: r[k] for k in ("id", "x0", "y0", "x1", "y1")}, "page": r["page_no"]},
+    pages = {str(n): with_job(entry(rows.get(n)), jobs.get((n, None))) for n in sorted(read)}
+    zones = [with_job({**entry(r), **{k: r[k] for k in ("id", "x0", "y0", "x1", "y1")}, "page": r["page_no"]},
                        jobs.get((r["page_no"], r["id"])))
              for r in conn.execute("SELECT * FROM page_zones WHERE document_id = ? ORDER BY page_no, y0, x0, id", (doc_id,))]
     everything = [*pages.values(), *zones]

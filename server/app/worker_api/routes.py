@@ -9,7 +9,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app import llm, queue, reading, runtime_settings, similar
+from app import llm, occlusion, queue, reading, runtime_settings, similar
 from app.pipeline import generation
 from app.pipeline.render import RenderError
 from app.config import Settings
@@ -18,7 +18,11 @@ from app.llm.request import EmbedRequest
 
 log = logging.getLogger("cardfactory.worker_api")
 
-HOOKS: dict[str, queue.ResultHook] = {"generate": generation.handle_generate_result, "ocr": reading.handle_result,
+def _ocr_result(conn: sqlite3.Connection, job: sqlite3.Row, raw: Any, now: int) -> None:
+    (reading if job["occlusion_id"] is None else occlusion).handle_result(conn, job, raw, now)
+
+
+HOOKS: dict[str, queue.ResultHook] = {"generate": generation.handle_generate_result, "ocr": _ocr_result,
                                      "embed": similar.handle_result}
 
 

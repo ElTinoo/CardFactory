@@ -6,6 +6,8 @@
 - before adding, the guid is looked up: add_note() itself accepts a duplicate guid;
 - after a full download, notes still `added_local` are re-added; `synced` notes missing
   from the collection were deleted by the user in Anki and are left alone;
+- a figure with hidden labels (app/occlusion.py) becomes one note of the collection's "Image Occlusion" type; its image
+  goes through Anki's media sync, right after the sync that sent the note;
 - fields become HTML: text escaped, "- " lines as <ul><li>, other line breaks as <br>;
 - a note type missing under its name (renamed, or another language: "Basic" / "Basique") is found again
   by its stock kind, recorded in the job context, and the fields are mapped in order (Front → Recto).
@@ -21,10 +23,11 @@ from dataclasses import dataclass, field
 
 from anki.collection import Collection
 
-from app import documents
-from app.anki_bridge.bridge import AnkiBridge, find_note_by_guid
+from app import documents, occlusion
+from app.anki_bridge.bridge import IMAGE_OCCLUSION_KIND, AnkiBridge, AnkiError, find_note_by_guid
 from app.config import Settings
 from app.db.connection import connect
+from app.pipeline.render import RenderError
 
 log = logging.getLogger("cardfactory.anki_export")
 
@@ -40,7 +43,7 @@ class ExportError(ValueError):
 class SendResult:
     added: int = 0
     already_present: int = 0
-    errors: list[dict] = field(default_factory=list)  # {"draft_id", "reason"}
+    errors: list[dict] = field(default_factory=list)  # {"draft_id" or "occlusion_id", "reason"}
     second_sync_error: str | None = None
 
 
@@ -138,6 +141,88 @@ def build_note(col: Collection, draft: sqlite3.Row, guid: str, conn: sqlite3.Con
     return note
 
 
+# --- figures with hidden labels ------------------------------------------------------------------
+
+NO_OCCLUSION_TYPE = ("votre collection n'a pas le type de note « Image Occlusion » : dans Anki Desktop, Outils → Gérer les types"
+                     " de notes → Ajouter → « Image Occlusion », puis synchronisez")
+
+
+def _occlusion_model(col: Collection) -> dict:
+    """The collection's own Image Occlusion type, whatever its name; the app never creates it."""
+    found = [m for m in (col.models.get(e.id) for e in col.models.all_names_and_ids())
+             if int(m.get("originalStockKind") or 0) == IMAGE_OCCLUSION_KIND]
+    if not found:
+        raise ExportError(NO_OCCLUSION_TYPE)
+    return next((m for m in found if m["name"] == "Image Occlusion"), found[0])
+
+
+def build_occlusion_note(col: Collection, row: sqlite3.Row, guid: str, model: dict, image: str):
+    """`image`: its name in the media folder. The fields are found by their tag: their names depend on the language."""
+    note = col.new_note(model)
+    by_tag = {f.get("tag"): f["ord"] for f in model["flds"] if f.get("tag") is not None}
+    values = (occlusion.occlusion_text(json.loads(row["masks_json"]), bool(row["hide_all"])),
+              f'<img src="{image}">', to_html(row["title"]), to_html(occlusion.source(row)))
+    for tag, value in enumerate(values):  # 0 occlusion, 1 image, 2 header, 3 back extra
+        position = by_tag.get(tag, tag)
+        if position >= len(note.fields):
+            raise ExportError(f"type de note « {model['name']} » modifié : champ manquant")
+        note.fields[position] = value
+    note.tags = occlusion.tags(row)
+    note.guid = guid
+    return note
+
+
+def _write_image(col: Collection, settings: Settings, row: sqlite3.Row, name: str) -> None:
+    try:
+        col.media.write_data(name, occlusion.image_file(settings, row).read_bytes())  # no copy when already there
+    except (RenderError, OSError) as exc:
+        raise ExportError(f"image du schéma indisponible : {exc}") from None
+
+
+def _add_or_find_occlusion(col: Collection, settings: Settings, row: sqlite3.Row, instance: str) -> tuple[int, bool]:
+    guid = occlusion.guid_for(instance, row["id"])
+    existing = find_note_by_guid(col, guid)
+    if existing:
+        return existing, False
+    name = occlusion.image_name(instance, row["id"])
+    note = build_occlusion_note(col, row, guid, _occlusion_model(col), name)
+    _write_image(col, settings, row, name)
+    deck = _deck(col, row["deck"])
+    col.add_note(note, deck)
+    return note.id, True
+
+
+_OCCLUSION_ROWS = ("SELECT o.*, d.deck, d.sha256, COALESCE(d.title, d.filename) AS doc_title"
+                   " FROM occlusions o JOIN documents d ON d.id = o.document_id WHERE ")
+
+
+def push_images(conn: sqlite3.Connection, bridge: AnkiBridge, col: Collection, now: int) -> None:
+    """After a sync: send the images of the notes already added. A failure does not undo the sync: tried again at the next one."""
+    rows = conn.execute(_OCCLUSION_ROWS + "o.anki_state != 'none' AND o.media_synced = 0").fetchall()
+    if not rows:
+        bridge.status.media_error = None
+        return
+    instance = instance_id(conn)
+    ready = []
+    for row in rows:
+        try:  # again: the copy may have been dropped (anki-reset) since the note was added
+            _write_image(col, bridge.settings, row, occlusion.image_name(instance, row["id"]))
+            ready.append(row)
+        except ExportError as exc:
+            log.warning("figure %d: %s", row["id"], exc)
+    try:
+        bridge.sync_media(col)
+    except AnkiError as exc:
+        bridge.status.media_error = str(exc)
+        log.warning("%s", exc)
+        return
+    bridge.status.media_error = None
+    for row in ready:
+        conn.execute("UPDATE occlusions SET media_synced = 1 WHERE id = ?", (row["id"],))
+    for doc_id in {r["document_id"] for r in ready}:
+        refresh_status(conn, doc_id, now, bridge.settings.purge_after_days)
+
+
 # --- database side ---------------------------------------------------------------------------
 
 
@@ -157,21 +242,25 @@ def refresh_status(conn: sqlite3.Connection, doc_id: int, now: int, purge_days: 
     doc = documents.get(conn, doc_id)
     if doc is None or doc["status"] != documents.VALIDATED:
         return
-    waiting = conn.execute(
-        "SELECT COUNT(*) FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id"
-        " WHERE c.document_id = ? AND d.status IN ('accepted', 'edited') AND d.anki_state != 'synced'",
-        (doc_id,),
-    ).fetchone()[0]
-    kept = conn.execute(
-        "SELECT COUNT(*) FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id"
-        " WHERE c.document_id = ? AND d.status IN ('accepted', 'edited')",
-        (doc_id,),
-    ).fetchone()[0]
+    kept, waiting = conn.execute(
+        "SELECT COUNT(*), COUNT(*) FILTER (WHERE d.anki_state != 'synced') FROM card_drafts d JOIN chunks c"
+        " ON c.id = d.chunk_id WHERE c.document_id = ? AND d.status IN ('accepted', 'edited')", (doc_id,)).fetchone()
+    figures, figures_waiting = conn.execute(
+        f"SELECT COUNT(*), COUNT(*) FILTER (WHERE {occlusion.WAITING}) FROM occlusions"
+        " WHERE document_id = ? AND validated = 1", (doc_id,)).fetchone()
+    kept, waiting = kept + figures, waiting + figures_waiting
     if kept and not waiting:
         conn.execute(
             "UPDATE documents SET status = ?, purge_after = ? WHERE id = ?",
             (documents.IN_ANKI, now + purge_days * 86400, doc_id),
         )
+
+
+def _deck(col: Collection, name: str | None) -> int:
+    deck = col.decks.id(name or "Default")  # created if missing
+    if col.decks.is_filtered(deck):  # Anki would silently put the cards in "Default"
+        raise ExportError(f"« {name} » est un paquet filtré : choisissez un autre paquet")
+    return deck
 
 
 def _add_or_find(col: Collection, draft: sqlite3.Row, guid: str,
@@ -181,10 +270,7 @@ def _add_or_find(col: Collection, draft: sqlite3.Row, guid: str,
     if existing:
         return existing, False
     note = build_note(col, draft, guid, conn)
-    deck = col.decks.id(draft["deck"] or "Default")  # created if missing
-    if col.decks.is_filtered(deck):  # Anki would silently put the cards in "Default"
-        raise ExportError(f"« {draft['deck']} » est un paquet filtré : choisissez un autre paquet")
-    col.add_note(note, deck)
+    col.add_note(note, _deck(col, draft["deck"]))
     return note.id, True
 
 
@@ -210,8 +296,25 @@ def send_document(conn: sqlite3.Connection, bridge: AnkiBridge, doc_id: int, now
                 result.added += 1
             else:
                 result.already_present += 1
+        for row in conn.execute(_OCCLUSION_ROWS + "o.document_id = ? AND o.validated = 1"
+                                " AND o.anki_state IN ('none', 'added_local') ORDER BY o.id", (doc_id,)).fetchall():
+            cards = len(json.loads(row["masks_json"]))
+            try:
+                note_id, added = _add_or_find_occlusion(col, bridge.settings, row, instance)
+            except ExportError as exc:
+                result.errors.append({"occlusion_id": row["id"], "reason": str(exc)})
+                continue
+            conn.execute("UPDATE occlusions SET anki_state = 'added_local', anki_guid = ?, anki_note_id = ? WHERE id = ?",
+                         (occlusion.guid_for(instance, row["id"]), note_id, row["id"]))
+            if added:
+                result.added += cards
+            else:
+                result.already_present += cards
 
     _, result.second_sync_error = bridge.between_syncs(action, wait=wait)
+    if not result.second_sync_error and conn.execute("SELECT 1 FROM occlusions WHERE document_id = ?"
+                                                     " AND anki_state != 'none' AND media_synced = 0", (doc_id,)).fetchone():
+        result.second_sync_error = bridge.status.media_error or "images des schémas pas encore envoyées"
     refresh_status(conn, doc_id, now, bridge.settings.purge_after_days)
     log.info("document %d sent to Anki: %d added, %d already there, %d errors",
              doc_id, result.added, result.already_present, len(result.errors))
@@ -223,7 +326,8 @@ def remove_document_notes(conn: sqlite3.Connection, bridge: AnkiBridge, doc_id: 
     when deleting the document). Found by their guid; sync → remove → sync. Returns how many were removed."""
     guids = [r[0] for r in conn.execute(
         "SELECT d.anki_guid FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id"
-        " WHERE c.document_id = ? AND d.anki_guid IS NOT NULL", (doc_id,))]
+        " WHERE c.document_id = ? AND d.anki_guid IS NOT NULL"
+        " UNION ALL SELECT anki_guid FROM occlusions WHERE document_id = ? AND anki_guid IS NOT NULL", (doc_id, doc_id))]
     if not guids:
         return 0
 
@@ -258,12 +362,16 @@ def mark_synced(conn: sqlite3.Connection, col: Collection, now: int, purge_days:
     done = [r for r in rows if pushed(col, r["anki_guid"])]
     for r in done:
         conn.execute("UPDATE card_drafts SET anki_state = 'synced' WHERE id = ?", (r["id"],))
-    for doc_id in {r["document_id"] for r in done}:
+    figures = [r for r in conn.execute("SELECT id, anki_guid, document_id FROM occlusions WHERE anki_state = 'added_local'")
+               .fetchall() if pushed(col, r["anki_guid"])]
+    for r in figures:
+        conn.execute("UPDATE occlusions SET anki_state = 'synced' WHERE id = ?", (r["id"],))
+    for doc_id in {r["document_id"] for r in [*done, *figures]}:
         refresh_status(conn, doc_id, now, purge_days)
-    return len(done)
+    return len(done) + len(figures)
 
 
-def readd_missing(conn: sqlite3.Connection, col: Collection) -> int:
+def readd_missing(conn: sqlite3.Connection, col: Collection, settings: Settings) -> int:
     """After a full download: re-add the notes that existed only in the discarded local copy."""
     rows = conn.execute(
         "SELECT d.*, doc.deck FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id"
@@ -277,6 +385,14 @@ def readd_missing(conn: sqlite3.Connection, col: Collection) -> int:
             log.warning("card %d could not be re-added: %s", draft["id"], exc)
             continue
         conn.execute("UPDATE card_drafts SET anki_note_id = ? WHERE id = ?", (note_id, draft["id"]))
+        added += was_added
+    for row in conn.execute(_OCCLUSION_ROWS + "o.anki_state = 'added_local'").fetchall():
+        try:
+            note_id, was_added = _add_or_find_occlusion(col, settings, row, instance_id(conn))
+        except ExportError as exc:
+            log.warning("figure %d could not be re-added: %s", row["id"], exc)
+            continue
+        conn.execute("UPDATE occlusions SET anki_note_id = ? WHERE id = ?", (note_id, row["id"]))
         added += was_added
     return added
 
@@ -293,7 +409,8 @@ def install_hooks(bridge: AnkiBridge, settings: Settings, clock: Callable[[], in
                 conn.close()
         return hook
 
-    bridge.after_full_download.append(with_conn(readd_missing))
+    bridge.after_full_download.append(with_conn(lambda conn, col: readd_missing(conn, col, bridge.settings)))
     # bridge.settings is the configuration in force (main.apply_settings keeps it current)
     bridge.after_sync.append(with_conn(lambda conn, col: mark_synced(conn, col, clock(),
                                                                      bridge.settings.purge_after_days)))
+    bridge.after_sync.append(with_conn(lambda conn, col: push_images(conn, bridge, col, clock())))

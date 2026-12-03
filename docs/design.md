@@ -161,6 +161,7 @@ Implementation details (`server/app/queue.py`):
 - `document_pages` keeps, per page, the number of characters and images, and flags `needs_ocr` pages with images but no text.
 - **Reading pages** (2026-12-02): photos (JPEG, PNG) sent together become one PDF, a page each. On request, never automatically (each page takes the GPU about 25 s), an `ocr` job has the vision model transcribe a page into typed blocks (heading, paragraph, list, table, figure), kept as Markdown. The user corrects it next to the image and **validates** it; only then does it replace the page's own text at the next chunking: a misread number would give a wrong card that looks faithful. The job stores a reference to the page, the image is rendered when the worker leases it. Measured on real scans: 1600 pixels wide, no thinking, temperature 0. See `docs/technical/server/reading.md`.
 - **Figures** (2026-12-02): the user draws a zone around a diagram; the model describes it, with the page's text as context (without it, a carrier became "an aircraft"). Once validated, the description is **added** to the page's text as a `[Figure]` paragraph, replacing nothing. Measured on real diagrams: labels and values are right, but links between boxes (arrows of an organization chart) can be wrong, hence the validation.
+- **Figures with hidden labels** (Image Occlusion, 2026-12-03): the user draws the zone, the model proposes one mask per label, the user corrects and validates; that validation is the review. The figures have their own table, independent of the chunks, so that a photo without text can give cards. Measured with `qwen3.8`: on drawn figures, every label is found and entirely covered, from the PDF's text or on a photo; on three real diagrams, every label is found (6 to 19 s each), but in a dense block of text a mask left a character visible. Asking to locate "every text label" without insisting on completeness once returned nothing.
 - **Known limits**: on a two-column slide, the file order interleaves the columns (the content stays in the same chunk, the heading path may be approximate); a bold, larger numbered list item may pass for a heading; images and diagrams are ignored in v0.1.
 - **Calibration**: `python -m app.cli extract file.pdf [--target-tokens N]`; regression checks on real documents live in `eval/local/` with the documents (never versioned: copyright), run with `pytest -c pyproject.toml --rootdir . -m eval ../eval/local`.
 3. **Generation** → JSON constrained by a schema built from the real fields of each note type. Two strategies, compared below.
@@ -171,7 +172,7 @@ Implementation details (`server/app/queue.py`):
    - thinking on for extraction and verification, off for writing;
    - low temperature (0.2 to 0.4) for extraction and verification.
 
-Card type rules (v0.3): definition or list → Cloze; term ↔ meaning → Basic (and reversed); diagram → Image Occlusion (v0.4).
+Card type rules (v0.3): definition or list → Cloze; term ↔ meaning → Basic (and reversed); diagram → Image Occlusion (from a figure drawn by the user, below).
 
 **Generation** (`server/app/pipeline/generation.py`, `server/app/profiles.py`):
 - **Profiles** (`profiles/*.yaml`, loaded into the database at startup, `PROFILES_DIR`): deck, language, **`goal`** (who learns and why: the selection criterion), strategy, note types, `source_field` (filled by the app), tags, `min_importance` (3), `max_cards_per_chunk` (25), temperature, instructions and examples. A profile's examples must not come from the evaluated documents.
@@ -283,9 +284,9 @@ Card type rules (v0.3): definition or list → Cloze; term ↔ meaning → Basic
   collection holding at least one card** (a marker file next to it); until then the first sync forces a download,
   and the app offers no note type.
 - **Pitfall 3**: `add_note()` **does not refuse** a `guid` that already exists. It creates a duplicate. Duplicate-free re-adding therefore relies on `find_note_by_guid()` (an SQL query, since the `guid:` search does not work), called before each addition.
-- **Reading**: decks and note types (id, name, standard or Cloze, fields, sort field), cached after each sync (`GET /api/anki/decks`, `/api/anki/notetypes`). **Image Occlusion presents itself as a Cloze type** (stock kind 6): it is refused until v0.4.
+- **Reading**: decks and note types (id, name, standard or Cloze, fields, sort field), cached after each sync (`GET /api/anki/decks`, `/api/anki/notetypes`). **Image Occlusion presents itself as a Cloze type** (stock kind 6): profiles refuse it, figures use it (§7).
 - **When**: at startup (in the background, which downloads the copy the first time), on demand (`POST /api/anki/sync`, `python -m app.cli anki-sync`), and during insertion. No periodic sync. `anki-reset` deletes the copy and downloads it again.
-- **Media**: not synced by the app, which only adds text. To revisit for Image Occlusion.
+- **Media**: synced only when a figure with hidden labels waits for its image, right after the sync that sent the note. Anki's media sync cannot send one file: it also downloads the collection's media into the app's copy, the first time. Accepted (2026-12-03) since it only concerns those who use figures. A failure is retried at the next sync, and the PDF is not purged before.
 - **Guard rail**: a test scans `server/app/` and fails if it finds `upload=True`, a note type modification (`models.add`, `update_dict`, `add_field`…) or `mod_schema`.
 - **First deployment**: do a full "Upload" from Anki Desktop to the new sync server first, then let the app download.
 
@@ -387,9 +388,11 @@ default; an external service will need an explicit choice (plan drafted on 2026-
 - Settings page in sections, new colours
 
 **Next, in this order**
-1. Image Occlusion
+1. Image Occlusion — *done* (2026-12-03)
 2. Learning from the review: examples drawn from the edited cards
-3. Android sharing in the PWA
+
+Dropped (2026-12-03): the Android share menu. Opening the site and choosing photos in the gallery does the same, without
+depending on each Android version.
 
 **Later**: an automated test set (`eval/`)
 

@@ -277,7 +277,8 @@ body.prep-drawing .prep-overlay { cursor: crosshair; touch-action: none; }
 .zone-label { position: absolute; left: 4px; top: 2px; font-size: 11px; font-weight: 600; background: #FFFFFF; color: #0F172A; border-radius: 4px; padding: 1px 5px; }
 .zone-remove { position: absolute; right: -12px; top: -12px; width: 26px; height: 26px; min-height: 0; padding: 0; border-radius: 99px; border: 0; background: #0F172A; color: #FFFFFF; font-size: 16px; line-height: 1; }
 .page-input { width: 5.5em; }
-.prep-tools { position: sticky; top: 72px; z-index: 4; }
+.prep-tools { position: sticky; top: 72px; z-index: 4; padding: 10px 14px; }
+body.prep-drawing .prep-sheet.out img { opacity: .8; filter: none; }
 .legend::before { content: ""; display: inline-block; width: 14px; height: 10px; margin-right: 6px; vertical-align: middle; border-radius: 2px; }
 .legend.removed::before { background: rgba(185, 28, 28, .3); }
 .legend.heading::before { background: #2563EB; }
@@ -330,3 +331,24 @@ table.scores thead th { font-family: var(--display); }
 .similar-card { margin-top: 6px; }
 .similar-card p { margin: 0; }
 .similar-text { white-space: pre-line; overflow-wrap: anywhere; }
+
+/* figures with hidden labels: the mask editor */
+.prep-zone.occlude { border-color: #B45309; background: rgba(255, 194, 46, .16); }
+.legend.zone-occlude::before { border: 2px dashed #B45309; }
+.mask-sheet { position: relative; line-height: 0; background: #FFFFFF; border-radius: 6px; overflow: hidden; box-shadow: var(--shadow); user-select: none; -webkit-user-select: none; }
+.mask-sheet img { width: 100%; height: auto; display: block; }
+.mask-gone { line-height: 1.5; padding: 14px; color: #475569; }
+.mask-layer { position: absolute; inset: 0; }
+.mask-sheet.adding .mask-layer { cursor: crosshair; touch-action: none; }
+.mask { position: absolute; background: rgba(255, 194, 46, .55); border: 1.5px solid #7C4A03; border-radius: 2px; cursor: move; touch-action: none; }
+.mask-sheet.fixed .mask { cursor: default; touch-action: auto; }
+.mask-sheet.adding .mask { pointer-events: none; }
+.mask.selected { border-color: #1D4ED8; box-shadow: 0 0 0 2px rgba(29, 78, 216, .45); z-index: 1; }
+.mask:focus-visible { outline: 2px solid #1D4ED8; outline-offset: 2px; }
+.mask-number { position: absolute; right: 100%; top: -2px; margin-right: 2px; font: 600 11px/1.2 Inter, sans-serif; background: #FFFFFF; color: #0F172A; border-radius: 4px; padding: 1px 4px; pointer-events: none; }
+.mask-handle { position: absolute; right: -9px; bottom: -9px; width: 18px; height: 18px; border-radius: 99px; background: #1D4ED8; border: 2px solid #FFFFFF; cursor: nwse-resize; touch-action: none; display: none; }
+.mask-handle::after { content: ""; position: absolute; inset: -10px; }  /* a finger-sized target */
+.mask.selected .mask-handle { display: block; }
+.occlusion input[type="text"] { width: 100%; }
+.occlusion .check { flex-wrap: nowrap; }
+.occlusion .check input { accent-color: var(--accent); }

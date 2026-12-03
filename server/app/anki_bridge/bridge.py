@@ -32,6 +32,7 @@ COLLECTION_FILE = "collection.anki2"
 # Written next to the copy after a successful full download: the copy is the server's, not a fresh local one.
 READY_MARKER = ".downloaded"
 IMAGE_OCCLUSION_KIND = 6
+MEDIA_TIMEOUT = 300  # seconds
 EMPTY_SERVER = (
     "le serveur de synchro est vide : faites d'abord un envoi complet depuis Anki Desktop "
     "(Synchroniser → Envoyer vers AnkiWeb/le serveur), puis relancez la synchro"
@@ -79,6 +80,7 @@ class Status:
     last_result: str | None = None  # "synced" | "full_download"
     last_error: str | None = None
     server_message: str | None = None
+    media_error: str | None = None  # the last sending of the figures' images (anki_export.push_images)
 
 
 @dataclass(frozen=True)
@@ -239,7 +241,7 @@ class AnkiBridge:
         for attempt in (1, 2):
             auth = self._login(col)
             try:
-                out = col.sync_collection(auth, False)  # media are not synced by the app (v0.1)
+                out = col.sync_collection(auth, False)  # media: only when a figure is sent (sync_media)
                 break
             except SyncError as exc:
                 if exc.kind == SyncErrorKind.AUTH and attempt == 1:
@@ -259,6 +261,29 @@ class AnkiBridge:
             kind = "synced"
         self._snapshot = Snapshot(read_decks(col), read_notetypes(col))
         return SyncResult(kind, out.server_message or "")
+
+    def sync_media(self, col: Collection, timeout: float = MEDIA_TIMEOUT) -> None:
+        """Exchange the images and sounds with the server, inside an open session and after a successful sync.
+
+        Anki offers no way to send a file alone: the first time, everything the collection uses is downloaded too.
+        Interrupted by the timeout, it continues from there at the next call."""
+        try:
+            self._wait_for_media(col, timeout)  # one may be running since a full download
+            col.sync_media(self._login(col))
+            self._wait_for_media(col, timeout)
+        except AnkiError:
+            raise
+        except Exception as exc:  # SyncError, NetworkError, or an error of the media folder
+            raise AnkiError(f"synchro des images impossible : {exc}") from None
+
+    @staticmethod
+    def _wait_for_media(col: Collection, timeout: float) -> None:
+        deadline = time.monotonic() + timeout
+        while col.media_sync_status().active:  # raises when the sync failed
+            if time.monotonic() > deadline:
+                col.abort_media_sync()
+                raise AnkiError("synchro des images trop longue : elle reprendra à la prochaine synchro")
+            time.sleep(0.1)
 
     def _check_configured(self) -> None:
         if not self.configured:

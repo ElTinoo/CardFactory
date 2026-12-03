@@ -29,6 +29,7 @@ and points to the source files. Keep it up to date with the code: see [Maintaini
 | [LLM requests](server/llm-requests.md) | neutral `LLMRequest`, Ollama adapter |
 | [Extraction and chunking](server/extraction.md) | upload, child process, PDF rules |
 | [Highlighted passages](server/highlights.md) | what the learner highlighted is never dropped by the selection |
+| [Figures with hidden labels](server/occlusion.md) | Image Occlusion: masks proposed by the model, corrected, sent to Anki |
 | [Similar cards](server/similar.md) | possible duplicates flagged during the review |
 | [Reading pages](server/reading.md) | photos and scans read by the vision model, validated texts |
 | [Profiles](server/profiles.md) | YAML profiles, note type resolution |

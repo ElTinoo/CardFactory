@@ -28,6 +28,7 @@ def by_sha256(conn: sqlite3.Connection, sha256: str) -> sqlite3.Row | None:
 
 
 def list_all(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """With the counts shown on the home page; the cards of the validated figures (app/occlusion.py) are kept cards."""
     return conn.execute(
         "SELECT d.*,"
         " (SELECT COUNT(*) FROM chunks c WHERE c.document_id = d.id) AS chunk_count,"
@@ -40,11 +41,20 @@ def list_all(conn: sqlite3.Connection) -> list[sqlite3.Row]:
         " (SELECT COUNT(*) FROM card_drafts k JOIN chunks c ON c.id = k.chunk_id"
         "  WHERE c.document_id = d.id AND k.status = 'to_review') AS drafts_to_review,"
         " (SELECT COUNT(*) FROM card_drafts k JOIN chunks c ON c.id = k.chunk_id"
-        "  WHERE c.document_id = d.id AND k.status IN ('accepted', 'edited')) AS drafts_kept,"
+        "  WHERE c.document_id = d.id AND k.status IN ('accepted', 'edited'))"
+        "  + (SELECT COALESCE(SUM(json_array_length(o.masks_json)), 0) FROM occlusions o"
+        "  WHERE o.document_id = d.id AND o.validated = 1)"
+        " AS drafts_kept,"
         " (SELECT COUNT(*) FROM card_drafts k JOIN chunks c ON c.id = k.chunk_id"
-        "  WHERE c.document_id = d.id AND k.status IN ('accepted', 'edited') AND k.anki_state != 'synced') AS drafts_to_send,"
+        "  WHERE c.document_id = d.id AND k.status IN ('accepted', 'edited') AND k.anki_state != 'synced')"
+        "  + (SELECT COALESCE(SUM(json_array_length(o.masks_json)), 0) FROM occlusions o"
+        "  WHERE o.document_id = d.id AND o.validated = 1 AND (o.anki_state != 'synced' OR o.media_synced = 0))"
+        " AS drafts_to_send,"
         " (SELECT COUNT(*) FROM card_drafts k JOIN chunks c ON c.id = k.chunk_id"
-        "  WHERE c.document_id = d.id AND k.status IN ('accepted', 'edited') AND k.exported_at IS NULL) AS drafts_to_export"
+        "  WHERE c.document_id = d.id AND k.status IN ('accepted', 'edited') AND k.exported_at IS NULL)"
+        "  + (SELECT COALESCE(SUM(json_array_length(o.masks_json)), 0) FROM occlusions o"
+        "  WHERE o.document_id = d.id AND o.validated = 1 AND o.exported_at IS NULL)"
+        " AS drafts_to_export"
         " FROM documents d ORDER BY d.id DESC"
     ).fetchall()
 

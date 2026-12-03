@@ -759,3 +759,94 @@ def test_highlighted_passages_are_shown(page, live, tmp_path):
     if shots := os.environ.get("UI_SHOTS"):
         page.screenshot(path=f"{shots}/highlights.png")
     assert page.errors == []
+
+
+def drag(page, start, end):
+    page.mouse.move(*start)
+    page.mouse.down()
+    page.mouse.move(*end, steps=5)
+    page.mouse.up()
+
+
+def test_hide_the_labels_of_a_figure(page, live, tmp_path):
+    from anki.collection import Collection, ImportAnkiPackageOptions, ImportAnkiPackageRequest
+
+    import pymupdf
+
+    login(page)
+    photo = pymupdf.open()  # a photo without text: no chunk, nothing to generate, yet cards are possible
+    sheet = photo.new_page(width=600, height=400)
+    sheet.draw_polyline([(150, 320), (300, 60), (300, 320), (150, 320)], width=2)
+    for x, y, name in ((200, 250, "Foc"), (310, 70, "Mat"), (260, 370, "Coque")):
+        sheet.insert_text((x, y), name, fontsize=16)
+    path = tmp_path / "voilier.png"
+    path.write_bytes(sheet.get_pixmap(dpi=150).tobytes("png"))
+    page.set_input_files("#file-input", str(path))
+    page.wait_for_selector(".prep-page", timeout=30000)
+
+    page.click("button.chip:has-text('Cacher les étiquettes')")
+    overlay = page.locator(".prep-overlay")
+    overlay.evaluate("el => el.scrollIntoView({block: 'center'})")
+    b = overlay.bounding_box()
+    drag(page, (b["x"] + b["width"] * 0.05, b["y"] + b["height"] * 0.3), (b["x"] + b["width"] * 0.95, b["y"] + b["height"] * 0.98))
+    expect(page.locator(".occlusion .tag")).to_have_text("repérage en attente")
+    worker_answers(live, raw({"title": f"Voilier {XSS}", "labels": [
+        {"label": f"Foc {XSS}", "bbox_2d": [300, 400, 400, 480], "worth": True},
+        {"label": "Coque", "bbox_2d": [420, 850, 560, 940], "worth": True},
+        {"label": "Fig. 1", "bbox_2d": [0, 0, 100, 50], "worth": False}]}))
+    masks = page.locator(".occlusion .mask")
+    expect(masks).to_have_count(2, timeout=10000)
+    expect(page.locator(".occlusion .tag")).to_have_text("à valider")
+
+    page.click("button.chip:has-text('Consulter')")
+    page.locator(".mask-sheet").evaluate("el => el.scrollIntoView({block: 'center'})")
+    page.locator(".mask-sheet img").evaluate("i => i.decode()")
+    m, s = masks.first.bounding_box(), page.locator(".mask-sheet").bounding_box()
+    middle = (m["x"] + m["width"] / 2, m["y"] + m["height"] / 2)
+    drag(page, middle, (middle[0] + 40, middle[1] + 20))  # move
+    moved = masks.first.bounding_box()
+    assert moved["x"] == pytest.approx(m["x"] + 40, abs=2) and moved["width"] == pytest.approx(m["width"], abs=2)
+    h = page.locator(".mask.selected .mask-handle").bounding_box()
+    drag(page, (h["x"] + 9, h["y"] + 9), (h["x"] + 39, h["y"] + 9))  # resize
+    assert masks.first.bounding_box()["width"] == pytest.approx(m["width"] + 30, abs=2)
+    page.keyboard.press("ArrowLeft")
+    assert masks.first.bounding_box()["x"] == pytest.approx(moved["x"] - s["width"] * 0.01, abs=2)
+
+    page.click("button.chip:has-text('Ajouter des caches')")
+    drag(page, (s["x"] + s["width"] * 0.55, s["y"] + 30), (s["x"] + s["width"] * 0.65, s["y"] + 60))
+    expect(masks).to_have_count(3)
+    page.click("button.chip:has-text('Ajouter des caches')")
+    masks.nth(1).click()
+    expect(page.locator(".occlusion")).to_contain_text("« Coque »")
+    if shots := os.environ.get("UI_SHOTS"):
+        page.screenshot(path=f"{shots}/occlusion.png")
+    page.keyboard.press("Delete")
+    expect(masks).to_have_count(2)
+
+    # changes not saved survive a visit to another section
+    page.click(".section-nav a:has-text('Avancé')")
+    page.click(".section-nav a:has-text('Préparation')")
+    expect(masks).to_have_count(2)
+    page.click(".occlusion button:has-text('Valider : 2 cartes')")
+    expect(page.locator(".occlusion .tag").first).to_have_text("validé : 2 cartes")
+    expect(page.locator(".doc-side .deck-line")).to_be_visible()  # the deck can be chosen
+
+    with page.expect_download() as info:
+        page.click("button:has-text('Télécharger pour Anki')")
+    path = tmp_path / "figure.apkg"
+    info.value.save_as(path)
+    col = Collection(str(tmp_path / "user.anki2"))
+    col.import_anki_package(ImportAnkiPackageRequest(package_path=str(path), options=ImportAnkiPackageOptions()))
+    assert (col.note_count(), col.card_count()) == (1, 2)
+    col.close()
+    page.goto(re.sub(r"(#/doc/\d+).*", r"\1/cards", page.url))
+    expect(page.locator(".doc-main")).to_contain_text("2 cartes sur schéma")
+    if shots := os.environ.get("UI_SHOTS"):
+        page.set_viewport_size({"width": 390, "height": 800})
+        page.goto(page.url.replace("/cards", "/prepare"))
+        page.locator(".mask-sheet img").evaluate("i => i.decode()")
+        page.locator(".occlusion").evaluate("el => el.scrollIntoView()")
+        page.screenshot(path=f"{shots}/occlusion-phone.png")
+    page.goto("/#/")
+    expect(page.locator(".doc-grid")).to_contain_text("cartes sur schéma")
+    assert page.errors == []

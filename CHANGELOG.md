@@ -4,6 +4,15 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+### Added
+- **Hidden labels on a figure (Image Occlusion)**: in the preparation, "Cacher les étiquettes" and a frame around a diagram;
+  the model proposes a mask over each label, you correct them, and each mask gives one card. Works on photos without text
+  and on documents already generated. By the sync, the collection needs its "Image Occlusion" note type (Anki 23.10 or
+  later), and the app then also syncs the collection's images and sounds; the `.apkg` files carry their own type and images.
+
+### Changed
+- In the preparation, only the tools stay visible while scrolling: the rest of the toolbar no longer hides the page.
+
 ### Fixed
 - After the deletion of a document whose cards were in Anki, the cards of the next document could take their identifiers:
   they were then reported as already present and never added (or, with a `.apkg`, replaced the old ones).

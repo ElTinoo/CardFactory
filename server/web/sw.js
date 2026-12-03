@@ -1,8 +1,8 @@
 // Service worker: makes the app installable and keeps its shell (HTML, CSS, JS, icons)
 // available offline. API answers are never cached: offline, the app says so instead of
 // showing stale cards.
-const CACHE = "cardfactory-shell-v3";
-const SHELL = ["/", "/static/app.css", "/static/app.js", "/static/api.js", "/static/ui.js", "/static/icon.svg",
+const CACHE = "cardfactory-shell-v4";
+const SHELL = ["/", "/static/app.css", "/static/app.js", "/static/api.js", "/static/ui.js", "/static/masks.js", "/static/icon.svg",
   "/static/fonts/inter.woff2", "/static/fonts/space-grotesk.woff2"];
 
 self.addEventListener("install", (event) => {

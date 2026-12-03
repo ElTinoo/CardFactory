@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 
 from starlette.concurrency import run_in_threadpool
 
-from app import anki_export, documents, profiles, reading
+from app import anki_export, documents, occlusion, profiles, reading, review
 from app.anki_bridge import AnkiError
 from app.anki_bridge import Busy as AnkiBusy
 from app.api import protected
@@ -321,7 +321,7 @@ def change_document(doc_id: int, body: DocumentPatch, conn: Conn) -> DocumentOut
         if not title:
             raise HTTPException(422, "le nom ne peut pas être vide")
     if body.deck is not None:
-        if row["profile_id"] is None:
+        if row["deck"] is None:
             raise HTTPException(409, "le paquet se choisit au lancement de la génération")
         try:
             deck = profiles.deck_path(body.deck, title or row["title"] or row["filename"])
@@ -350,7 +350,7 @@ def get_layout(doc_id: int, conn: Conn, settings: AppSettings) -> dict:
     path = layout_path(settings, row["sha256"])
     pages = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
     return {"rules": json.loads(row["prep_rules_json"]) if row["prep_rules_json"] else {"pages": {}, "zones": []},
-            "pages": pages, "locked": _prep_lock(conn, row), "status": row["status"]}
+            "pages": pages, "locked": _prep_lock(conn, row), "purged": bool(row["purged_at"]), "status": row["status"]}
 
 
 @protected.put("/documents/{doc_id}/preparation", tags=["documents"])
@@ -417,7 +417,9 @@ def _readable(conn: sqlite3.Connection, doc_id: int, page: int | None = None) ->
 @protected.get("/documents/{doc_id}/reading", tags=["documents"])
 def get_reading(doc_id: int, conn: Conn) -> dict:
     row = _get_or_404(conn, doc_id)
-    return {**reading.state(conn, doc_id), "status": row["status"]}
+    state, occlusions = reading.state(conn, doc_id), occlusion.state(conn, doc_id)
+    state["active"] += sum(o["job"] in ("waiting", "running") for o in occlusions)
+    return {**state, "occlusions": occlusions, "status": row["status"]}
 
 
 @protected.post("/documents/{doc_id}/reading", tags=["documents"])
@@ -435,7 +437,7 @@ def start_reading(doc_id: int, body: ReadBody, conn: Conn, settings: AppSettings
 @protected.delete("/documents/{doc_id}/reading", tags=["documents"])
 def cancel_reading(doc_id: int, conn: Conn) -> dict:
     _get_or_404(conn, doc_id)
-    return {"cancelled": reading.cancel(conn, doc_id)}
+    return {"cancelled": reading.cancel(conn, doc_id) + occlusion.cancel(conn, doc_id)}
 
 
 @protected.post("/documents/{doc_id}/reading/validate", tags=["documents"])
@@ -511,6 +513,96 @@ def delete_zone(doc_id: int, zone_id: int, request: Request, conn: Conn) -> None
     _readable(conn, doc_id)
     reading.delete_text(conn, doc_id, zone=zone_id)
     request.app.state.extractor.wake()
+
+
+# --- figures whose labels are hidden (app/occlusion.py) --------------------------------------------
+
+
+class Mask(BaseModel):
+    label: str = Field(default="", max_length=occlusion.MAX_LABEL_CHARS)
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+
+
+class OcclusionBody(BaseModel):
+    masks: list[Mask] = Field(max_length=occlusion.MAX_MASKS)
+    title: str = Field(default="", max_length=occlusion.MAX_TITLE_CHARS)
+    hide_all: bool = True
+    validated: bool
+
+
+def _occlusion_doc(conn: sqlite3.Connection, occlusion_id: int) -> sqlite3.Row:
+    """The figure's document; unlike the rest of the preparation, figures can change after the generation."""
+    try:
+        row = _get_or_404(conn, occlusion.get(conn, occlusion_id)["document_id"])
+    except LookupError:
+        raise HTTPException(404, "schéma inconnu") from None
+    return row
+
+
+def _with_pdf(row: sqlite3.Row) -> sqlite3.Row:
+    if row["purged_at"]:
+        raise HTTPException(409, "le PDF d'origine a été purgé")
+    return row
+
+
+@protected.post("/documents/{doc_id}/occlusions", status_code=201, tags=["occlusions"])
+def add_occlusion(doc_id: int, body: FigureZone, conn: Conn, settings: AppSettings, clock: Now) -> dict:
+    """A figure drawn by the user (PDF points): the vision model locates the labels to hide."""
+    row = _with_pdf(_get_or_404(conn, doc_id))
+    if not 1 <= body.page <= (row["pages"] or 0):
+        raise HTTPException(404, "page inconnue")
+    try:
+        return {"id": occlusion.create(conn, row, body.page, (body.x0, body.y0, body.x1, body.y1), settings, clock())}
+    except (occlusion.OcclusionError, reading.ReadingError) as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
+@protected.post("/occlusions/{occlusion_id}/locate", tags=["occlusions"])
+def locate_occlusion(occlusion_id: int, conn: Conn, settings: AppSettings, clock: Now) -> dict:
+    """Ask the model again; the masks are replaced when the answer comes."""
+    _with_pdf(_occlusion_doc(conn, occlusion_id))
+    try:
+        return {"jobs": occlusion.locate(conn, occlusion_id, settings, clock())}
+    except (occlusion.OcclusionError, reading.ReadingError) as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
+@protected.put("/occlusions/{occlusion_id}", status_code=204, tags=["occlusions"])
+def save_occlusion(occlusion_id: int, body: OcclusionBody, request: Request, conn: Conn, settings: AppSettings,
+                   clock: Now) -> None:
+    """The masks as corrected by the user; validated: one card per mask, ready for Anki."""
+    row = _with_pdf(_occlusion_doc(conn, occlusion_id))
+    try:
+        occlusion.save(conn, occlusion_id, [m.model_dump() for m in body.masks], body.title, body.hide_all,
+                       body.validated, settings, clock())
+    except occlusion.OcclusionError as exc:
+        raise HTTPException(409, str(exc)) from None
+    review.refresh_status(conn, row["id"], clock(), request.app.state.settings.purge_after_days)
+
+
+@protected.delete("/occlusions/{occlusion_id}", status_code=204, tags=["occlusions"])
+def delete_occlusion(occlusion_id: int, request: Request, conn: Conn, clock: Now) -> None:
+    row = _occlusion_doc(conn, occlusion_id)
+    try:
+        occlusion.delete(conn, occlusion_id)
+    except occlusion.OcclusionError as exc:
+        raise HTTPException(409, str(exc)) from None
+    review.refresh_status(conn, row["id"], clock(), request.app.state.settings.purge_after_days)
+
+
+@protected.get("/occlusions/{occlusion_id}/image", tags=["occlusions"])
+def occlusion_image(occlusion_id: int, conn: Conn, settings: AppSettings):
+    doc = _occlusion_doc(conn, occlusion_id)
+    if doc["purged_at"] or not file_path(settings, doc["sha256"]).exists():
+        raise HTTPException(410, "le PDF d'origine n'est plus disponible")
+    try:
+        out = occlusion.image_file(settings, {**dict(occlusion.get(conn, occlusion_id)), "sha256": doc["sha256"]})
+    except RenderError as exc:
+        raise HTTPException(500, str(exc)) from None
+    return FileResponse(out, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
 
 @protected.delete("/documents/{doc_id}", status_code=204, tags=["documents"])

@@ -194,7 +194,7 @@ def resolve_note_types(spec: ProfileSpec, available: list[NoteType]) -> list[Not
     for name in spec.note_types:
         nt = find_note_type(name, available)
         if nt.image_occlusion:
-            raise ProfileError(f"« {name} » est un type Image Occlusion, pas encore pris en charge (v0.4)")
+            raise ProfileError(f"« {name} » est un type Image Occlusion, il se prépare à partir d'un schéma, pas d'un profil")
         fields = [f for f in nt.fields if f != spec.source_field]
         if not fields:
             raise ProfileError(f"type de note « {nt.name} » sans champ à remplir")
@@ -203,6 +203,13 @@ def resolve_note_types(spec: ProfileSpec, available: list[NoteType]) -> list[Not
 
 
 MAX_DECK_CHARS = 300
+
+
+def default_name(names: list[str], chosen: str | None) -> str | None:
+    """The profile proposed first: the one chosen in the settings, else the first that is not a domain example."""
+    if chosen in names:
+        return chosen
+    return next((n for n in names if not n.startswith("exemple-")), names[0] if names else None)
 
 
 def deck_path(template: str, title: str) -> str:

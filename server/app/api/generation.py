@@ -41,8 +41,7 @@ def list_profiles(conn: Conn, settings: AppSettings) -> list[dict]:
     `origin`: file (profiles/*.yaml) or ui; `documents`: how many documents use it."""
     found = profiles.list_all(conn)
     names = [spec.name for _, spec in found]
-    first = next((n for n in names if not n.startswith("exemple-")), names[0] if names else None)
-    default = settings.default_profile if settings.default_profile in names else first
+    default = profiles.default_name(names, settings.default_profile)
     meta = {r["id"]: r for r in conn.execute("SELECT id, origin, updated_at FROM profiles")}
     return [{"id": pid, **spec.model_dump(), "default": spec.name == default, "origin": meta[pid]["origin"],
              "updated_at": meta[pid]["updated_at"], "documents": profiles.usage(conn, pid)} for pid, spec in found]

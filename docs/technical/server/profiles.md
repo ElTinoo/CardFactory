@@ -2,7 +2,7 @@
 title: Profiles
 tags: [server, generation, profiles]
 sources: [server/app/profiles.py, profiles/]
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # Profiles
@@ -50,7 +50,7 @@ temperature, and an examples editor whose fields follow the chosen note type).
 1. exact name wins;
 2. else `Basic` / `Cloze` are **stock aliases** (`STOCK_ALIASES`): the unique note type whose `originalStockKind`
    is 1 / 5 — so "Basique" and "Texte à trous" in a French Anki. Several candidates → error asking for the exact name;
-3. Image Occlusion (stock kind 6) is refused (v0.4);
+3. Image Occlusion (stock kind 6) is refused: such notes come from a [figure](occlusion.md), not from a profile;
 4. `source_field` is removed from the fields given to the LLM; a type left with no field is refused.
 
 Errors are `ProfileError` with a UI-ready (French) message; generation turns them into 409.

@@ -11,10 +11,12 @@ from starlette.concurrency import run_in_threadpool
 from app import anki_export, anki_package, documents, profiles
 from app.anki_bridge import AnkiError, Busy
 from app.api import protected
-from app.deps import Clock, db_conn, get_clock
+from app.config import Settings
+from app.deps import Clock, db_conn, get_app_settings, get_clock
 
 Conn = Annotated[sqlite3.Connection, Depends(db_conn)]
 Now = Annotated[Clock, Depends(get_clock)]
+AppSettings = Annotated[Settings, Depends(get_app_settings)]
 
 
 def _bridge(request: Request):
@@ -68,13 +70,13 @@ async def send_to_anki(doc_id: int, request: Request, conn: Conn, clock: Now) ->
 
 
 @protected.post("/documents/{doc_id}/apkg", tags=["anki"])
-def export_apkg(doc_id: int, conn: Conn, clock: Now) -> Response:
+def export_apkg(doc_id: int, conn: Conn, settings: AppSettings, clock: Now) -> Response:
     """Every kept card of the document as a file to import into Anki; marks them as exported."""
     doc = documents.get(conn, doc_id)
     if doc is None:
         raise HTTPException(404, "document not found")
     try:
-        data, count = anki_package.build(conn, doc_id, clock())
+        data, count = anki_package.build(conn, doc_id, settings, clock())
     except anki_package.NothingToExport as exc:
         raise HTTPException(409, str(exc)) from None
     title = unicodedata.normalize("NFKD", doc["title"] or doc["filename"])  # "marées" → "marees", not "mares"

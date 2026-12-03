@@ -14,6 +14,9 @@ updated: 2026-12-03
   A restored database keeps it.
 - `guid_for(instance, draft_id)` = **`cf-<instance>-<draft_id>`**: deterministic, so re-adding never duplicates, and
   two installations (development, production) writing to one collection never collide.
+- card ids only go up (`documents.next_draft_id`, high-water mark `app_meta.last_draft_id`): SQLite would reuse the
+  ids of a deleted document, whose notes may still be in Anki under the same guid.
+- Figures with hidden labels: `cf-<instance>-f<occlusion_id>` ([Figures with hidden labels](occlusion.md)).
 
 ## Sending a document — `send_document(conn, bridge, doc_id, now)`
 `POST /api/documents/{id}/send-to-anki`. Inside `bridge.between_syncs` (sync → action → sync, one lock):
@@ -39,11 +42,10 @@ HTML-escaped (`quote=False`), Cloze markers `{{c1::…}}` left intact. Tags = `d
 
 ## Sync hooks — `install_hooks(bridge, settings, clock)`
 Each hook opens its own database connection:
-- card ids only go up (`documents.next_draft_id`, high-water mark `app_meta.last_draft_id`): SQLite would reuse the
-  ids of a deleted document, whose notes may still be in Anki under the same guid.
 - **`after_sync` → `mark_synced`**: every `added_local` draft whose note is **pushed** becomes `synced`, then the
   document status is refreshed. `pushed(col, guid)` = the note exists and its `usn >= 0` (Anki keeps `-1` until it
   has sent it). Presence alone is not enough: see the same-second pitfall in [Anki bridge](anki-bridge.md).
+- **`after_sync` → `push_images`**: the images of the [figures](occlusion.md) added and not sent yet.
 - **`after_full_download` → `readd_missing`**: the downloaded collection replaced the copy; drafts still
   `added_local` (never pushed) are re-added with their GUID (`_add_or_find`), `anki_note_id` updated. Returns the
   number added; the bridge then syncs again. `synced` drafts missing from the collection are **not** re-added: the
@@ -56,5 +58,6 @@ by the GUIDs of the document's drafts (so only notes this app added for this doc
 place where the app deletes anything from the collection.
 
 ## Document status — `refresh_status(conn, doc_id, now)`
-`validated` → `in_anki` when the document has at least one kept card and all of them are `synced`;
+`validated` → `in_anki` when the document has at least one kept card (or validated figure) and all of them are `synced`,
+images included;
 `purge_after = now + 30 days` (`PURGE_AFTER_DAYS`). See [Operations](operations.md) for the purge.

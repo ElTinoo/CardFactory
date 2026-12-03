@@ -12,6 +12,8 @@ You review every card before it enters Anki.
   validated, and its source quote is checked against the document.
 - **Scans and figures too**: a vision model reads scanned pages and describes the diagrams you point at; you check the
   text before it is used.
+- **Hidden labels**: draw a frame around a diagram, the model proposes a mask over each label, you adjust them, and each
+  one becomes an Image Occlusion card in Anki.
 - **Your highlights count**: what you highlighted in the PDF, or with a marker on a photographed page, is never dropped by
   the selection.
 - **Possible duplicates are flagged** during the review, against your other cards and your Anki collection.

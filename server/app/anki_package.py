@@ -1,7 +1,7 @@
 """Reviewed cards → .apkg file, to import into Anki without a sync server (docs/design.md §8).
 
 The file is built in a temporary collection, thrown away afterwards: the user's collection copy is never opened.
-Two note types of our own, "CardFactory Basic" and "CardFactory Cloze", are created there. Importing files again
+Note types of our own, "CardFactory Basic", "CardFactory Cloze" and "CardFactory Image Occlusion", are created there. Importing files again
 and again must neither duplicate nor overwrite, which relies on:
 - the notes' guid, the same as with the sync ("cf-<instance>-<draft id>");
 - FIXED ids for the note types AND their fields and templates: with random field ids, Anki sees another schema
@@ -19,7 +19,9 @@ from pathlib import Path
 from anki.collection import Collection, DeckIdLimit, ExportAnkiPackageOptions
 from anki.models import NotetypeId
 
-from app.anki_export import _generated_for, guid_for, instance_id, to_html
+from app import documents, occlusion
+from app.anki_export import ExportError, _generated_for, _write_image, build_occlusion_note, guid_for, instance_id, to_html
+from app.config import Settings
 from app.pipeline.generation import CLOZE_DELETION
 
 log = logging.getLogger("cardfactory.anki_package")
@@ -30,6 +32,7 @@ TYPES_MTIME = 1764600000  # seconds
 NOTE_TYPES = {
     "standard": (1764600000001, "CardFactory Basic", "Basic"),
     "cloze": (1764600000002, "CardFactory Cloze", "Cloze"),
+    "occlusion": (1764600000003, "CardFactory Image Occlusion", "Image Occlusion"),
 }
 
 
@@ -71,13 +74,15 @@ def two_sides(fields: dict[str, str]) -> tuple[str, str]:
     return to_html(items[0][1]), "<br><br>".join(rest)
 
 
-def build(conn: sqlite3.Connection, doc_id: int, now: int) -> tuple[bytes, int]:
-    """(file, number of cards): every kept card of the document; they are then marked as exported."""
+def build(conn: sqlite3.Connection, doc_id: int, settings: Settings, now: int) -> tuple[bytes, int]:
+    """(file, number of cards): every kept card and validated figure of the document; they are then marked as exported."""
     rows = conn.execute(
         "SELECT d.*, doc.deck FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id"
         " JOIN documents doc ON doc.id = c.document_id"
         " WHERE c.document_id = ? AND d.status IN ('accepted', 'edited') ORDER BY c.idx, d.id", (doc_id,)).fetchall()
-    if not rows:
+    # Once the PDF is purged there is no image any more; the figures are in Anki (that is why it was purged).
+    figures = [] if documents.get(conn, doc_id)["purged_at"] else occlusion.to_send(conn, doc_id)
+    if not rows and not figures:
         raise NothingToExport("aucune carte gardée à exporter")
     instance = instance_id(conn)
     with tempfile.TemporaryDirectory(prefix="apkg-") as tmp:
@@ -85,7 +90,7 @@ def build(conn: sqlite3.Connection, doc_id: int, now: int) -> tuple[bytes, int]:
         _create_note_types(path)
         col = Collection(str(path))
         try:
-            deck = col.decks.id(rows[0]["deck"] or DEFAULT_DECK)
+            deck = col.decks.id(documents.get(conn, doc_id)["deck"] or DEFAULT_DECK)
             for draft in rows:
                 fields = json.loads(draft["fields_json"])
                 note = col.new_note(col.models.get(NotetypeId(NOTE_TYPES[_kind(conn, draft, fields)][0])))
@@ -94,9 +99,19 @@ def build(conn: sqlite3.Connection, doc_id: int, now: int) -> tuple[bytes, int]:
                 note.guid = draft["anki_guid"] or guid_for(instance, draft["id"])
                 col.add_note(note, deck)
                 col.db.execute("UPDATE notes SET mod = ? WHERE id = ?", draft["reviewed_at"] or now, note.id)
+            for row in figures:
+                name = occlusion.image_name(instance, row["id"])
+                try:
+                    _write_image(col, settings, row, name)
+                except ExportError as exc:
+                    raise NothingToExport(f"schéma p. {row['page_no']} : {exc}") from None
+                note = build_occlusion_note(col, row, occlusion.guid_for(instance, row["id"]),
+                                            col.models.get(NotetypeId(NOTE_TYPES["occlusion"][0])), name)
+                col.add_note(note, deck)
+                col.db.execute("UPDATE notes SET mod = ? WHERE id = ?", row["updated_at"], note.id)
             col.export_anki_package(
                 out_path=str(out), limit=DeckIdLimit(deck),
-                options=ExportAnkiPackageOptions(with_scheduling=False, with_deck_configs=False, with_media=False,
+                options=ExportAnkiPackageOptions(with_scheduling=False, with_deck_configs=False, with_media=bool(figures),
                                                  legacy=False))
         finally:
             col.close()
@@ -105,5 +120,8 @@ def build(conn: sqlite3.Connection, doc_id: int, now: int) -> tuple[bytes, int]:
         "UPDATE card_drafts SET exported_at = ? WHERE id = ? AND fields_json = ? AND tags = ?"
         " AND status IN ('accepted', 'edited')",
         [(now, d["id"], d["fields_json"], d["tags"]) for d in rows])
-    log.info("document %d: %d card(s) exported to a file", doc_id, len(rows))
-    return data, len(rows)
+    conn.executemany("UPDATE occlusions SET exported_at = ? WHERE id = ? AND updated_at = ? AND validated = 1",
+                     [(now, f["id"], f["updated_at"]) for f in figures])
+    count = len(rows) + sum(len(json.loads(f["masks_json"])) for f in figures)
+    log.info("document %d: %d card(s) exported to a file", doc_id, count)
+    return data, count

@@ -2,7 +2,7 @@
 title: Anki bridge
 tags: [server, anki, sync]
 sources: [server/app/anki_bridge/bridge.py, server/app/api/anki.py]
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # Anki bridge
@@ -44,7 +44,7 @@ Hooks, filled by [Anki export](anki-export.md):
 
 ## A sync, step by step (`_sync_locked`)
 0. Copy not `ready` → `_full_download(col, login, None)` and stop there (`full_download`).
-1. `sync_login` if no key; `sync_collection(auth, sync_media=False)` (media are not synced by the app);
+1. `sync_login` if no key; `sync_collection(auth, sync_media=False)` (media apart: `sync_media`);
    a `SyncErrorKind.AUTH` error drops the key and retries once.
 2. `new_endpoint` in the answer → keep it.
 3. `out.required` tells what is **still** required after the sync: `FULL_UPLOAD` → refuse; `FULL_SYNC` or
@@ -62,6 +62,11 @@ Hooks, filled by [Anki export](anki-export.md):
   [Anki export](anki-export.md) therefore checks each note's `usn` instead of trusting "nothing to do".
 - **Duplicate GUIDs**: `add_note()` accepts them; `find_note_by_guid(col, guid)` (SQL, since `guid:` search does
   not work) must be called first.
+
+## Media — `sync_media(col, timeout)`
+Called by [Anki export](anki-export.md) only, inside a session, when a [figure](occlusion.md) waits for its image. It waits for
+a media sync already running, starts one, and waits for its end (`MEDIA_TIMEOUT`); failures become `AnkiError`, and the last
+one is in `status.media_error`.
 
 ## Reading
 - `read_notetypes(col)` → `NoteType(id, name, kind "standard"|"cloze", fields, sort_field, stock_kind)`;
