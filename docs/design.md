@@ -390,7 +390,11 @@ default; an external service will need an explicit choice (plan drafted on 2026-
 **v0.4.0, cards from diagrams** — *done* (2026-12-03)
 - Image Occlusion: masks proposed by the model, corrected by the user (§7), images sent through the sync (§8)
 
-**Next**: learning from the review, with examples drawn from the edited cards
+**v0.5.0, reviewing in context** (agreed on 2026-12-03)
+1. The cards shown on the page they come from — *done*
+2. Preparation editable after the generation: unchanged chunks keep their cards, reviewed cards are never deleted, only the
+   new or changed chunks are generated
+3. Learning from the review: corrections chosen by the user, shown to the model as before/after pairs
 
 Dropped (2026-12-03): the Android share menu. Opening the site and choosing photos in the gallery does the same, without
 depending on each Android version.

@@ -55,6 +55,27 @@ export function cardView(draft) {
   return box;
 }
 
+/** The fields and tags of a card, to edit: `values()` gives what the API expects. Ctrl+Enter saves, Escape cancels. */
+export function cardForm(draft, { save, cancel }) {
+  const inputs = {};
+  const form = el("form", { class: "edit-form" });
+  for (const [name, value] of Object.entries(draft.fields)) {
+    const id = `field-${name.replace(/\W+/g, "-")}`;
+    inputs[name] = el("textarea", { name, id, rows: Math.min(8, Math.max(2, value.split("\n").length + 1)) });
+    inputs[name].value = value;
+    form.append(el("label", { for: id }, name), inputs[name]);
+  }
+  const tags = el("input", { name: "tags", id: "field-tags", value: draft.tags });
+  form.append(el("label", { for: "field-tags" }, "Tags"), tags);
+  form.addEventListener("submit", (e) => { e.preventDefault(); save(); });
+  form.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
+    if (e.key === "Escape") { e.stopPropagation(); cancel(); }
+  });
+  const values = () => ({ fields: Object.fromEntries(Object.entries(inputs).map(([k, t]) => [k, t.value])), tags: tags.value });
+  return { form, values, focus: () => Object.values(inputs)[0].focus() };
+}
+
 export const STATUS_LABELS = {
   uploaded: "Déposé",
   extracting: "Extraction…",

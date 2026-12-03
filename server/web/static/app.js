@@ -1,6 +1,7 @@
 import { api, del, download, get, offline, patch, post, upload } from "./api.js";
+import { cardPop } from "./cardpop.js";
 import { maskEditor } from "./masks.js";
-import { ago, cardView, clear, clozeNodes, el, isCloze, toast } from "./ui.js";
+import { ago, cardForm, cardView, clear, clozeNodes, el, isCloze, toast } from "./ui.js";
 
 // CardFactory PWA. Card text comes from an LLM: it is only ever inserted as text (el() / text nodes).
 
@@ -321,19 +322,18 @@ async function documentView(id, section) {
   // No section in the address: preparation until there are cards, then the cards.
   section = section || (BEFORE_CARDS.includes(status) ? "prepare" : "cards");
   const title = doc.title || doc.filename;
-  const counts = review.counts;
-  const total = Object.values(counts).reduce((a, b) => a + b, 0);
-  const kept = (counts.accepted || 0) + (counts.edited || 0);
-  const toSend = review.drafts.filter((d) => ["accepted", "edited"].includes(d.status) && d.anki_state !== "synced").length;
-  const toExport = review.drafts.filter((d) => ["accepted", "edited"].includes(d.status) && !d.exported_at).length;
-  const ctx = { id, doc, gen, review, overview, status, title, counts, total };
+  const total = review.drafts.length;
+  const ctx = { id, doc, gen, review, overview, status, title, total };
   // The figures with hidden labels count as kept cards, one per mask, once validated.
   const countCards = (occlusions) => {
     const cards = (test) => occlusions.filter((o) => o.validated && test(o)).reduce((n, o) => n + o.masks.length, 0);
     ctx.figures = { kept: cards(() => true), inAnki: cards((o) => o.anki_state !== "none") };
-    ctx.kept = kept + ctx.figures.kept;
-    ctx.toSend = toSend + cards((o) => o.anki_state !== "synced" || !o.media_synced);
-    ctx.toExport = toExport + cards((o) => !o.exported_at);
+    const kept = review.drafts.filter((d) => ["accepted", "edited"].includes(d.status));
+    ctx.counts = {};
+    for (const d of review.drafts) ctx.counts[d.status] = (ctx.counts[d.status] || 0) + 1;
+    ctx.kept = kept.length + ctx.figures.kept;
+    ctx.toSend = kept.filter((d) => d.anki_state !== "synced").length + cards((o) => o.anki_state !== "synced" || !o.media_synced);
+    ctx.toExport = kept.filter((d) => !d.exported_at).length + cards((o) => !o.exported_at);
   };
   countCards(reading.occlusions);
   ctx.refreshFiche = async (occlusions) => {  // without losing the place in the page
@@ -682,6 +682,7 @@ async function refreshGenerating(c, section, panel) {
 // Preparation: the pages as images, what the extraction did drawn over them, and the user's corrections
 // (exclude or force in a page; draw zones to exclude, to keep only, or to restore). Saved rules re-chunk.
 const PREP_MODES = [
+  ["cards", "Voir les cartes"],  // once there are some
   ["view", "Consulter"],
   ["exclude", "Exclure une zone"],
   ["keep", "Ne garder que"],
@@ -693,13 +694,17 @@ const PAGE_REASONS = { toc: "sommaire", blank: "page vide", user: "exclue par vo
 const READ_JOB = { waiting: "lecture en attente", running: "lecture en cours…", failed: "lecture échouée" };
 const FIGURE_JOB = { waiting: "description en attente", running: "description en cours…", failed: "description échouée" };
 const OCCLUSION_JOB = { waiting: "repérage en attente", running: "repérage en cours…", failed: "repérage échoué" };
+// State of a passage: the first of these that one of its cards is in.
+const CARD_STATES = [["to_review", "à relire"], ["edited", "modifiée"], ["accepted", "gardée"], ["rejected", "rejetée"]];
 const DECISION_LABEL = { repeated: "en-tête ou pied de page répété", page_number: "numéro de page", user: "zone exclue par vous" };
 
 async function prepareSection(c) {
   if (["uploaded", "extracting"].includes(c.status)) {
     return [el("h2", {}, "Préparation"), el("div", { class: "empty" }, "Découpage en cours… la préparation s'affichera ensuite.")];
   }
-  const [data, first] = await Promise.all([get(`/documents/${c.id}/layout`), get(`/documents/${c.id}/reading`)]);
+  const drafts = new Map(c.review.drafts.map((d) => [d.id, d]));
+  const [data, first, placement] = await Promise.all([get(`/documents/${c.id}/layout`), get(`/documents/${c.id}/reading`),
+    drafts.size ? get(`/documents/${c.id}/placement`) : { cards: {}, unplaced: [] }]);
   let reading = first;
   if (!data.pages.length) {
     return [el("h2", {}, "Préparation"), el("div", { class: "empty" }, "Aperçu indisponible : relancez le découpage (section Avancé).")];
@@ -707,7 +712,9 @@ async function prepareSection(c) {
   const saved = JSON.stringify(data.rules);
   const rules = JSON.parse(saved);
   const locked = data.locked;
-  let mode = "view";
+  document.body.classList.remove("prep-drawing");  // left on by a tool, in another document
+  let mode = drafts.size ? "cards" : "view";
+  let cardShown = null;  // in this mode: only the cards in this state
   const pageNodes = new Map();
   const edits = new Map();  // page → text being corrected, not saved yet
 
@@ -737,10 +744,109 @@ async function prepareSection(c) {
   };
 
   const modeChips = el("div", { class: "row", role: "group", "aria-label": "Outil" });
-  const drawModes = () => clear(modeChips, PREP_MODES.map(([key, label]) => el("button", { type: "button", class: "chip",
-    "aria-pressed": String(mode === key), disabled: key === "occlude" ? data.purged : !!locked && key !== "view",
-    onclick: () => { mode = key; drawModes(); document.body.classList.toggle("prep-drawing", mode !== "view"); } }, label)));
+  const isDrawing = () => !["view", "cards"].includes(mode);
+  const setMode = (key) => {
+    const redraw = (mode === "cards") !== (key === "cards");
+    mode = key;
+    pop.close();
+    drawModes();
+    drawLegend();
+    document.body.classList.toggle("prep-drawing", isDrawing());
+    if (redraw) for (const n of pageNodes.keys()) drawPage(n);
+  };
+  const drawModes = () => clear(modeChips, PREP_MODES.filter(([key]) => key !== "cards" || drafts.size).map(([key, label]) => el("button", { type: "button", class: "chip",
+    "aria-pressed": String(mode === key), disabled: key === "occlude" ? data.purged : !!locked && !["view", "cards"].includes(key),
+    onclick: () => setMode(key) }, label)));
   drawModes();
+
+  // The cards on the passages they come from. `cardsOn`: {lines: {index: ids}, ranges: [[start, end, id]], zones: {id: ids}} of a page.
+  const legend = el("div", { class: "row small prep-legend" });
+  function drawLegend() {
+    if (mode !== "cards") {
+      clear(legend,
+        el("span", { class: "legend removed" }, "retiré par l'outil"), el("span", { class: "legend heading" }, "titre"),
+        el("span", { class: "legend zone-exclude" }, "zone exclue"), el("span", { class: "legend zone-keep" }, "zone gardée seule"),
+        el("span", { class: "legend zone-restore" }, "zone réintégrée"),
+        el("span", { class: "legend zone-describe" }, "schéma décrit"), el("span", { class: "legend zone-occlude" }, "étiquettes cachées"));
+      return;
+    }
+    const chip = (state, label, n) => el("button", { type: "button", class: `chip${state ? ` card-chip ${state}` : ""}`, "aria-pressed": String(cardShown === state),
+      onclick: () => { cardShown = state; pop.close(); drawLegend(); for (const p of pageNodes.keys()) drawPage(p); } }, `${label} ${n}`);
+    const count = (state) => [...drafts.values()].filter((d) => d.status === state).length;
+    clear(legend, chip(null, "Toutes", drafts.size),
+      chip("to_review", "À relire", count("to_review")), chip("accepted", "Gardées", count("accepted")),
+      chip("edited", "Modifiées", count("edited")), chip("rejected", "Rejetées", count("rejected")),
+      el("span", { class: "muted" }, "Un passage sans couleur n'a donné aucune carte."),
+      placement.unplaced.length ? el("span", { class: "muted" }, `${plural(placement.unplaced.length, "carte", "cartes")} sans passage retrouvé : voir « Cartes ».`) : null);
+  }
+  function cardsOn(n) {
+    const out = { lines: {}, ranges: [], zones: {}, ids: new Set() };
+    for (const [key, places] of Object.entries(placement.cards)) {
+      const id = Number(key), draft = drafts.get(id);
+      if (!draft || (cardShown && draft.status !== cardShown)) continue;
+      for (const place of places) {
+        if (place.page !== n) continue;
+        out.ids.add(id);
+        for (const i of place.lines || []) (out.lines[i] ||= []).push(id);
+        for (const [from, to] of place.ranges || []) out.ranges.push([from, to, id]);
+        if (place.zone) (out.zones[place.zone] ||= []).push(id);
+      }
+    }
+    return out;
+  }
+  const stateOf = (ids) => CARD_STATES.find(([s]) => ids.some((id) => drafts.get(id).status === s))[0];
+  const pop = cardPop({
+    content: (ids) => ids.map((id) => popCard(drafts.get(id))),
+    onchange: (ids) => {
+      for (const node of list.querySelectorAll("[data-cards]")) {
+        node.classList.toggle("hot", !!ids && node.dataset.cards.split(" ").some((id) => ids.includes(Number(id))));
+      }
+    },
+  });
+  function popCard(d) {
+    const box = el("article", { class: `pop-card ${d.status}` });
+    const act = async (action, extra = {}) => {
+      try {
+        Object.assign(d, await patch(`/drafts/${d.id}`, { action, ...extra }));
+        for (const n of new Set((placement.cards[d.id] || []).map((p) => p.page))) drawPage(n);
+        drawLegend();
+        pop.refresh();
+        await c.refreshFiche(reading.occlusions);
+      } catch (e) { toast(e.message, "error"); }
+    };
+    const button = (label, action, cls = "") => el("button", { type: "button", class: `small ${cls}`, onclick: () => act(action) }, label);
+    const edit = () => {
+      const save = () => act("edit", f.values());
+      const f = cardForm(d, { save, cancel: show });
+      clear(box, f.form, el("div", { class: "row" }, el("button", { type: "button", class: "small primary", onclick: save }, "Enregistrer et garder"),
+        el("button", { type: "button", class: "small quiet", onclick: show }, "Annuler")));
+      f.focus();
+    };
+    const show = () => clear(box,
+      el("div", { class: "row small" }, el("span", { class: `tag card-tag ${d.status}` }, STATUS_TAG[d.status]),
+        d.anki_state === "none" ? null : el("span", { class: "tag anki" }, d.anki_state === "synced" ? "Dans Anki" : "Envoi en cours"),
+        el("span", { class: "spacer" }), el("span", { class: "muted" }, d.note_type)),
+      cardView(d), maybeDuplicate(d) ? similarBox(d) : null,
+      d.anki_state !== "none" ? el("p", { class: "tiny muted" }, "Déjà dans Anki : elle se modifie là-bas.") : el("div", { class: "row" },
+        ["accepted", "edited"].includes(d.status) ? null : button("Garder", "accept", "primary"),
+        el("button", { type: "button", class: "small", onclick: edit }, "Modifier"),
+        d.status === "rejected" ? null : button("Rejeter", "reject", "quiet danger"),
+        d.status === "to_review" ? null : button("Remettre à relire", "reset", "quiet")));
+    show();
+    return box;
+  }
+  /** The text of a page read by the model, its passages opening their cards. */
+  function textWithCards(text, ranges) {
+    const cuts = [...new Set([0, text.length, ...ranges.flatMap(([from, to]) => [from, to])])].sort((a, b) => a - b);
+    const seen = new Set();
+    return el("pre", { class: "chunk-text text-cards" }, cuts.slice(0, -1).map((from, i) => {
+      const part = text.slice(from, cuts[i + 1]);
+      const ids = [...new Set(ranges.filter(([a, b]) => a <= from && from < b).map((r) => r[2]))];
+      if (!ids.length) return part;
+      return pop.bind(el("span", { class: `card-text ${stateOf(ids)}` }, part), ids, firstOf(seen, ids));
+    }));
+  }
+  const firstOf = (seen, ids) => { const key = ids.join(" "); const first = !seen.has(key); seen.add(key); return first; };
 
   const from = el("input", { type: "number", min: 1, max: data.pages.length, id: "keep-from", class: "page-input", placeholder: "1" });
   const to = el("input", { type: "number", min: 1, max: data.pages.length, id: "keep-to", class: "page-input", placeholder: String(data.pages.length) });
@@ -782,7 +888,12 @@ async function prepareSection(c) {
       else toggle = el("button", { type: "button", class: "small", onclick: () => { rules.pages[n] = "exclude"; drawPage(n); refreshBar(); } }, "Exclure la page");
     }
     const overlay = el("div", { class: "prep-overlay" });
-    for (const line of p.lines) {
+    const onPage = mode === "cards" ? cardsOn(n) : null;
+    const seen = new Set();
+    for (const [i, ids] of Object.entries(onPage ? onPage.lines : {})) {
+      overlay.append(box(pop.bind(el("div", { class: `prep-line card ${stateOf(ids)}` }), ids, firstOf(seen, ids)), p.lines[i], p));
+    }
+    for (const line of onPage ? [] : p.lines) {
       let cls = null, title = null;
       if (DECISION_LABEL[line.decision]) { cls = `removed ${line.decision}`; title = DECISION_LABEL[line.decision]; }
       else if (line.heading && !state.out) { cls = "heading"; title = `titre de niveau ${line.heading}`; }
@@ -799,7 +910,11 @@ async function prepareSection(c) {
       overlay.append(zone);
     });
     const figures = zonesOn(reading, n);
-    figures.forEach((z, i) => overlay.append(box(el("div", { class: "prep-zone describe" }, el("span", { class: "zone-label" }, `schéma ${i + 1}`)), z, p)));
+    figures.forEach((z, i) => {
+      const ids = onPage?.zones[z.id];
+      const zone = el("div", { class: `prep-zone describe${ids ? ` card ${stateOf(ids)}` : ""}` }, el("span", { class: "zone-label" }, `schéma ${i + 1}`));
+      overlay.append(box(ids ? pop.bind(zone, ids, true) : zone, z, p));
+    });
     const hidden = occlusionsOn(reading, n);
     hidden.forEach((o, i) => overlay.append(box(el("div", { class: "prep-zone occlude" }, el("span", { class: "zone-label" }, `étiquettes cachées ${i + 1}`)), o, p)));
     drawing(overlay, p, n);
@@ -809,12 +924,13 @@ async function prepareSection(c) {
       el("div", { class: "row prep-head" }, el("strong", {}, `Page ${n}`),
         read?.job ? el("span", { class: `tag${read.job === "failed" ? " warn-tag" : ""}`, title: read.error }, READ_JOB[read.job]) : null,
         state.reason ? el("span", { class: `tag${state.out ? " warn-tag" : ""}` }, state.reason) : null,
+        onPage ? el("span", { class: "tag" }, onPage.ids.size ? plural(onPage.ids.size, "carte", "cartes") : "aucune carte") : null,
         p.chunks.length ? el("span", { class: "small muted" }, `morceau${p.chunks.length > 1 ? "x" : ""} ${p.chunks.map((k) => k + 1).join(", ")}`) : null,
         el("span", { class: "spacer" }), readButton(n, read, rule), toggle),
       read?.error ? el("p", { class: "small warn" }, `La lecture a échoué : ${read.error}`) : null,
       el("div", { class: hasText ? "prep-read" : "" },
         el("div", { class: `prep-sheet${state.out && !hasText ? " out" : ""}` }, img, overlay),
-        hasText ? pageEditor(n, read) : null),
+        hasText ? (onPage ? textWithCards(read.text, onPage.ranges) : pageEditor(n, read)) : null),
       ...figures.map(figurePanel), ...hidden.map(occlusionPanel));
   }
 
@@ -1020,7 +1136,7 @@ async function prepareSection(c) {
         Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)) * p.height];
     };
     overlay.addEventListener("pointerdown", (e) => {
-      if (mode === "view" || (locked && mode !== "occlude") || e.button !== 0 || e.target.closest("button")) return;
+      if (!isDrawing() || (locked && mode !== "occlude") || e.button !== 0 || e.target.closest("button")) return;
       e.preventDefault();
       start = at(e);
       temp = el("div", { class: `prep-zone ${mode} drawing` });
@@ -1050,6 +1166,7 @@ async function prepareSection(c) {
     overlay.addEventListener("pointercancel", () => { if (temp) temp.remove(); start = null; });
   }
 
+  drawLegend();
   const list = el("div", { class: "prep-pages" });
   for (const p of data.pages) {
     const node = el("section", { class: "prep-page", "aria-label": `Page ${p.page}` });
@@ -1065,14 +1182,9 @@ async function prepareSection(c) {
     readingPanel,
     locked ? el("div", { class: "panel small" }, `Préparation verrouillée : ${locked}.${data.purged ? "" : " « Cacher les étiquettes » d'un schéma reste possible."}`) : el("p", { class: "small muted" },
       "Ce que l'outil retire est surligné en rouge, les titres repérés en bleu. Excluez des pages, ou choisissez un outil puis dessinez une zone sur la page. Les règles s'appliquent au prochain découpage. Pour un schéma, une carte ou une photo utile, « Décrire un schéma » demande au modèle un texte, que vous vérifiez ; « Cacher les étiquettes » en fait des cartes où il faut retrouver chaque étiquette à sa place."),
-    el("div", { class: "panel stack" }, range,
-      el("div", { class: "row small prep-legend" },
-        el("span", { class: "legend removed" }, "retiré par l'outil"), el("span", { class: "legend heading" }, "titre"),
-        el("span", { class: "legend zone-exclude" }, "zone exclue"), el("span", { class: "legend zone-keep" }, "zone gardée seule"),
-        el("span", { class: "legend zone-restore" }, "zone réintégrée"),
-        el("span", { class: "legend zone-describe" }, "schéma décrit"), el("span", { class: "legend zone-occlude" }, "étiquettes cachées"))),
+    el("div", { class: "panel stack" }, locked ? null : range, legend),
     el("div", { class: "panel prep-tools" }, modeChips),  // stays visible above the pages
-    list,
+    list, pop.node,
     locked ? null : bar,
   ];
 }
@@ -1271,31 +1383,13 @@ async function reviewView(id) {
 
   function edit(draft, card, actions) {
     editing = true;
-    const inputs = {};
-    const form = el("form", { class: "edit-form" });
-    for (const [name, value] of Object.entries(draft.fields)) {
-      const fid = `field-${name.replace(/\W+/g, "-")}`;
-      inputs[name] = el("textarea", { name, id: fid, rows: Math.min(8, Math.max(2, value.split("\n").length + 1)) });
-      inputs[name].value = value;
-      form.append(el("label", { for: fid }, name), inputs[name]);
-    }
-    const tags = el("input", { name: "tags", id: "field-tags", value: draft.tags });
-    form.append(el("label", { for: "field-tags" }, "Tags"), tags);
-    const save = async (e) => {
-      e && e.preventDefault();
-      const fields = Object.fromEntries(Object.entries(inputs).map(([k, t]) => [k, t.value]));
-      await decide(draft, "edit", { fields, tags: tags.value });
-    };
-    form.addEventListener("submit", save);
-    form.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) save(e);
-      if (e.key === "Escape") show();
-    });
-    clear(card.querySelector(".body"), card.querySelector(".body").firstChild, form);
+    const save = () => decide(draft, "edit", f.values());
+    const f = cardForm(draft, { save, cancel: () => show() });
+    clear(card.querySelector(".body"), card.querySelector(".body").firstChild, f.form);
     clear(actions,
       el("button", { type: "button", class: "primary", onclick: save }, "Enregistrer et garder"),
       el("button", { type: "button", onclick: () => show() }, "Annuler la modification"));
-    Object.values(inputs)[0].focus();
+    f.focus();
   }
 
   keyHandler = (e) => {

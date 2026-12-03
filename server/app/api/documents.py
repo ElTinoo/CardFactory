@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 
 from starlette.concurrency import run_in_threadpool
 
-from app import anki_export, documents, occlusion, profiles, reading, review
+from app import anki_export, documents, occlusion, placement, profiles, reading, review
 from app.anki_bridge import AnkiError
 from app.anki_bridge import Busy as AnkiBusy
 from app.api import protected
@@ -351,6 +351,12 @@ def get_layout(doc_id: int, conn: Conn, settings: AppSettings) -> dict:
     pages = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
     return {"rules": json.loads(row["prep_rules_json"]) if row["prep_rules_json"] else {"pages": {}, "zones": []},
             "pages": pages, "locked": _prep_lock(conn, row), "purged": bool(row["purged_at"]), "status": row["status"]}
+
+
+@protected.get("/documents/{doc_id}/placement", tags=["documents"])
+def get_placement(doc_id: int, conn: Conn, settings: AppSettings) -> dict:
+    """Where each card comes from on the pages (app/placement.py)."""
+    return placement.locate(conn, settings, _get_or_404(conn, doc_id))
 
 
 @protected.put("/documents/{doc_id}/preparation", tags=["documents"])

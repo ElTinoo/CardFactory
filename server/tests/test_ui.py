@@ -850,3 +850,67 @@ def test_hide_the_labels_of_a_figure(page, live, tmp_path):
     page.goto("/#/")
     expect(page.locator(".doc-grid")).to_contain_text("cartes sur schéma")
     assert page.errors == []
+
+
+def test_the_cards_on_the_page_they_come_from(page, live, tmp_path):
+    login(page)
+    upload_and_generate(page, live, tmp_path, "PLACE")
+    page.click(".section-nav a:has-text('Préparation')")
+    page.wait_for_selector(".prep-page")
+    expect(page.locator("button.chip[aria-pressed=true]").first).to_have_text("Toutes 4")
+    lines, pop = page.locator(".prep-line.card"), page.locator(".card-pop")
+    expect(lines.first).to_have_class(re.compile("to_review"))
+    expect(page.locator(".prep-legend")).to_contain_text("1 carte sans passage retrouvé")
+    expect(page.locator(".prep-line.removed")).to_have_count(0)  # the decisions are for the other modes
+
+    lines.first.evaluate("el => el.scrollIntoView({block: 'center'})")
+    lines.first.hover()
+    expect(pop).to_be_visible()
+    expect(pop.locator(".pop-card")).to_have_count(3)  # three cards quote this sentence
+    if shots := os.environ.get("UI_SHOTS"):
+        page.screenshot(path=f"{shots}/cards-page.png")
+    page.mouse.move(5, 5)
+    expect(pop).to_be_hidden()
+
+    lines.first.click()  # kept open
+    page.mouse.move(5, 5)
+    page.wait_for_timeout(400)
+    expect(pop).to_be_visible()
+    first = pop.locator(".pop-card").first
+    first.locator("button:has-text('Modifier')").click()
+    first.locator("textarea").nth(1).fill(f"corrigée {XSS}")
+    first.locator("button:has-text('Enregistrer et garder')").click()
+    expect(first.locator(".card-tag")).to_have_text("Modifiée")
+    expect(first).to_contain_text("corrigée <img")
+    pop.locator(".pop-card").nth(1).locator("button:has-text('Rejeter')").click()
+    expect(pop.locator(".card-tag").nth(1)).to_have_text("Rejetée")
+    expect(page.locator(".doc-side")).to_contain_text("Relecture (2 / 4)")
+    expect(lines.first).to_have_class(re.compile("to_review"))  # the third one still waits
+    pop.locator(".pop-card").nth(2).locator("button:has-text('Garder')").click()
+    expect(lines.first).to_have_class(re.compile("edited"))
+    page.keyboard.press("Escape")
+    expect(pop).to_be_hidden()
+
+    page.click("button.chip:has-text('Rejetées 1')")
+    expect(lines.first).to_have_class(re.compile("rejected"))
+    page.click("button.chip:has-text('À relire 1')")  # the card whose passage was not found
+    expect(lines).to_have_count(0)
+    page.click("button.chip:has-text('Toutes')")
+    lines.first.focus()  # with the keyboard
+    page.keyboard.press("Enter")
+    expect(pop).to_be_visible()
+    page.keyboard.press("Escape")
+
+    page.set_viewport_size({"width": 390, "height": 800})
+    lines.first.evaluate("el => el.scrollIntoView({block: 'center'})")
+    lines.first.click()
+    b = pop.bounding_box()
+    assert b["x"] >= 0 and b["x"] + b["width"] <= 390 and b["y"] + b["height"] <= 800
+    passage = lines.first.bounding_box()
+    assert passage["y"] + passage["height"] <= b["y"]  # not behind the panel
+    if shots := os.environ.get("UI_SHOTS"):
+        page.screenshot(path=f"{shots}/cards-phone.png")
+    page.locator(".card-pop-close").click()
+    page.click("button.chip:has-text('Consulter')")
+    expect(lines).to_have_count(0)
+    assert page.errors == []

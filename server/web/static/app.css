@@ -352,3 +352,26 @@ table.scores thead th { font-family: var(--display); }
 .occlusion input[type="text"] { width: 100%; }
 .occlusion .check { flex-wrap: nowrap; }
 .occlusion .check input { accent-color: var(--accent); }
+
+/* the cards on the passages they come from */
+.to_review { --card: #D9480F; } .accepted { --card: #15803D; } .edited { --card: #2563EB; } .rejected { --card: #6B7280; }
+.prep-line.card { background: color-mix(in srgb, var(--card) 20%, transparent); border-bottom: 2px solid var(--card); cursor: pointer; }
+.prep-line.card.hot { background: color-mix(in srgb, var(--card) 42%, transparent); }
+.prep-line.card.rejected, .card-text.rejected { border-bottom-style: dashed; }
+.prep-line.card:focus-visible, .card-text:focus-visible, .prep-zone.card:focus-visible { outline: 2px solid #1D4ED8; outline-offset: 1px; }
+.prep-zone.card { border-color: var(--card); background: color-mix(in srgb, var(--card) 14%, transparent); cursor: pointer; }
+.prep-zone.card.hot { background: color-mix(in srgb, var(--card) 30%, transparent); }
+.text-cards { margin: 0; max-height: none; }
+.card-text { background: color-mix(in srgb, var(--card) 20%, transparent); border-bottom: 2px solid var(--card); cursor: pointer; }
+.card-text.hot { background: color-mix(in srgb, var(--card) 42%, transparent); }
+.card-chip::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: var(--card); margin-right: 7px; }
+.card-tag { border-left: 4px solid var(--card); }
+.card-pop { position: fixed; z-index: 20; width: min(420px, calc(100vw - 16px)); max-height: min(60vh, 520px); overflow: auto; background: var(--surface);
+  border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: 0 10px 34px rgba(0, 0, 0, .28); padding: 14px 16px; overscroll-behavior: contain; }
+.card-pop-close { position: sticky; top: -6px; float: right; width: 30px; height: 30px; min-height: 0; padding: 0; border: 0; background: var(--surface); font-size: 20px; z-index: 1; display: none; }
+.card-pop.pinned .card-pop-close { display: block; }
+.pop-card { display: flex; flex-direction: column; gap: 8px; }
+.pop-card + .pop-card { border-top: 1px solid var(--line); padding-top: 14px; }
+.pop-card .card-face .q { font-weight: 600; overflow-wrap: anywhere; }
+.pop-card .card-face .a { color: var(--muted); font-size: 14px; margin-top: 6px; white-space: pre-line; overflow-wrap: anywhere; }
+@media (max-width: 640px) { .card-pop { left: 8px; right: 8px; bottom: 8px; width: auto; max-height: 55vh; } }

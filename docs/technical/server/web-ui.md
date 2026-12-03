@@ -16,6 +16,7 @@ Plain HTML, CSS and ES modules in `server/web/`, **no framework and no build ste
 | `login.html` + `static/login.js` | password form → `POST /api/auth/login` → `/` |
 | `static/api.js` | JSON client: `api(method, path, body)`, `get`, `post`, `patch`, `del`, `upload(file, onProgress)` (XHR, for progress) |
 | `static/masks.js` | `maskEditor`: the masks over a figure ([Figures with hidden labels](occlusion.md)) |
+| `static/cardpop.js` | `cardPop`: the cards behind a passage ([Cards on the page](placement.md)) |
 | `static/ui.js` | DOM helpers: `el(tag, attrs, ...children)`, `clear`, `cardView(draft)`, `clozeNodes`, `badge`, `STATUS_LABELS`, `ago`, `toast` |
 | `static/app.js` | router, status pills and views |
 | `static/fonts/` | Inter and Space Grotesk (woff2, Latin subset) and their OFL licenses |
