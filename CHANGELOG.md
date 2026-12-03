@@ -16,6 +16,7 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
   contain `{document}`, e.g. `Courses::{document}`, for one sub-deck per document.
 
 ### Changed
+- New colours: neutral paper, black ink, and a highlighter yellow for the main actions and the hidden words of a cloze.
 - The settings page has a menu of sections, each split in subsections, instead of one long list.
 
 ### Fixed
