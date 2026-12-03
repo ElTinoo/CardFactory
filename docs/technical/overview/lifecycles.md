@@ -2,7 +2,7 @@
 title: Life cycles
 tags: [overview, status]
 sources: [server/app/documents.py, server/app/queue.py, server/app/pipeline/generation.py, server/app/review.py, server/app/anki_export.py, server/app/maintenance.py]
-updated: 2026-11-30
+updated: 2026-12-03
 ---
 
 # Life cycles
@@ -16,14 +16,16 @@ stateDiagram-v2
   [*] --> uploaded: POST /api/documents
   uploaded --> extracting: extractor claims it (claim_next)
   extracting --> chunked: store_extraction
+  extracting --> in_review: store_extraction, cards already generated (then refreshed)
   extracting --> error: ExtractionError
   extracting --> uploaded: restart (reset_stale)
   chunked --> uploaded: reextract
   error --> uploaded: reextract
+  in_review --> uploaded: text changed (also from validated, in_anki)
   chunked --> generating: start_generation
   generating --> in_review: no active job left, cards to review or a failed chunk
   generating --> validated: no active job, nothing to review
-  in_review --> generating: retry-failed
+  in_review --> generating: retry-failed, generate-changes (also from validated, in_anki)
   in_review --> validated: last card reviewed (review.refresh_status)
   validated --> in_review: a card reset to to_review
   validated --> in_anki: every kept card synced (anki_export.refresh_status)
@@ -37,7 +39,7 @@ stateDiagram-v2
 | `validated` → `in_anki` | `anki_export.refresh_status`: at least one kept card and all kept cards `synced`; sets `purge_after = now + 30 days` |
 | PDF purge | `maintenance.purge_due`: `in_anki` and `purge_after <= now` → file deleted, `purged_at` set (status unchanged) |
 
-Guards: `reextract` refuses while `extracting`, once drafts exist, or once purged; `DELETE` refuses only while `extracting` (it removes the drafts and jobs too).
+Guards: `reextract` refuses while `extracting` or `generating`, or once purged ([Changing the text after the generation](../server/changes.md)); `DELETE` refuses only while `extracting` (it removes the drafts and jobs too).
 
 ## Job (`jobs.status`)
 

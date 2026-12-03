@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 
 from starlette.concurrency import run_in_threadpool
 
-from app import anki_export, documents, occlusion, placement, profiles, reading, review
+from app import anki_export, documents, occlusion, placement, profiles, queue, reading, review
 from app.anki_bridge import AnkiError
 from app.anki_bridge import Busy as AnkiBusy
 from app.api import protected
@@ -303,9 +303,8 @@ def reextract(doc_id: int, body: ReextractBody, request: Request, conn: Conn) ->
         raise HTTPException(409, "extraction in progress")
     if row["purged_at"]:
         raise HTTPException(409, "le PDF d'origine a été purgé")
-    if documents.has_drafts(conn, doc_id):
-        raise HTTPException(409, "cards were already generated from this document")
-    documents.requeue(conn, doc_id, body.target_tokens)
+    if not documents.requeue(conn, doc_id, body.target_tokens):
+        raise HTTPException(409, GENERATING)
     request.app.state.extractor.wake()
     return DocumentOut(**_doc_out(documents.get(conn, doc_id)))
 
@@ -334,12 +333,15 @@ def change_document(doc_id: int, body: DocumentPatch, conn: Conn) -> DocumentOut
     return DocumentOut(**_doc_out(documents.get(conn, doc_id)))
 
 
+GENERATING = "la génération des cartes est en cours"
+
+
 def _prep_lock(conn: sqlite3.Connection, row: sqlite3.Row) -> str | None:
     """Why the preparation can no longer change (None: it can)."""
     if row["purged_at"]:
         return "le PDF d'origine a été purgé"
-    if documents.has_drafts(conn, row["id"]):
-        return "des cartes ont déjà été générées à partir de ce document"
+    if row["status"] == documents.GENERATING:
+        return GENERATING
     return None
 
 
@@ -374,8 +376,10 @@ def set_preparation(doc_id: int, body: PrepBody, request: Request, conn: Conn) -
         raise HTTPException(422, str(exc)) from None
     if row["pages"] and (any(n > row["pages"] for n in rules.pages) or any(z.page > row["pages"] for z in rules.zones)):
         raise HTTPException(422, "page hors du document")
-    conn.execute("UPDATE documents SET prep_rules_json = ? WHERE id = ?", (json.dumps(rules.to_dict()), doc_id))
-    documents.requeue(conn, doc_id, None)
+    with queue.immediate(conn):  # the extractor must not start between the two
+        if not documents.requeue(conn, doc_id, None):
+            raise HTTPException(409, GENERATING)
+        conn.execute("UPDATE documents SET prep_rules_json = ? WHERE id = ?", (json.dumps(rules.to_dict()), doc_id))
     request.app.state.extractor.wake()
     return DocumentOut(**_doc_out(documents.get(conn, doc_id)))
 
@@ -411,8 +415,6 @@ class PageTextBody(BaseModel):
 def _readable(conn: sqlite3.Connection, doc_id: int, page: int | None = None) -> sqlite3.Row:
     row = _get_or_404(conn, doc_id)
     locked = _prep_lock(conn, row)
-    if not locked and row["status"] in (documents.GENERATING, documents.IN_REVIEW, documents.VALIDATED, documents.IN_ANKI):
-        locked = "la génération des cartes a commencé"
     if locked:
         raise HTTPException(409, locked)
     if page is not None and not 1 <= page <= (row["pages"] or 0):

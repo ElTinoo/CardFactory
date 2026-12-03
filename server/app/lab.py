@@ -107,7 +107,7 @@ def _chunk_rows(conn: sqlite3.Connection, where: str, params: list) -> list[sqli
     return conn.execute(
         "SELECT c.id, c.document_id, c.idx, c.heading_path, c.page_start, c.page_end, c.text,"
         " COALESCE(d.title, d.filename) AS doc_title FROM chunks c JOIN documents d ON d.id = c.document_id"
-        f" WHERE {where} ORDER BY c.document_id, c.idx", params).fetchall()
+        f" WHERE c.state = 'current' AND {where} ORDER BY c.document_id, c.idx", params).fetchall()
 
 
 def pick_random(rows: list[sqlite3.Row], size: int, rng: random.Random) -> list[sqlite3.Row]:

@@ -76,7 +76,8 @@ The extraction also returns a **layout** per page (`layout_page`: size, exclusio
 decision — `kept`, `repeated`, `page_number`, `user`, or `page` when the whole page is out — and heading level). The
 extractor writes it to `FILES_DIR/layout/<sha256>.json`; page images are rendered on demand by
 `app.pipeline.render_child` (same isolation as the extraction) and cached in `FILES_DIR/pages/<sha256>/`. Both are
-deleted with the PDF (purge, deletion: `extractor.remove_derived`). The rules can change until cards exist.
+deleted with the PDF (purge, deletion: `extractor.remove_derived`). The rules can change even once cards exist:
+[Changing the text after the generation](changes.md).
 
 ## Calibrating
 `python -m app.cli extract file.pdf --target-tokens N` prints removed lines, excluded pages, headings and chunks

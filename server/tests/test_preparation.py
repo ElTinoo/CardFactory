@@ -145,10 +145,9 @@ def test_page_image(auth_client, doc_id, settings):
     assert [p.name for p in cached] == ["1-480.png"]
 
 
-def test_preparation_is_locked_once_cards_exist(auth_client, doc_id, db):
-    chunk = db.execute("SELECT id FROM chunks WHERE document_id = ?", (doc_id,)).fetchone()[0]
-    db.execute("INSERT INTO card_drafts (chunk_id, note_type, fields_json) VALUES (?, 'Basic', '{}')", (chunk,))
-    assert "cartes" in auth_client.get(f"/api/documents/{doc_id}/layout").json()["locked"]
+def test_preparation_is_locked_while_generating(auth_client, doc_id, db):
+    db.execute("UPDATE documents SET status = 'generating' WHERE id = ?", (doc_id,))
+    assert "en cours" in auth_client.get(f"/api/documents/{doc_id}/layout").json()["locked"]
     r = auth_client.put(f"/api/documents/{doc_id}/preparation", json={"pages": {"1": "exclude"}})
     assert r.status_code == 409
 

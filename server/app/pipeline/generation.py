@@ -620,17 +620,66 @@ def start_generation(conn, doc_id: int, profile_id: int, available: list[NoteTyp
     return len(chunk_ids)
 
 
-def retry_failed(conn, doc_id: int, available: list[NoteType], settings: Settings, now: int) -> int:
-    """Run the first stage again for chunks without drafts whose last job failed."""
+def _generated(conn: sqlite3.Connection, doc_id: int) -> tuple[sqlite3.Row, ProfileSpec]:
+    """A document already generated and at rest, with its profile."""
     doc = documents.get(conn, doc_id)
     if doc is None or doc["profile_id"] is None:
         raise GenerationError("aucune génération à relancer pour ce document")
+    if doc["status"] not in (documents.IN_REVIEW, documents.VALIDATED, documents.IN_ANKI):
+        raise GenerationError("découpage ou génération en cours : attendez la fin")
     _, spec = profiles.get(conn, doc["profile_id"]) or (None, None)
     if spec is None:
         raise GenerationError("profil introuvable")
+    return doc, spec
+
+
+def changes(conn: sqlite3.Connection, doc_id: int) -> dict[str, int] | None:
+    """What the preparation changed since the cards were generated (None: never generated, or nothing to do)."""
+    if not documents.was_generated(conn, doc_id):
+        return None
+    chunks = conn.execute("SELECT COUNT(*) FROM chunks c WHERE c.document_id = ? AND c.state = 'current'"
+                          " AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.chunk_id = c.id)", (doc_id,)).fetchone()[0]
+    replaced, kept = conn.execute(
+        "SELECT COUNT(*) FILTER (WHERE d.status = 'to_review' AND d.anki_state = 'none'), COUNT(*) FILTER (WHERE d.status != 'to_review')"
+        " FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id WHERE c.document_id = ? AND c.state != 'current'",
+        (doc_id,)).fetchone()
+    return {"chunks": chunks, "replaced": replaced, "kept": kept} if chunks or replaced else None
+
+
+def generate_changes(conn, doc_id: int, replace: int, available: Callable[[], list[NoteType]], settings: Settings,
+                     now: int) -> tuple[int, int]:
+    """(jobs, cards deleted). `replace`: the number of cards not reviewed that the user agreed to lose."""
+    doc, spec = _generated(conn, doc_id)
+    if conn.execute("SELECT 1 FROM jobs WHERE document_id = ? AND kind = 'ocr' AND status IN ('pending', 'leased')",
+                    (doc_id,)).fetchone():
+        raise GenerationError("des pages sont en cours de lecture : attendez la fin ou annulez la lecture")
+    todo = changes(conn, doc_id)
+    if todo is None:
+        raise GenerationError("aucun morceau modifié")
+    ctx = None
+    if todo["chunks"]:
+        ctx = _base_context(conn, doc, doc["profile_id"], spec, available(), GenParams.from_settings(settings))
+    with queue.immediate(conn):
+        _generated(conn, doc_id)  # still at rest
+        todo = changes(conn, doc_id)
+        if todo is None or todo["replaced"] != replace or (todo["chunks"] and ctx is None):
+            raise GenerationError("les cartes ou le texte ont changé entre-temps : rechargez la page")
+        deleted = documents.delete_replaced_drafts(conn, doc_id)
+        rows = conn.execute("SELECT c.id FROM chunks c WHERE c.document_id = ? AND c.state = 'current'"
+                            " AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.chunk_id = c.id) ORDER BY c.idx", (doc_id,)).fetchall()
+        for r in rows:
+            _enqueue_stage(conn, ctx, _first_stage(spec), chunk_input(conn, r["id"]), now)
+        if rows:
+            conn.execute("UPDATE documents SET status = ? WHERE id = ?", (documents.GENERATING, doc_id))
+    return len(rows), deleted
+
+
+def retry_failed(conn, doc_id: int, available: list[NoteType], settings: Settings, now: int) -> int:
+    """Run the first stage again for chunks without drafts whose last job failed."""
+    doc, spec = _generated(conn, doc_id)
     ctx = _base_context(conn, doc, doc["profile_id"], spec, available, GenParams.from_settings(settings))
     rows = conn.execute(
-        "SELECT c.id FROM chunks c WHERE c.document_id = ?"
+        "SELECT c.id FROM chunks c WHERE c.document_id = ? AND c.state = 'current'"
         " AND (SELECT status FROM jobs j WHERE j.chunk_id = c.id ORDER BY j.id DESC LIMIT 1) = 'failed'"
         " AND NOT EXISTS (SELECT 1 FROM card_drafts d WHERE d.chunk_id = c.id)",
         (doc_id,),
@@ -660,7 +709,7 @@ def review_state(conn: sqlite3.Connection, doc_id: int) -> str:
         (doc_id,),
     ).fetchone()[0]
     failed = conn.execute(
-        "SELECT COUNT(*) FROM chunks c WHERE c.document_id = ?"
+        "SELECT COUNT(*) FROM chunks c WHERE c.document_id = ? AND c.state = 'current'"
         " AND (SELECT status FROM jobs j WHERE j.chunk_id = c.id ORDER BY j.id DESC LIMIT 1) = 'failed'",
         (doc_id,),
     ).fetchone()[0]
@@ -678,7 +727,7 @@ def progress(conn: sqlite3.Connection, doc_id: int) -> dict[str, int]:
     counts = dict(
         conn.execute(
             "SELECT j.status, COUNT(*) FROM jobs j JOIN chunks c ON c.id = j.chunk_id"
-            " WHERE c.document_id = ? GROUP BY j.status",
+            " WHERE c.document_id = ? AND c.state = 'current' GROUP BY j.status",
             (doc_id,),
         ).fetchall()
     )
@@ -688,7 +737,7 @@ def progress(conn: sqlite3.Connection, doc_id: int) -> dict[str, int]:
     chunks = conn.execute(
         "SELECT c.idx, j.status, json_extract(j.context_json, '$.stage') AS stage, j.attempts FROM chunks c"
         " LEFT JOIN jobs j ON j.id = (SELECT MAX(id) FROM jobs WHERE chunk_id = c.id)"
-        " WHERE c.document_id = ? ORDER BY c.idx",
+        " WHERE c.document_id = ? AND c.state = 'current' ORDER BY c.idx",
         (doc_id,),
     ).fetchall()
     # A chunk is as far as its latest job: the facts job creates the cards job in the same transaction.
@@ -699,6 +748,7 @@ def progress(conn: sqlite3.Connection, doc_id: int) -> dict[str, int]:
         "jobs_done": counts.get("done", 0),
         "jobs_failed": counts.get("failed", 0),
         "drafts": drafts,
+        "changes": changes(conn, doc_id),
         "chunks_total": len(chunks),
         "chunks": {k: per_chunk.get(k, 0) for k in ("done", "running", "waiting", "failed", "not_started")},
         # What the worker is on, and what waits: chunk number (1-based), pass, attempt.

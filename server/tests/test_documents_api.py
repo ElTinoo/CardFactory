@@ -108,11 +108,10 @@ def test_reextract_with_another_target(auth_client):
     assert auth_client.post(f"/api/documents/{doc['id']}/reextract", json={"target_tokens": 10}).status_code == 422
 
 
-def test_reextract_refused_once_cards_exist(auth_client, db):
+def test_reextract_refused_while_generating(auth_client, db):
     doc = upload(auth_client, pdf_bytes()).json()
     extract_all(auth_client)
-    chunk_id = db.execute("SELECT id FROM chunks WHERE document_id = ?", (doc["id"],)).fetchone()[0]
-    db.execute("INSERT INTO card_drafts (chunk_id, note_type, fields_json) VALUES (?, 'Basic', '{}')", (chunk_id,))
+    db.execute("UPDATE documents SET status = 'generating' WHERE id = ?", (doc["id"],))
     assert auth_client.post(f"/api/documents/{doc['id']}/reextract", json={}).status_code == 409
 
 

@@ -9,6 +9,7 @@ import logging
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -100,7 +101,7 @@ class Extractor:
     def process_next(self) -> int | None:
         """Extract the oldest uploaded document; return its id, or None if there was nothing to do."""
         with self._lock:
-            from app import reading  # it renders pages, hence imports this module
+            from app import reading, review  # they import this module
 
             conn = self._conn()
             try:
@@ -126,6 +127,7 @@ class Extractor:
                     layout.parent.mkdir(parents=True, exist_ok=True)
                     layout.write_text(json.dumps(result.pop("layout", []), ensure_ascii=False), encoding="utf-8")
                     documents.store_extraction(conn, doc["id"], result)
+                    review.refresh_status(conn, doc["id"], int(time.time()), self.settings.purge_after_days)
                     log.info("document %d: %d pages, %d chunks", doc["id"], result["page_count"], len(result["chunks"]))
                 reading.rechunk_if_changed(conn, doc["id"], read)
                 return doc["id"]

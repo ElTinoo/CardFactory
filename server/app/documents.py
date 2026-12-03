@@ -31,7 +31,7 @@ def list_all(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     """With the counts shown on the home page; the cards of the validated figures (app/occlusion.py) are kept cards."""
     return conn.execute(
         "SELECT d.*,"
-        " (SELECT COUNT(*) FROM chunks c WHERE c.document_id = d.id) AS chunk_count,"
+        " (SELECT COUNT(*) FROM chunks c WHERE c.document_id = d.id AND c.state = 'current') AS chunk_count,"
         " (SELECT COUNT(*) FROM document_pages p WHERE p.document_id = d.id AND p.needs_ocr = 1) AS ocr_pages,"
         " (SELECT COUNT(*) FROM page_texts t WHERE t.document_id = d.id AND t.validated = 0)"
         " + (SELECT COUNT(*) FROM page_zones z WHERE z.document_id = d.id AND z.validated = 0 AND z.text IS NOT NULL)"
@@ -64,7 +64,14 @@ def pages(conn: sqlite3.Connection, doc_id: int) -> list[sqlite3.Row]:
 
 
 def chunks(conn: sqlite3.Connection, doc_id: int) -> list[sqlite3.Row]:
-    return conn.execute("SELECT * FROM chunks WHERE document_id = ? ORDER BY idx", (doc_id,)).fetchall()
+    """The document's text; chunks gone since the cards were generated are not part of it."""
+    return conn.execute("SELECT * FROM chunks WHERE document_id = ? AND state = 'current' ORDER BY idx", (doc_id,)).fetchall()
+
+
+def was_generated(conn: sqlite3.Connection, doc_id: int) -> bool:
+    """A generation was started, whatever it gave."""
+    return conn.execute("SELECT 1 FROM jobs j JOIN chunks c ON c.id = j.chunk_id WHERE c.document_id = ? LIMIT 1",
+                        (doc_id,)).fetchone() is not None
 
 
 def claim_next(conn: sqlite3.Connection) -> sqlite3.Row | None:
@@ -79,9 +86,10 @@ def claim_next(conn: sqlite3.Connection) -> sqlite3.Row | None:
 
 
 def store_extraction(conn: sqlite3.Connection, doc_id: int, result: dict[str, Any]) -> None:
-    """Replace pages and chunks with a new extraction result, then mark the document chunked."""
+    """Replace the pages, and bring the chunks to the new text. The document is then chunked or, if cards were already
+    generated, in review (the caller refreshes it: app/review.py)."""
     with immediate(conn):
-        conn.execute("DELETE FROM chunks WHERE document_id = ?", (doc_id,))
+        status = IN_REVIEW if was_generated(conn, doc_id) else CHUNKED
         conn.execute("DELETE FROM document_pages WHERE document_id = ?", (doc_id,))
         conn.executemany(
             "INSERT INTO document_pages (document_id, page_no, char_count, image_count, needs_ocr, excluded)"
@@ -91,19 +99,45 @@ def store_extraction(conn: sqlite3.Connection, doc_id: int, result: dict[str, An
                 for p in result["pages"]
             ],
         )
-        conn.executemany(
-            "INSERT INTO chunks (document_id, idx, page_start, page_end, heading_path, text)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            [
-                (doc_id, c["idx"], c["page_start"], c["page_end"], c["heading_path"], c["text"])
-                for c in result["chunks"]
-            ],
-        )
+        _replace_chunks(conn, doc_id, result["chunks"])
         conn.execute(
             "UPDATE documents SET status = ?, pages = ?, title = CASE WHEN title_custom = 1 THEN title ELSE ? END,"
             " error = NULL WHERE id = ?",
-            (CHUNKED, result["page_count"], result["title"], doc_id),
+            (status, result["page_count"], result["title"], doc_id),
         )
+
+
+def _replace_chunks(conn: sqlite3.Connection, doc_id: int, new: list[dict[str, Any]]) -> None:
+    """A chunk whose text is unchanged stays the same row, with its cards. Those gone are retired, or deleted when nothing
+    was ever made from them. No card is deleted here."""
+    old: dict[str, list[sqlite3.Row]] = {}
+    for r in conn.execute("SELECT * FROM chunks WHERE document_id = ? AND state != 'replaced' ORDER BY state, idx", (doc_id,)):
+        old.setdefault(r["text"], []).append(r)
+    conn.execute("UPDATE chunks SET idx = -id, state = CASE state WHEN 'current' THEN 'retired' ELSE state END"
+                 " WHERE document_id = ?", (doc_id,))
+    for c in new:
+        place = (c["idx"], c["page_start"], c["page_end"], c["heading_path"])
+        if same := old.get(c["text"]):
+            row = next((r for r in same if r["page_start"] == c["page_start"]), same[0])
+            same.remove(row)
+            conn.execute("UPDATE chunks SET idx = ?, page_start = ?, page_end = ?, heading_path = ?, state = 'current'"
+                         " WHERE id = ?", (*place, row["id"]))
+        else:
+            conn.execute("INSERT INTO chunks (idx, page_start, page_end, heading_path, document_id, text)"
+                         " VALUES (?, ?, ?, ?, ?, ?)", (*place, doc_id, c["text"]))
+    conn.execute("DELETE FROM chunks WHERE document_id = ? AND state != 'current'"
+                 " AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.chunk_id = chunks.id)"
+                 " AND NOT EXISTS (SELECT 1 FROM card_drafts d WHERE d.chunk_id = chunks.id)", (doc_id,))
+
+
+def delete_replaced_drafts(conn: sqlite3.Connection, doc_id: int) -> int:
+    """The cards not reviewed whose chunk is gone; those kept, edited or rejected stay. Inside a transaction."""
+    gone = ("SELECT d.id FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id"
+            " WHERE c.document_id = ? AND c.state != 'current' AND d.status = 'to_review' AND d.anki_state = 'none'")
+    _remember_draft_ids(conn)
+    conn.execute(f"UPDATE chunks SET state = 'replaced' WHERE id IN (SELECT chunk_id FROM card_drafts WHERE id IN ({gone}))",
+                 (doc_id,))
+    return conn.execute(f"DELETE FROM card_drafts WHERE id IN ({gone})", (doc_id,)).rowcount
 
 
 def mark_error(conn: sqlite3.Connection, doc_id: int, error: str) -> None:
@@ -117,12 +151,13 @@ def reset_stale(conn: sqlite3.Connection) -> int:
     return conn.execute("UPDATE documents SET status = ? WHERE status = ?", (UPLOADED, EXTRACTING)).rowcount
 
 
-def requeue(conn: sqlite3.Connection, doc_id: int, target_tokens: int | None) -> None:
-    conn.execute(
+def requeue(conn: sqlite3.Connection, doc_id: int, target_tokens: int | None) -> bool:
+    """Chunk again; refused (False) while cards are being generated from the chunks."""
+    return conn.execute(
         "UPDATE documents SET status = ?, error = NULL, chunk_target_tokens = COALESCE(?, chunk_target_tokens)"
-        " WHERE id = ?",
-        (UPLOADED, target_tokens, doc_id),
-    )
+        " WHERE id = ? AND status != ?",
+        (UPLOADED, target_tokens, doc_id, GENERATING),
+    ).rowcount == 1
 
 
 def has_drafts(conn: sqlite3.Connection, doc_id: int) -> bool:
@@ -143,12 +178,16 @@ def next_draft_id(conn: sqlite3.Connection) -> int:
         "  JOIN app_meta m ON m.key = 'instance_id' AND n.guid LIKE 'cf-' || m.value || '-%'), 0))").fetchone()[0]
 
 
+def _remember_draft_ids(conn: sqlite3.Connection) -> None:
+    """Before deleting cards (`next_draft_id`)."""
+    conn.execute("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('last_draft_id', ?)", (str(next_draft_id(conn) - 1),))
+
+
 def delete(conn: sqlite3.Connection, doc_id: int) -> None:
     """The document, its pages and chunks, its card drafts and its jobs (pending ones included: a late
     worker answer then gets a 404). Notes already in Anki stay there: the app never deletes notes."""
     with immediate(conn):
-        conn.execute("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('last_draft_id', ?)",
-                     (str(next_draft_id(conn) - 1),))
+        _remember_draft_ids(conn)
         chunks = "SELECT id FROM chunks WHERE document_id = ?"
         conn.execute(f"DELETE FROM card_drafts WHERE chunk_id IN ({chunks})", (doc_id,))
         conn.execute(f"DELETE FROM jobs WHERE chunk_id IN ({chunks})", (doc_id,))

@@ -7,7 +7,7 @@ from typing import Annotated
 from fastapi import Body, Depends, HTTPException, Request
 from pydantic import BaseModel, Field, ValidationError
 
-from app import documents, profiles
+from app import documents, profiles, review
 from app.api import protected
 from app.config import Settings
 from app.deps import Clock, db_conn, get_app_settings, get_clock
@@ -129,6 +129,24 @@ def generate(doc_id: int, body: GenerateBody, request: Request, conn: Conn, sett
     return {"jobs": jobs, **generation.progress(conn, doc_id)}
 
 
+class ChangesBody(BaseModel):
+    replace: int = Field(ge=0)  # how many cards the user agreed to delete
+
+
+@protected.post("/documents/{doc_id}/generate-changes", tags=["generation"])
+def generate_changes(doc_id: int, body: ChangesBody, request: Request, conn: Conn, settings: AppSettings, clock: Now) -> dict:
+    """After a change of the preparation: cards for the new chunks, instead of those not reviewed of the chunks gone."""
+    if documents.get(conn, doc_id) is None:
+        raise HTTPException(404, "document not found")
+    try:
+        jobs, deleted = generation.generate_changes(conn, doc_id, body.replace, lambda: available_note_types(request),
+                                                    settings, clock())
+    except generation.GenerationError as exc:
+        raise HTTPException(409, str(exc)) from None
+    review.refresh_status(conn, doc_id, clock(), settings.purge_after_days)
+    return {"jobs": jobs, "deleted": deleted, **generation.progress(conn, doc_id)}
+
+
 @protected.post("/documents/{doc_id}/retry-failed", tags=["generation"])
 def retry_failed(doc_id: int, request: Request, conn: Conn, settings: AppSettings, clock: Now) -> dict:
     if documents.get(conn, doc_id) is None:
@@ -155,7 +173,7 @@ def drafts(doc_id: int, conn: Conn) -> list[dict]:
         raise HTTPException(404, "document not found")
     rows = conn.execute(
         "SELECT d.*, c.idx AS chunk_idx, c.page_start, c.page_end, c.heading_path"
-        " FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id WHERE c.document_id = ? ORDER BY c.idx, d.id",
+        " FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id WHERE c.document_id = ? ORDER BY c.idx < 0, ABS(c.idx), d.id",
         (doc_id,),
     ).fetchall()
     return [

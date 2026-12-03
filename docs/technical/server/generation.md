@@ -107,6 +107,7 @@ the end of a field is removed (`LEAKED_EXCERPT`).
   chunk**: `chunks_total`, `chunks` {done, running, waiting, failed, not_started} — a chunk is as far as its latest
   job, since the `facts` job creates the `cards` job in the same transaction — `running` [{chunk (1-based), stage,
   attempt}] and `waiting` [{chunk, stage}].
+- `changes`: what to update after a change of the text ([Changing the text after the generation](changes.md)).
 - `refresh_document_status`: `generating` → `review_state()` once no job is active
   ([Life cycles](../overview/lifecycles.md)).
 - `document_id_of_job` links a job to its document (used by the worker API after failures).

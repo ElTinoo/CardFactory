@@ -40,7 +40,8 @@ Only **validated** texts are used: `pdf.extract(texts=…)` replaces the page's 
 If that happens during an extraction, the extractor compares the texts it used with the current ones afterwards
 (`rechunk_if_changed`) and starts again. Reading a page again replaces its text, to be validated again.
 
-Generation is refused while readings run; once it has started, texts are locked. `zones` do not apply to a read page.
+Generation is refused while readings run; while it runs, texts are locked; afterwards they can change
+([Changing the text after the generation](changes.md)). `zones` do not apply to a read page.
 
 ## Trying another prompt
 Add `prompts/ocr/<later name>.md` (or `prompts/zone/…`): it is used at the next reading. Never edit a file already used.

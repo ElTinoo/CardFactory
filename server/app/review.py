@@ -28,7 +28,7 @@ class ReviewError(ValueError):
 
 def get(conn: sqlite3.Connection, draft_id: int) -> sqlite3.Row | None:
     return conn.execute(
-        "SELECT d.*, c.document_id, c.idx AS chunk_idx, c.page_start, c.page_end, c.heading_path, c.text AS chunk_text"
+        "SELECT d.*, c.document_id, c.idx AS chunk_idx, c.page_start, c.page_end, c.heading_path, c.text AS chunk_text, c.state AS chunk_state"
         " FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id WHERE d.id = ?",
         (draft_id,),
     ).fetchone()
@@ -42,6 +42,7 @@ def to_dict(row: sqlite3.Row, *, with_chunk: bool = False) -> dict[str, Any]:
         "chunk_idx": row["chunk_idx"],
         "pages": [row["page_start"], row["page_end"]],
         "heading_path": row["heading_path"],
+        "passage_gone": row["chunk_state"] != "current",  # the preparation changed since
         "note_type": row["note_type"],
         "fields": json.loads(row["fields_json"]),
         "original_fields": json.loads(row["original_fields_json"]) if row["original_fields_json"] else None,
@@ -61,14 +62,14 @@ def to_dict(row: sqlite3.Row, *, with_chunk: bool = False) -> dict[str, Any]:
 
 def list_for_document(conn: sqlite3.Connection, doc_id: int, status: str | None = None) -> list[dict[str, Any]]:
     sql = (
-        "SELECT d.*, c.document_id, c.idx AS chunk_idx, c.page_start, c.page_end, c.heading_path, c.text AS chunk_text"
+        "SELECT d.*, c.document_id, c.idx AS chunk_idx, c.page_start, c.page_end, c.heading_path, c.text AS chunk_text, c.state AS chunk_state"
         " FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id WHERE c.document_id = ?"
     )
     params: list[Any] = [doc_id]
     if status:
         sql += " AND d.status = ?"
         params.append(status)
-    rows = conn.execute(sql + " ORDER BY c.idx, d.id", params).fetchall()
+    rows = conn.execute(sql + " ORDER BY c.idx < 0, ABS(c.idx), d.id", params).fetchall()
     return [to_dict(r) for r in rows]
 
 

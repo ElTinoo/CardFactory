@@ -923,3 +923,43 @@ def test_the_cards_on_the_page_they_come_from(page, live, tmp_path):
     page.click("a:has-text('Voir les cartes sur le document')")
     expect(lines.first).to_be_visible()
     assert page.errors == []
+
+
+def test_changing_the_text_after_the_generation(page, live, tmp_path):
+    login(page)
+    upload_and_generate(page, live, tmp_path, "CHANGE")
+    page.click(".section-nav a:has-text('Cartes')")
+    page.locator(".mini input[type=checkbox]").first.check()
+    page.click(".bulk-bar button:has-text('Garder')")
+    expect(page.locator(".doc-side")).to_contain_text("Relecture (1 / 4)")
+
+    page.click(".section-nav a:has-text('Préparation')")
+    expect(page.locator(".doc-main")).to_contain_text("Des cartes existent déjà")
+    page.click("button.chip:has-text('Exclure une zone')")
+    line = page.locator(".prep-sheet").first
+    line.scroll_into_view_if_needed()
+    b = line.bounding_box()
+    page.mouse.move(b["x"] + b["width"] * .05, b["y"] + b["height"] * .20)
+    page.mouse.down()
+    page.mouse.move(b["x"] + b["width"] * .95, b["y"] + b["height"] * .24, steps=5)
+    page.mouse.up()
+    page.click("button:has-text('Enregistrer et redécouper')")
+    page.click("a:has-text('Mettre à jour les cartes')", timeout=20000)
+
+    panel = page.locator("#changes-panel")
+    expect(panel).to_contain_text("3 cartes pas encore relues")
+    expect(panel).to_contain_text("1 carte déjà relue")
+    if shots := os.environ.get("UI_SHOTS"):
+        page.screenshot(path=f"{shots}/changes.png")
+    asked = []
+    page.once("dialog", lambda d: (asked.append(d.message), d.dismiss()))
+    panel.locator("button").click()
+    assert asked == ["3 cartes pas encore relues viennent de l'ancien texte et seront supprimées. Continuer ?"]
+    expect(page.locator(".doc-side")).to_contain_text("4 cartes générées")  # refused: nothing happened
+    page.once("dialog", lambda d: d.accept())
+    panel.locator("button:has-text('Générer 1 morceau modifié')").click()
+    expect(panel).to_have_count(0)
+    page.click(".section-nav a:has-text('Cartes')")
+    page.click("button.chip:has-text('Toutes')")
+    expect(page.locator(".mini:has-text('ancien texte')")).to_have_count(1)
+    assert page.errors == []

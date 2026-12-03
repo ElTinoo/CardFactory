@@ -2,7 +2,7 @@
 title: Testing
 tags: [tests]
 sources: [server/tests/, worker/tests/, server/pyproject.toml, worker/pyproject.toml, .github/workflows/ci.yml]
-updated: 2026-11-30
+updated: 2026-12-03
 ---
 
 # Testing
@@ -45,6 +45,7 @@ Tests drive the extractor by hand (`app.state.extractor.process_next()`), and ti
 | `test_generation.py`, `test_generation_api.py`, `test_ollama_live.py` | schemas, prompts, `num_ctx`, validation, flows, real model |
 | `test_review_api.py` | actions, edits, bulk, overview |
 | `test_anki_bridge.py`, `test_anki_export.py` | real sync server: download only, empty server refused, millisecond and same-second pitfalls, GUIDs, re-adding, **guard rail scanning `app/` for forbidden Anki calls** |
+| `test_changes.py` | text changed after the generation: no card lost, only the changed chunks generated |
 | `test_ops.py` | backup content and integrity, during writes, rotation, locked collection fails fast, selfcheck, purge |
 | `test_ui.py` | Playwright: login, upload, generation, keyboard review, edit, bulk, status, send to Anki, XSS card |
 | `test_migrations.py`, `test_health.py`, `test_cli.py`, `test_llm.py`, `test_evaluation.py` | the rest |

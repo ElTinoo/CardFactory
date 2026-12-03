@@ -68,7 +68,8 @@ red, headings in blue, the user's zones dashed (red exclude, green keep only, vi
 pages out are greyed and hatched, with their reason. Tools: Consulter, Exclure une zone, Ne garder que, Réintégrer une
 zone (draw with mouse or finger: `touch-action: none` only while a drawing tool is on), page toggle (exclude, force
 in, undo the rule), "Ne garder que les pages a à b". Changes stay local until "Enregistrer et redécouper"
-(`PUT /preparation`), then the view follows the re-chunking. Read-only once cards exist. Overlay positions are set in %
+(`PUT /preparation`), then the view follows the re-chunking. Read-only while cards are generated and once the PDF is purged. Once cards exist, `changesPanel` (Génération) says what an update will do, then does it
+([Changing the text after the generation](changes.md)). Overlay positions are set in %
 through the CSSOM.
 
 ### Chunk text (`highlight`)

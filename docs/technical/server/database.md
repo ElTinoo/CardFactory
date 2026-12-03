@@ -45,10 +45,11 @@ generation start.
 | 15 | `0015_apkg.sql` | `card_drafts.exported_at` |
 | 16 | `0016_similar.sql` | `embeddings`, `anki_notes`; `card_drafts.text_hash` |
 | 17 | `0017_occlusions.sql` | `occlusions`; `jobs.occlusion_id` |
+| 18 | `0018_chunk_state.sql` | `chunks.state` |
 | 11 | `0011_profile_origin.sql` | `profiles.origin` (`file` or `ui`), `profiles.updated_at` |
 | 10 | `0010_preparation.sql` | `documents.prep_rules_json`; `document_pages` rebuilt to accept `excluded = 'user'` |
 
-## Schema (current, v17)
+## Schema (current, v18)
 All tables are `STRICT`. Timestamps are integer Unix seconds (UTC). JSON columns are `TEXT` with `json_valid()` checks.
 
 ```mermaid
@@ -68,7 +69,7 @@ erDiagram
 | `page_texts` | PK (`document_id`, `page_no`), `text` (Markdown), `validated`, `edited`, `model`, `prompt_version` | kept across extractions ([Reading pages](reading.md)) |
 | `page_zones` | `document_id`, `page_no`, `x0`…`y1` (points), `text` (NULL until described), `validated`, `edited` | figures described by the model |
 | `occlusions` | `document_id`, `page_no`, `x0`…`y1` (points), `title`, `masks_json`, `hide_all`, `validated`, `anki_guid`, `anki_state`, `media_synced`, `exported_at` | [Figures with hidden labels](occlusion.md) |
-| `chunks` | UNIQUE (`document_id`, `idx`), `page_start`, `page_end`, `heading_path`, `text` | rewritten at each extraction |
+| `chunks` | UNIQUE (`document_id`, `idx`), `page_start`, `page_end`, `heading_path`, `text`, `state` | brought to the new text at each extraction ([Changing the text](changes.md)) |
 | `jobs` | `kind` (`generate`/`ocr`/`embed`), `model`, `payload_json` (an `LLMRequest`), `status`, `lease_until`, `attempts`, `result_json`, `error`, `chunk_id`, `context_json`, `document_id`, `page_no`, `zone_id` and `occlusion_id` (`ocr`) | `CHECK ((status='leased') = (lease_until IS NOT NULL))` |
 | `card_drafts` | `note_type`, `fields_json`, `original_fields_json`, `tags`, `source_excerpt`, `importance`, `excerpt_found`, `status`, `anki_guid` UNIQUE, `anki_state`, `anki_note_id`, `reviewed_at`, `exported_at`, `text_hash` | `fields_json` is plain text; HTML only at export |
 | `embeddings` | (`text_hash`, `model`) PK, `vector` | 512 `float16`, normalized |

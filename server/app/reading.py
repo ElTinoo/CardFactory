@@ -241,8 +241,9 @@ def handle_result(conn: sqlite3.Connection, job: sqlite3.Row, raw: Any, now: int
 
 def _rechunk(conn: sqlite3.Connection, doc_id: int) -> None:
     """Chunk again; during an extraction, the extractor sees by itself that the texts changed."""
-    conn.execute("UPDATE documents SET status = ?, error = NULL WHERE id = ? AND status IN (?, ?)",
-                 (documents.UPLOADED, doc_id, documents.CHUNKED, documents.ERROR))
+    conn.execute("UPDATE documents SET status = ?, error = NULL WHERE id = ? AND status IN (?, ?, ?, ?, ?)",
+                 (documents.UPLOADED, doc_id, documents.CHUNKED, documents.ERROR,
+                  documents.IN_REVIEW, documents.VALIDATED, documents.IN_ANKI))
 
 
 def validated(conn: sqlite3.Connection, doc_id: int) -> dict[str, dict]:

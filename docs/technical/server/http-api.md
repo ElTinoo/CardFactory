@@ -42,11 +42,11 @@ Error bodies are `{"detail": "…"}`; many messages are in French because the UI
 | GET | `/api/documents` | list, newest first, with `chunk_count`, `ocr_pages`, `texts_to_validate`, `drafts_total`, `drafts_to_review`, `drafts_kept`, `drafts_to_send`, `drafts_to_export` |
 | GET | `/api/documents/{id}` | `DocumentDetail` (+ `page_info[]`) |
 | GET | `/api/documents/{id}/chunks` | chunks with an estimated `tokens` and `read_pages` (pages read by the model) |
-| POST | `/api/documents/{id}/reextract` | `{"target_tokens"?}`; 409 while extracting, once purged, or once drafts exist |
+| POST | `/api/documents/{id}/reextract` | `{"target_tokens"?}`; 409 while extracting or generating, or once purged |
 | PATCH | `/api/documents/{id}` | `{"title"?, "deck"?}`. `title` (1–200 chars, spaces normalized): the displayed name; cards already generated keep their source field and `src::` tag. `deck`: for the cards not in Anki yet; 409 before the first generation, 422 if empty |
 | GET | `/api/documents/{id}/layout` | the preparation: `{rules, pages: [{page, width, height, excluded, needs_ocr, chunks, lines: [{x0, y0, x1, y1, text, decision, heading}]}], locked, status}` |
 | GET | `/api/documents/{id}/placement` | where each card comes from on the pages ([Cards on the page](placement.md)) |
-| PUT | `/api/documents/{id}/preparation` | `{pages: {"3": "exclude"|"include"}, zones: [{page, mode: exclude|keep|restore, x0, y0, x1, y1}]}` (PDF points) → saved, document re-chunked; 409 while extracting, once purged or once cards exist; 422 invalid rules |
+| PUT | `/api/documents/{id}/preparation` | `{pages: {"3": "exclude"|"include"}, zones: [{page, mode: exclude|keep|restore, x0, y0, x1, y1}]}` (PDF points) → saved, document re-chunked; 409 while extracting or generating, or once purged; 422 invalid rules |
 | GET | `/api/documents/{id}/pages/{n}/image?w=` | the page as PNG (width 480, 960 or 1440), rendered in a child process and cached; 410 once the PDF is purged |
 | GET | `/api/documents/{id}/reading` | `{pages: {"3": {job: waiting/running/failed/null, error, text, validated, edited, prompt_version}}, zones: [{id, page, x0, y0, x1, y1, + same fields}], occlusions: [{id, page, x0, y0, x1, y1, title, masks, hide_all, validated, anki_state, media_synced, exported_at, job, error}], active, to_validate, status}` ([Reading pages](reading.md)) |
 | POST | `/api/documents/{id}/reading` | `{pages?: [n]}` (none: every page without text) → `{jobs}`; 409 once the generation started |
@@ -72,6 +72,7 @@ chunk_count, ocr_pages, drafts_total, drafts_to_review, purge_after, purged_at`.
 |---|---|---|
 | GET | `/api/profiles` | `[{id, …ProfileSpec}]` |
 | POST | `/api/documents/{id}/generate` | `{"profile_id", "deck"?}` (default: the profile's deck) → `{"jobs", jobs_pending, jobs_done, jobs_failed, drafts}`; 409 if no collection copy, wrong status, already generated, unknown note type |
+| POST | `/api/documents/{id}/generate-changes` | `{"replace": n}` → `{jobs, deleted, …}` ([Changing the text after the generation](changes.md)); 409 if `n` is not the number of cards to delete, or nothing changed |
 | POST | `/api/documents/{id}/retry-failed` | relaunch failed chunks; same answer |
 | GET | `/api/documents/{id}/generation` | `{status, …progress}` (per-chunk progress, see [Generation](generation.md#progress-and-status)); also refreshes the status (lease-expiry failures) |
 | GET | `/api/documents/{id}/drafts` | drafts of the document |

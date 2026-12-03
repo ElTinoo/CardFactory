@@ -309,6 +309,7 @@ document.addEventListener("drop", (e) => {
 // --- one document -------------------------------------------------------------------------------
 
 const SECTIONS = [["cards", "Cartes"], ["prepare", "Préparation"], ["generation", "Génération"], ["text", "Texte découpé"], ["advanced", "Avancé"]];
+const REST = ["in_review", "validated", "in_anki"];  // generated, nothing running
 const BEFORE_CARDS = ["uploaded", "extracting", "chunked", "error"];
 
 async function documentView(id, section) {
@@ -380,6 +381,7 @@ function docFiche(c) {
     actions.push(el("button", { type: "button", class: "primary", onclick: () => { location.hash = `#/doc/${c.id}/generation`; } }, "Générer les cartes"));
     actions.push(el("button", { type: "button", onclick: () => { location.hash = `#/doc/${c.id}/prepare`; } }, "Préparer le texte"));
   }
+  if (c.gen.changes && REST.includes(c.status)) actions.push(el("button", { type: "button", onclick: () => { location.hash = `#/doc/${c.id}/generation`; } }, "Texte modifié : mettre à jour"));
   if (c.counts.to_review) actions.push(el("button", { type: "button", class: "primary", onclick: () => { location.hash = `#/review/${c.id}`; } },
     `Relire ${plural(c.counts.to_review, "carte", "cartes")}`));
   if (c.toSend && ankiSync()) actions.push(sendButton(c, !c.counts.to_review && c.toExport));
@@ -575,6 +577,7 @@ function miniCard(d, selected, redraw) {
       d.anki_state === "synced" ? el("span", { class: "tag anki" }, "Dans Anki") : null,
       d.exported_at && d.anki_state === "none" ? el("span", { class: "tag anki" }, "Exportée") : null,
       d.anki_state === "added_local" ? el("span", { class: "tag" }, "Envoi en cours") : null,
+      d.passage_gone ? el("span", { class: "tag" }, "ancien texte") : null,
       d.excerpt_found === false ? el("span", { class: "tag warn-tag" }, "extrait non retrouvé") : null),
     maybeDuplicate(d) ? similarBox(d) : null);
 }
@@ -631,11 +634,36 @@ async function generationSection(c) {
       el("div", {}, go),
       el("p", { class: "small muted" }, `${plural(c.doc.chunk_count, "morceau de texte sera envoyé", "morceaux de texte seront envoyés")} au worker${c.doc.chunk_count === 1 ? "" : ", un par un"}.`), missing)];
   }
-  if (!c.gen.chunks_total || !["generating", "in_review", "validated", "in_anki"].includes(c.status)) {
+  if (!["generating", ...REST].includes(c.status) || !(c.gen.chunks_total || c.gen.changes)) {
     return [el("h2", {}, "Génération"), el("div", { class: "empty" },
       c.status === "error" ? "L'extraction a échoué : voir la section Avancé." : "Extraction en cours…")];
   }
-  return [el("h2", {}, "Génération"), el("div", { class: "panel stack", id: "generation-panel" }, ...generationProgress(c, c.gen, c.overview))];
+  return [el("h2", {}, "Génération"), changesPanel(c),
+    el("div", { class: "panel stack", id: "generation-panel" }, ...generationProgress(c, c.gen, c.overview))];
+}
+
+// The preparation changed since the cards were generated: what will be done, and with which cards, before doing it.
+function changesPanel(c) {
+  const ch = c.gen.changes;
+  if (!ch || !REST.includes(c.status)) return null;
+  const lost = plural(ch.replaced, "carte pas encore relue", "cartes pas encore relues");
+  const label = ch.chunks ? `Générer ${plural(ch.chunks, "morceau modifié", "morceaux modifiés")}` : `Supprimer ${lost}`;
+  const go = el("button", { type: "button", class: "primary", onclick: async () => {
+    if (ch.replaced && !confirm(`${lost[0].toUpperCase()}${lost.slice(1)} ${ch.replaced === 1 ? "vient" : "viennent"} de l'ancien texte et ${ch.replaced === 1 ? "sera supprimée" : "seront supprimées"}. Continuer ?`)) return;
+    go.disabled = true;
+    try {
+      const r = await post(`/documents/${c.id}/generate-changes`, { replace: ch.replaced });
+      toast(r.jobs ? `Génération lancée : ${plural(r.jobs, "morceau", "morceaux")}.` : `${plural(r.deleted, "carte supprimée", "cartes supprimées")}.`);
+      route();
+    } catch (e) { toast(e.message, "error"); go.disabled = false; }
+  } }, label);
+  return el("div", { class: "panel stack", id: "changes-panel" }, el("h3", {}, "Le texte a changé depuis la génération"),
+    el("ul", { class: "small" },
+      ch.chunks ? el("li", {}, `${plural(ch.chunks, "morceau nouveau ou modifié", "morceaux nouveaux ou modifiés")} à envoyer au modèle, avec le même profil.`) : null,
+      ch.replaced ? el("li", {}, `${lost}, de l'ancien texte : ${ch.replaced === 1 ? "supprimée" : "supprimées"} à ce moment-là. Pour en garder, relisez-les d'abord.`) : null,
+      ch.kept ? el("li", {}, `${plural(ch.kept, "carte déjà relue", "cartes déjà relues")} de l'ancien texte : rien ne change pour ${ch.kept === 1 ? "elle" : "elles"}.`) : null,
+      el("li", {}, "Les cartes des autres morceaux ne bougent pas.")),
+    el("div", {}, go));
 }
 
 function workerLine(overview, gen) {
@@ -664,6 +692,7 @@ function generationProgress(c, gen, overview) {
   lines.push(`Cartes générées : ${gen.drafts}.`);
   if (gen.status === "generating") lines.push(workerLine(overview, gen));
   else lines.push(k.failed ? "Génération terminée, avec des morceaux en échec." : "Génération terminée.");
+  if (k.not_started && gen.status !== "generating") lines[lines.length - 1] = `Pas encore générés : ${plural(k.not_started, "morceau", "morceaux")}.`;
   nodes.push(...lines.map((t) => el("p", { class: "small" }, t)));
   if (k.failed && !gen.jobs_pending) {
     nodes.push(el("div", {}, el("button", { type: "button", onclick: async () => {
@@ -1202,9 +1231,13 @@ async function prepareSection(c) {
   if (reading.active) poll(refreshReading, 3000);
   return [
     el("h2", {}, "Préparation"),
+    c.gen.changes && REST.includes(c.status) ? el("div", { class: "panel row small" }, el("span", {}, "Le texte a changé depuis la génération."),
+      el("a", { href: `#/doc/${c.id}/generation` }, "Mettre à jour les cartes")) : null,
     readingPanel,
     locked ? el("div", { class: "panel small" }, `Préparation verrouillée : ${locked}.${data.purged ? "" : " « Cacher les étiquettes » d'un schéma reste possible."}`,
       c.total ? [" ", el("a", { href: `#/doc/${c.id}/document` }, "Voir les cartes sur le document")] : null) : el("p", { class: "small muted" },
+      c.total ? ["Des cartes existent déjà : vous pouvez quand même changer le texte. Seuls les morceaux modifiés seront à générer, quand vous le déciderez, et les cartes déjà relues restent. ",
+        el("a", { href: `#/doc/${c.id}/document` }, "Voir les cartes sur le document"), ". "] : null,
       "Ce que l'outil retire est surligné en rouge, les titres repérés en bleu. Excluez des pages, ou choisissez un outil puis dessinez une zone sur la page. Les règles s'appliquent au prochain découpage. Pour un schéma, une carte ou une photo utile, « Décrire un schéma » demande au modèle un texte, que vous vérifiez ; « Cacher les étiquettes » en fait des cartes où il faut retrouver chaque étiquette à sa place."),
     el("div", { class: "panel stack" }, locked ? null : range,
       el("div", { class: "row small prep-legend" },
@@ -1249,7 +1282,7 @@ function advancedSection(c) {
   return [el("h2", {}, "Avancé"),
     info.length ? el("div", { class: "panel stack" }, info.map((t) => el("p", { class: "small" }, t))) : null,
     el("div", { class: "panel stack" }, el("h3", {}, "Redécouper"),
-      el("p", { class: "small muted" }, "Possible tant qu'aucune carte n'a été générée. Des morceaux plus petits donnent des cartes plus ciblées."),
+      el("p", { class: "small muted" }, "Des morceaux plus petits donnent des cartes plus ciblées. Si des cartes existent déjà, presque tous les morceaux seront à générer à nouveau ; les cartes déjà relues restent."),
       el("label", { for: "target-tokens", class: "small" }, "Taille cible des morceaux (tokens)"),
       el("div", { class: "row" }, target, el("button", { type: "button", onclick: async () => {
         try {
