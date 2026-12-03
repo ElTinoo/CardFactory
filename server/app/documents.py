@@ -122,10 +122,23 @@ def has_drafts(conn: sqlite3.Connection, doc_id: int) -> bool:
     return row is not None
 
 
+def next_draft_id(conn: sqlite3.Connection) -> int:
+    """SQLite gives the ids of deleted rows again, and a card's id makes its Anki guid (anki_export.guid_for): a new card
+    would then pass for the old one, still in Anki. So ids only go up, past the deleted cards (`delete`), and past the
+    notes seen in Anki (for what was deleted before this rule)."""
+    return 1 + conn.execute(
+        "SELECT MAX(COALESCE((SELECT MAX(id) FROM card_drafts), 0),"
+        " COALESCE((SELECT CAST(value AS INTEGER) FROM app_meta WHERE key = 'last_draft_id'), 0),"
+        " COALESCE((SELECT MAX(CAST(substr(n.guid, length(m.value) + 5) AS INTEGER)) FROM anki_notes n"
+        "  JOIN app_meta m ON m.key = 'instance_id' AND n.guid LIKE 'cf-' || m.value || '-%'), 0))").fetchone()[0]
+
+
 def delete(conn: sqlite3.Connection, doc_id: int) -> None:
     """The document, its pages and chunks, its card drafts and its jobs (pending ones included: a late
     worker answer then gets a 404). Notes already in Anki stay there: the app never deletes notes."""
     with immediate(conn):
+        conn.execute("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('last_draft_id', ?)",
+                     (str(next_draft_id(conn) - 1),))
         chunks = "SELECT id FROM chunks WHERE document_id = ?"
         conn.execute(f"DELETE FROM card_drafts WHERE chunk_id IN ({chunks})", (doc_id,))
         conn.execute(f"DELETE FROM jobs WHERE chunk_id IN ({chunks})", (doc_id,))

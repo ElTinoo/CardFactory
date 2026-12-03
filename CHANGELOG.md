@@ -4,6 +4,10 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+### Fixed
+- After the deletion of a document whose cards were in Anki, the cards of the next document could take their identifiers:
+  they were then reported as already present and never added (or, with a `.apkg`, replaced the old ones).
+
 ## [0.3.0] — 2026-12-03
 
 Better cards from what matters to you: highlighted passages count more, possible duplicates are flagged, and you choose

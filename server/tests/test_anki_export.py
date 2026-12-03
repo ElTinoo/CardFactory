@@ -4,7 +4,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from app import anki_export
+from app import anki_export, documents
 from app.anki_bridge import AnkiBridge
 from app.anki_bridge.bridge import AnkiError, find_note_by_guid
 from app.config import Settings
@@ -364,3 +364,32 @@ def test_filtered_deck_is_refused(db, bridge, desktop):
     assert result.added == 0 and "paquet filtré" in result.errors[0]["reason"]
     assert state(db, card)["anki_state"] == "none"
     assert "Filtered" not in [d.name for d in bridge.snapshot().decks]
+
+
+def test_a_deleted_document_never_lends_its_identity(db, desktop, bridge):
+    """The notes of a deleted document stay in Anki: the next cards must not take their guid, hence their id."""
+    from app.pipeline import generation
+
+    old, _ = add_document(db, [BASIC], deck="Old")
+    anki_export.send_document(db, bridge, old, NOW)
+    documents.delete(db, old)
+
+    new, _ = add_document(db, [], deck="New")
+    chunk = generation.ChunkInput(id=db.execute("SELECT id FROM chunks WHERE document_id = ?", (new,)).fetchone()[0],
+                                  doc_title="d", heading_path="", page_start=1, page_end=1, text="text")
+    ctx = {"profile": {"name": "p", "deck": "New", "goal": "Pass the exam."}, "note_types": []}
+    draft = generation.Draft(note_type="Basic", fields={"Front": "Another question?", "Back": "x"}, importance=3,
+                             source_excerpt="", excerpt_found=True)
+    generation.insert_drafts(db, None, chunk, ctx, [draft])
+    db.execute("UPDATE card_drafts SET status = 'accepted'")
+    result = anki_export.send_document(db, bridge, new, NOW)
+    assert (result.added, result.already_present) == (1, 0)
+    assert len(desktop_notes(desktop)) == 2
+
+
+def test_new_ids_also_go_past_the_notes_seen_in_anki(db):
+    """Documents deleted before the ids were remembered: the copy of the collection still knows their notes."""
+    instance = anki_export.instance_id(db)
+    for n, guid in enumerate([f"cf-{instance}-41", "cf-00000000-900", "someone-else"]):
+        db.execute("INSERT INTO anki_notes VALUES (?, ?, 0, '', '', '')", (n, guid))
+    assert documents.next_draft_id(db) == 42

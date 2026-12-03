@@ -290,7 +290,7 @@ Card type rules (v0.3): definition or list → Cloze; term ↔ meaning → Basic
 - **First deployment**: do a full "Upload" from Anki Desktop to the new sync server first, then let the app download.
 
 **Card insertion (`server/app/anki_export.py`)**:
-- **`guid` = `cf-<instance>-<draft id>`**. `<instance>` is a random identifier created once per installation (`app_meta` table, migration 0006), so that two installations writing to the same collection (development and production) never step on each other. A restored database keeps its identifier, hence its `guid`s.
+- **`guid` = `cf-<instance>-<draft id>`**. `<instance>` is a random identifier created once per installation (`app_meta` table, migration 0006), so that two installations writing to the same collection (development and production) never step on each other. A restored database keeps its identifier, hence its `guid`s. A card's id is never given again after the deletion of its document (`documents.next_draft_id`): its note may still be in Anki.
 - **Sequence** `POST /api/documents/{id}/send-to-anki`: sync → add the kept or edited cards not yet present → sync, under the bridge's lock and in a single session (`AnkiBridge.between_syncs`). Kept cards can be sent at any time, even before the document's review is finished.
 - **No duplicates**: before each addition, the `guid` is looked up in the collection. The `added_local` state is written right after the addition, so a stop between the addition and the second sync is harmless.
 - **States**: `none` → `added_local` → `synced`. After each successful sync, the `added_local` notes that Anki has sent become `synced` (`after_sync` hook). If the second sync fails, the next one catches up.

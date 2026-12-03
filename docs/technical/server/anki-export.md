@@ -2,7 +2,7 @@
 title: Anki export
 tags: [server, anki]
 sources: [server/app/anki_export.py, server/app/api/anki.py]
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # Anki export
@@ -39,6 +39,8 @@ HTML-escaped (`quote=False`), Cloze markers `{{c1::…}}` left intact. Tags = `d
 
 ## Sync hooks — `install_hooks(bridge, settings, clock)`
 Each hook opens its own database connection:
+- card ids only go up (`documents.next_draft_id`, high-water mark `app_meta.last_draft_id`): SQLite would reuse the
+  ids of a deleted document, whose notes may still be in Anki under the same guid.
 - **`after_sync` → `mark_synced`**: every `added_local` draft whose note is **pushed** becomes `synced`, then the
   document status is refreshed. `pushed(col, guid)` = the note exists and its `usn >= 0` (Anki keeps `-1` until it
   has sent it). Presence alone is not enough: see the same-second pitfall in [Anki bridge](anki-bridge.md).

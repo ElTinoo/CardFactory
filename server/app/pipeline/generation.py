@@ -723,9 +723,9 @@ def insert_drafts(conn, job_id: int, chunk: ChunkInput, ctx: dict, drafts: list[
         if d.note_type in with_source:
             fields[spec.source_field] = _source_value(chunk)
         conn.execute(
-            "INSERT INTO card_drafts (chunk_id, job_id, note_type, fields_json, tags, source_excerpt, importance,"
-            " status, excerpt_found) VALUES (?, ?, ?, ?, ?, ?, ?, 'to_review', ?)",
-            (chunk.id, job_id, d.note_type, json.dumps(fields, ensure_ascii=False), tags,
+            "INSERT INTO card_drafts (id, chunk_id, job_id, note_type, fields_json, tags, source_excerpt, importance,"
+            " status, excerpt_found) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'to_review', ?)",
+            (documents.next_draft_id(conn), chunk.id, job_id, d.note_type, json.dumps(fields, ensure_ascii=False), tags,
              d.source_excerpt, d.importance, int(d.excerpt_found)),
         )
 
