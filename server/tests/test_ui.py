@@ -1186,4 +1186,20 @@ def test_lessons_from_the_review(page, live, tmp_path):
         return JSON.stringify(await (await fetch(`/api/profiles/${profiles[0].id}/lessons`)).json()); }"""))["lessons"]
     assert [(x["kind"], x["reason"]) for x in lessons] == [("reject", "hors sujet"), ("edit", "trop longue")]
     assert lessons[1]["after"]["Front"] == "Which two calls report fuel? (2)"
+
+    # the profile's lessons: seen by the model, switched off, deleted
+    profile = json.loads(page.evaluate("async () => JSON.stringify(await (await fetch('/api/profiles')).json())"))[0]["id"]
+    page.goto(f"{live}/#/profiles/{profile}")
+    panel = page.locator("#lessons-panel")
+    expect(panel.locator(".lesson")).to_have_count(2)
+    expect(panel.locator(".lesson").first).to_contain_text("hors sujet")
+    expect(panel.locator(".lesson").nth(1)).to_contain_text("Which two calls report fuel? (2)")
+    expect(panel).to_contain_text("vue par le modèle")
+    if shots := os.environ.get("UI_SHOTS"):
+        panel.screenshot(path=f"{shots}/lessons.png")
+    panel.locator(".lesson").first.locator("input[type=checkbox]").uncheck()
+    expect(panel.locator(".lesson.off")).to_have_count(1)
+    page.on("dialog", lambda d: d.accept())
+    panel.locator(".lesson").nth(1).locator("button:has-text('Supprimer')").click()
+    expect(panel.locator(".lesson")).to_have_count(1)
     assert page.errors == []

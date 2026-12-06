@@ -73,7 +73,7 @@ chunk_count, ocr_pages, drafts_total, drafts_to_review, purge_after, purged_at`.
 ## Generation — `api/generation.py`
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/profiles` | `[{id, …ProfileSpec}]` |
+| GET | `/api/profiles` | `[{id, …ProfileSpec, default, origin, updated_at, documents, lessons}]` (`lessons`: active lessons, [Lessons](lessons.md)) |
 | POST | `/api/documents/{id}/generate` | `{"profile_id", "deck"?}` (default: the profile's deck) → `{"jobs", jobs_pending, jobs_done, jobs_failed, drafts}`; 409 if no collection copy, wrong status, already generated, unknown note type |
 | POST | `/api/documents/{id}/generate-changes` | `{"replace": n}` → `{jobs, deleted, …}` ([Changing the text after the generation](changes.md)); 409 if `n` is not the number of cards to delete, or nothing changed |
 | GET | `/api/documents/{id}/parts` | the parts: `[{no, name, pages, chunks, cards, replace, busy, failed, not_started}]` |

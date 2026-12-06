@@ -397,7 +397,8 @@ default; an external service will need an explicit choice (plan drafted on 2026-
 1. The cards shown on the page they come from — *done*
 2. Preparation editable after the generation: unchanged chunks keep their cards, reviewed cards are never deleted, only the
    new or changed chunks are generated — *done*
-3. Learning from the review: corrections chosen by the user, shown to the model as before/after pairs
+3. Learning from the review: corrections chosen by the user, shown to the model as before/after pairs — *done*
+   (lessons per profile, §7)
 
 Dropped (2026-12-03): the Android share menu. Opening the site and choosing photos in the gallery does the same, without
 depending on each Android version.

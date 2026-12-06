@@ -1,7 +1,7 @@
 ---
 title: Lessons
 tags: [server, generation, review]
-sources: [prompts/lessons, server/app/pipeline/generation.py, server/app/lessons.py, server/app/api/review.py, server/app/review.py, server/app/db/migrations/0021_lessons.sql, server/web/static/app.js]
+sources: [server/app/lab.py, prompts/lessons, server/app/pipeline/generation.py, server/app/lessons.py, server/app/api/review.py, server/app/review.py, server/app/db/migrations/0021_lessons.sql, server/web/static/app.js]
 updated: 2026-12-06
 ---
 
@@ -62,3 +62,8 @@ A card (`review.to_dict`) carries `lesson: {id, reason}` or null.
 - **After a rejection** in the review: a banner above the next card asks why, in one tap (`lessonChips`: trop évidente,
   hors sujet, fausse, mal formulée, trop longue, autre…); "Annuler" drops it. Ignoring it makes no lesson. In the document
   view, a rejected card offers "En faire une leçon".
+- **Profile editor** (`lessonsPanel`, apart from the form, saved at once): each lesson with its before/after, reason and
+  date; "Montrer au modèle" switches it on or off, with what the model sees ("vue par le modèle", "trop ancienne",
+  "désactivée"); "Supprimer".
+- **Laboratory**: a profile variant comes with its lessons; a profile that has some also offers "…, sans ses leçons", to
+  compare the two blind ([Laboratory](laboratory.md)).

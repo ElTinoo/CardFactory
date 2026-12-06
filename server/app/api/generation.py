@@ -43,8 +43,10 @@ def list_profiles(conn: Conn, settings: AppSettings) -> list[dict]:
     names = [spec.name for _, spec in found]
     default = profiles.default_name(names, settings.default_profile)
     meta = {r["id"]: r for r in conn.execute("SELECT id, origin, updated_at FROM profiles")}
+    lessons_count = dict(conn.execute("SELECT profile_id, COUNT(*) FROM lessons WHERE active = 1 GROUP BY profile_id").fetchall())
     return [{"id": pid, **spec.model_dump(), "default": spec.name == default, "origin": meta[pid]["origin"],
-             "updated_at": meta[pid]["updated_at"], "documents": profiles.usage(conn, pid)} for pid, spec in found]
+             "updated_at": meta[pid]["updated_at"], "documents": profiles.usage(conn, pid),
+             "lessons": lessons_count.get(pid, 0)} for pid, spec in found]
 
 
 def _spec(body: dict) -> profiles.ProfileSpec:

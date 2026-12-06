@@ -45,6 +45,7 @@ class TestSetNew(BaseModel):
 class VariantRef(BaseModel):
     kind: Literal["profile", "draft"]
     id: int
+    lessons: bool = True  # a profile: with its lessons, as a real generation (app/lessons.py)
 
 
 class TrialNew(BaseModel):

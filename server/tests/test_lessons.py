@@ -153,3 +153,24 @@ def test_only_the_most_recent_lessons(app_client, db, clock):
     shown = lessons.for_prompt(db, pid)
     assert [x["reason"] for x in shown] == [f"r{i}" for i in range(3, lessons.MAX_SHOWN + 3)]  # oldest of them first
     assert len(shown[0]["before"]["Back"]) == lessons.LESSON_FIELD_CHARS + 1  # cut, with "…"
+
+
+# --- in the Laboratory ---------------------------------------------------------------------------
+
+
+def test_a_trial_with_and_without_the_lessons(app_client, cards):
+    doc, (first, *_) = cards
+    act(app_client, first, "reject")
+    app_client.post(f"/api/drafts/{first['id']}/lesson", json={"reason": "LAB-REASON"})
+    pid = profile_id(app_client, "one")
+    assert next(p for p in app_client.get("/api/profiles").json() if p["id"] == pid)["lessons"] == 1
+    s = app_client.post("/api/lab/sets", json={"name": "S", "mode": "random", "size": 1, "document_ids": [doc]}).json()
+    t = app_client.post("/api/lab/trials", json={"name": "Leçons", "test_set_id": s["id"], "variants": [
+        {"kind": "profile", "id": pid}, {"kind": "profile", "id": pid, "lessons": False}]}).json()
+    jobs = leased(app_client)
+    with_lessons = [j for j in jobs if "LAB-REASON" in system_of(j)]
+    assert len(jobs) == 2 and len(with_lessons) == 1  # one variant sees them, the other not
+    r = app_client.post(f"/api/lab/trials/{t['id']}/reveal")
+    assert r.status_code == 200, r.text
+    labels = [v["label"] for v in app_client.get(f"/api/lab/trials/{t['id']}").json()["variants"]]
+    assert labels == ["Profil one, avec 1 leçon(s)", "Profil one, sans ses leçons"]

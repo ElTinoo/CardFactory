@@ -2098,7 +2098,44 @@ async function profileEditor(id, draftId = null) {
     } catch (err) { toast(err.message, "error"); save.disabled = false; }
   });
   clear(main, el("a", { href: draft ? "#/lab/drafts" : "#/profiles", class: "small" }, draft ? "← Brouillons" : "← Profils"),
-    el("h1", { class: "editor-title" }, draft ? `Brouillon ${draft.label}` : id ? `Profil ${profile.name}` : "Nouveau profil"), form);
+    el("h1", { class: "editor-title" }, draft ? `Brouillon ${draft.label}` : id ? `Profil ${profile.name}` : "Nouveau profil"), form,
+    id && !draft ? await lessonsPanel(id) : null);
+}
+
+
+// The profile's lessons (app/lessons.py): what the model sees, switched on or off, deleted. Saved at once, apart from the form.
+async function lessonsPanel(profileId) {
+  const panel = el("div", { class: "panel stack", id: "lessons-panel" });
+  const fieldsText = (fields) => Object.entries(fields || {}).filter(([, v]) => v).map(([k, v]) => `${k} : ${v}`).join("\n");
+  async function draw() {
+    const data = await get(`/profiles/${profileId}/lessons`);
+    const shown = new Set(data.lessons.filter((x) => x.active).slice(0, data.max).map((x) => x.id));
+    const row = (x) => {
+      const state = !x.active ? "désactivée" : shown.has(x.id) ? "vue par le modèle" : `trop ancienne : le modèle voit les ${data.max} plus récentes`;
+      const toggle = el("input", { type: "checkbox", id: `lesson-on-${x.id}`, checked: x.active, onchange: async () => {
+        try { await patch(`/lessons/${x.id}`, { active: toggle.checked }); await draw(); } catch (e) { toast(e.message, "error"); toggle.checked = !toggle.checked; }
+      } });
+      return el("article", { class: `lesson${x.active ? "" : " off"}` },
+        el("div", { class: "row small" }, el("span", { class: `tag${x.kind === "reject" ? " warn-tag" : ""}` }, x.kind === "edit" ? "Corrigée" : "Rejetée"),
+          x.reason ? el("strong", {}, x.reason) : el("span", { class: "muted" }, "sans raison"),
+          el("span", { class: "spacer" }), el("span", { class: "muted" }, `${x.note_type} · ${new Date(x.created_at * 1000).toLocaleDateString("fr-FR")}`)),
+        el("div", { class: `lesson-cards${x.after ? " pair" : ""}` },
+          el("pre", { class: "lesson-card before" }, fieldsText(x.before)),
+          x.after ? el("pre", { class: "lesson-card after" }, fieldsText(x.after)) : null),
+        el("div", { class: "row small" }, el("label", { class: "row check", for: `lesson-on-${x.id}` }, toggle, "Montrer au modèle"),
+          el("span", { class: "muted" }, `(${state})`), el("span", { class: "spacer" }),
+          el("button", { type: "button", class: "small quiet danger", onclick: async () => {
+            if (!confirm("Supprimer cette leçon ?")) return;
+            try { await del(`/lessons/${x.id}`); await draw(); } catch (e) { toast(e.message, "error"); }
+          } }, "Supprimer")));
+    };
+    clear(panel, el("h2", {}, "Leçons"),
+      el("p", { class: "small muted" }, `Les cartes que vous avez corrigées ou rejetées en demandant au modèle d'en tenir compte. Il voit les ${data.max} plus récentes, actives, à chaque génération avec ce profil. Pour mesurer leur effet : un essai du Laboratoire avec et sans elles.`),
+      data.lessons.length ? data.lessons.map(row)
+        : el("p", { class: "small" }, "Aucune leçon pour l'instant : en relisant, cochez « Apprendre de cette correction », ou dites pourquoi une carte est rejetée."));
+  }
+  await draw();
+  return panel;
 }
 
 
@@ -2140,7 +2177,9 @@ async function labView(tab) {
 function variantSelect(id, profiles, drafts, optional) {
   return el("select", { id },
     optional ? el("option", { value: "" }, "(aucune : tester une seule variante)") : null,
-    el("optgroup", { label: "Profils" }, profiles.map((p) => el("option", { value: `profile:${p.id}`, selected: !optional && p.default }, p.name))),
+    el("optgroup", { label: "Profils" }, profiles.flatMap((p) => [
+      el("option", { value: `profile:${p.id}`, selected: !optional && p.default }, p.lessons ? `${p.name} (avec ses ${plural(p.lessons, "leçon", "leçons")})` : p.name),
+      p.lessons ? el("option", { value: `profile-bare:${p.id}` }, `${p.name}, sans ses leçons`) : null])),
     drafts.length ? el("optgroup", { label: "Brouillons" }, drafts.map((d) => el("option", { value: `draft:${d.id}` }, d.label))) : null);
 }
 
@@ -2162,7 +2201,10 @@ function trialForm(sets, profiles, drafts) {
     el("div", {}, go));
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const ref = (v) => { const [kind, id] = v.split(":"); return { kind, id: Number(id) }; };
+    const ref = (v) => {
+      const [kind, id] = v.split(":");
+      return kind === "profile-bare" ? { kind: "profile", id: Number(id), lessons: false } : { kind, id: Number(id) };
+    };
     const variants = [ref(a.value)].concat(b.value ? [ref(b.value)] : []);
     if (variants.length === 2 && a.value === b.value) return toast("Choisissez deux variantes différentes.", "error");
     go.disabled = true;

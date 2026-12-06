@@ -413,3 +413,10 @@ body.prep-parts .prep-overlay { cursor: row-resize; }
 .lesson-reason { max-width: 28em; }
 .lesson-chips { flex-wrap: wrap; gap: 6px; }
 .lesson-offer { border-left: 4px solid var(--waiting); }
+.lesson { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line); }
+.lesson.off { opacity: .6; }
+.lesson-cards.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+@media (max-width: 640px) { .lesson-cards.pair { grid-template-columns: 1fr; } }
+.lesson-card { margin: 0; white-space: pre-wrap; font-size: 13px; padding: 8px; border-radius: 8px; background: var(--surface-2, rgba(0,0,0,.04)); }
+.lesson-card.before { text-decoration: none; }
+.lesson-card.after { border-left: 3px solid var(--ok); }

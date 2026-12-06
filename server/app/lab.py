@@ -16,7 +16,7 @@ import sqlite3
 from dataclasses import asdict
 from typing import Any
 
-from app import profiles, prompts, queue
+from app import lessons, profiles, prompts, queue
 from app.anki_bridge.bridge import NoteType
 from app.config import Settings
 from app.pipeline import evaluation, generation
@@ -193,12 +193,16 @@ def delete_test_set(conn: sqlite3.Connection, set_id: int) -> None:
 
 
 def _variant(conn: sqlite3.Connection, ref: dict) -> dict:
-    """{"kind": "profile"|"draft", "id"} → a frozen variant: label and spec."""
+    """{"kind": "profile"|"draft", "id", "lessons"?} → a frozen variant: label, spec and, for a profile, its lessons
+    (unless "lessons" is false: to measure what they change)."""
     if ref.get("kind") == "profile":
         found = profiles.get(conn, int(ref.get("id") or 0))
         if found is None:
             raise LabError("profil introuvable", 404)
-        return {"kind": "profile", "id": found[0], "label": f"Profil {found[1].name}", "spec": found[1].model_dump()}
+        shown = lessons.for_prompt(conn, found[0]) if ref.get("lessons", True) else []
+        label = f"Profil {found[1].name}" + (", sans ses leçons" if not ref.get("lessons", True)
+                                             else f", avec {len(shown)} leçon(s)" if shown else "")
+        return {"kind": "profile", "id": found[0], "label": label, "spec": found[1].model_dump(), "lessons": shown}
     if ref.get("kind") == "draft":
         d = get_draft(conn, int(ref.get("id") or 0))
         return {"kind": "draft", "id": d["id"], "label": f"Brouillon {d['label']}", "spec": d["spec"]}
@@ -213,7 +217,7 @@ def _enqueue(conn, ctx: dict, stage: str, item: dict, now: int, facts: list[Fact
     spec = ProfileSpec.model_validate(ctx["spec"])
     note_types = [generation._note_type_from(n) for n in ctx["note_types"]]
     params = GenParams(**ctx["params"])
-    request = generation.build_request(stage, spec, note_types, item_input(item), params, facts)
+    request = generation.build_request(stage, spec, note_types, item_input(item), params, facts, ctx.get("lessons", []))
     job_ctx = {**{k: v for k, v in ctx.items() if k != "facts"}, "stage": stage}
     if facts is not None:
         job_ctx["facts"] = [asdict(f) for f in facts]
@@ -241,7 +245,7 @@ def start_trial(conn: sqlite3.Connection, *, name: str, test_set_id: int, varian
         v["note_types"] = [asdict(nt) for nt in resolved]
         v["prompt_version"] = spec.prompt_version or generation.PROMPT_VERSION
         contexts.append({"spec": v["spec"], "note_types": v["note_types"], "params": asdict(params),
-                         "strategy": spec.strategy, "prompt_version": v["prompt_version"]})
+                         "strategy": spec.strategy, "prompt_version": v["prompt_version"], "lessons": v.get("lessons", [])})
     rng = random.Random(seed)
     swap = {str(it["id"]): rng.random() < 0.5 for it in test_set["items"]} if len(frozen) == 2 else {}
     with queue.immediate(conn):

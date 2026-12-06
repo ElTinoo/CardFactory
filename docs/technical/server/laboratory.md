@@ -2,7 +2,7 @@
 title: Laboratory
 tags: [server, generation, eval, ui]
 sources: [server/app/lab.py, server/app/api/lab.py, server/app/db/migrations/0012_lab.sql, server/web/static/app.js, prompts/]
-updated: 2026-12-02
+updated: 2026-12-06
 ---
 
 # Laboratory
@@ -15,7 +15,7 @@ what `eval-run` / `eval-score` do from the command line ([Evaluation](evaluation
 |---|---|
 | `profile_drafts` | a full `ProfileSpec` (prompt version included) tied to a profile; `label` |
 | `test_sets`, `test_set_items` | a named selection of chunks (`random` or `manual`), their **text copied** (survives re-chunking and deleting the document; `document_id` set to NULL) |
-| `trials` | a test set and 1 or 2 **variants frozen at start** (`variants_json`: kind, id, label, spec, resolved note types, prompt version); `swap_json`: per item, whether variant 1 is shown first; `revealed` |
+| `trials` | a test set and 1 or 2 **variants frozen at start** (`variants_json`: kind, id, label, spec, resolved note types, prompt version, and for a profile its [lessons](lessons.md), frozen too); `swap_json`: per item, whether variant 1 is shown first; `revealed` |
 | `trial_outputs` | per item and variant: the validated cards, the facts (two passes), the validation drops |
 | `trial_ratings`, `trial_prefs` | per card: keep / edit / reject; per item: preference (`0`, `1`, `tie`) and a note |
 
@@ -40,7 +40,7 @@ variant), kept-or-edit per item, cards per item, ratings, preferences and ties, 
 `/api/lab/drafts` (GET, POST `{profile_id, label?}`), `/api/lab/drafts/{id}` (GET, PUT `{label, spec}`, DELETE),
 `POST /api/lab/drafts/{id}/adopt`; `/api/lab/sets` (GET, POST `{name, mode, size, document_ids}` or
 `{name, mode: manual, chunk_ids}`), `/api/lab/sets/{id}` (GET, DELETE — refused while trials use it);
-`/api/lab/trials` (GET, POST `{name, test_set_id, variants: [{kind, id}] (1–2)}`), `/api/lab/trials/{id}` (GET,
+`/api/lab/trials` (GET, POST `{name, test_set_id, variants: [{kind, id, lessons?}] (1–2)}`; a profile comes with its lessons, as in a real generation, unless `lessons: false`: the same profile with and without them measures what they change), `/api/lab/trials/{id}` (GET,
 DELETE), `PUT …/rating {item_id, variant, card, rating|null}`, `PUT …/preference {item_id, preference, note}`,
 `POST …/reveal`.
 
