@@ -310,3 +310,45 @@ def test_zone_refusals(app_client):
     app_client.post(f"/api/documents/{doc}/zones", json={"page": 1, "x0": 5000, "y0": 10, "x1": 5100, "y1": 100})
     assert lease(app_client) == []
     assert "hors de la page" in app_client.get(f"/api/documents/{doc}/reading").json()["zones"][0]["error"]
+
+
+def test_generate_before_everything_is_read_then_finish(app_client):
+    """Cards from the pages read so far; the other pages read later only add chunks, the cards made stay."""
+    from tests.test_generation_api import run_worker, single_cards
+
+    def page_blocks(n):
+        return {"blocks": [{"type": "heading", "level": 1, "text": f"Chapitre {n}"},
+                           {"type": "paragraph", "level": 0, "text": f"Texte du chapitre {n}. " * 200}]}
+
+    doc = scanned(app_client, 4)
+    url = f"/api/documents/{doc}"
+    app_client.post(f"{url}/reading", json={"pages": [1, 2]})
+    for job in lease(app_client):
+        answer(app_client, job, page_blocks(job["id"]))
+    app_client.post(f"{url}/reading/validate")
+    extract_all(app_client)
+    first_chunks = {c["id"] for c in app_client.get(f"{url}/chunks").json()}
+    assert len(first_chunks) == 2
+
+    assert app_client.post(f"{url}/generate", json={"profile_id": profile_id(app_client, "one")}).status_code == 200
+    run_worker(app_client, lambda stage: single_cards())
+    drafts = app_client.get(f"{url}/drafts").json()
+    kept = drafts[0]
+    assert app_client.patch(f"/api/drafts/{kept['id']}", json={"action": "accept"}).status_code == 200
+
+    # later: the other pages are read and validated
+    assert app_client.post(f"{url}/reading", json={}).json() == {"jobs": 2}
+    for job in lease(app_client):
+        answer(app_client, job, page_blocks(job["id"]))
+    app_client.post(f"{url}/reading/validate")
+    extract_all(app_client)
+    chunks = {c["id"] for c in app_client.get(f"{url}/chunks").json()}
+    assert first_chunks < chunks and len(chunks) == 4  # the chunks with cards are the same rows
+    changes = app_client.get(f"{url}/generation").json()["changes"]
+    assert changes == {"chunks": 2, "replaced": 0, "kept": 0}
+    r = app_client.post(f"{url}/generate-changes", json={"replace": 0})
+    assert r.status_code == 200, r.text
+    run_worker(app_client, lambda stage: single_cards())
+    after = {d["id"]: d for d in app_client.get(f"{url}/drafts").json()}
+    assert {d["id"] for d in drafts} < set(after) and after[kept["id"]]["status"] == "accepted"
+    assert len(after) == 2 * len(drafts)
