@@ -1,5 +1,7 @@
 """Lessons: the corrections and rejections the user chose to show to the model, for one profile."""
 
+import json
+
 import pytest
 
 from tests.test_generation_api import app_client, chunked_doc, profile_id, run_worker, single_cards  # noqa: F401
@@ -74,3 +76,80 @@ def test_a_lesson_outlives_its_card(app_client, cards, db):
     assert app_client.delete(f"/api/documents/{doc}").status_code == 204
     (lesson,) = lessons_of(app_client)
     assert lesson["draft_id"] is None and lesson["before"]["Front"] == "Question 0?"
+
+
+# --- in the prompt -------------------------------------------------------------------------------
+
+from tests.conftest import AUTH  # noqa: E402
+
+
+def leased(client):
+    return client.post("/api/worker/lease?max=20", json={"worker_id": "fake"}, headers=AUTH).json()["jobs"]
+
+
+def system_of(job):
+    return job["request"]["body"]["messages"][0]["content"]
+
+
+def test_the_next_generations_see_the_lessons(app_client, cards, db):
+    _, (first, second, third) = cards
+    act(app_client, first, "edit", fields={"Front": "Q0, better?"})
+    app_client.post(f"/api/drafts/{first['id']}/lesson", json={"reason": "trop longue"})
+    act(app_client, second, "reject")
+    app_client.post(f"/api/drafts/{second['id']}/lesson", json={"reason": "hors sujet"})
+    act(app_client, third, "reject")
+    off = app_client.post(f"/api/drafts/{third['id']}/lesson", json={"reason": "OFF-LESSON"}).json()
+    app_client.patch(f"/api/lessons/{off['id']}", json={"active": False})
+
+    doc = chunked_doc(app_client, sections=1, tag="N")
+    app_client.post(f"/api/documents/{doc}/generate", json={"profile_id": profile_id(app_client, "one")})
+    (job,) = leased(app_client)
+    system = system_of(job)
+    assert "Lessons from this learner's review" in system
+    assert '- Corrected (Basic): {"Front": "Question 0?", "Back": "answer"} → {"Front": "Q0, better?", "Back": "answer"}. Why: trop longue.' in system
+    assert '- Rejected (Basic): {"Front": "Question 1?", "Back": "answer"}. Why: hors sujet.' in system
+    assert "OFF-LESSON" not in system  # switched off
+    assert system.index("Corrected") < system.index("Rejected") < system.index("Answer with the JSON")  # oldest first, before the end
+    ctx = json.loads(db.execute("SELECT context_json FROM jobs WHERE id = ?", (job["id"],)).fetchone()[0])
+    assert [x["kind"] for x in ctx["lessons"]] == ["edit", "reject"]
+
+    # another profile: its own lessons only, none here
+    doc2 = chunked_doc(app_client, sections=1, tag="M")
+    app_client.post(f"/api/documents/{doc2}/generate", json={"profile_id": profile_id(app_client, "two")})
+    (facts,) = leased(app_client)
+    assert "Lessons" not in system_of(facts)
+
+
+def test_the_selection_of_facts_sees_the_rejections_only(app_client, db):
+    doc = chunked_doc(app_client, sections=1)
+    app_client.post(f"/api/documents/{doc}/generate", json={"profile_id": profile_id(app_client, "two")})
+    from tests.test_generation_api import facts_answer, run_worker, stage_of  # noqa: F401
+    run_worker(app_client, lambda stage: facts_answer() if stage == "facts" else
+               __import__("tests.gen_helpers", fromlist=["raw"]).raw({"cards": [
+                   {"fact": 1, "note_type": "Basic", "Front": "Kept?", "Back": "yes"},
+                   {"fact": 2, "note_type": "Basic", "Front": "Edited?", "Back": "yes"}]}))
+    d = {x["fields"]["Front"]: x for x in app_client.get(f"/api/documents/{doc}/review").json()["drafts"]}
+    act(app_client, d["Kept?"], "reject")
+    app_client.post(f"/api/drafts/{d['Kept?']['id']}/lesson", json={"reason": "trop évidente"})
+    act(app_client, d["Edited?"], "edit", fields={"Front": "Edited, better?"})
+    app_client.post(f"/api/drafts/{d['Edited?']['id']}/lesson", json={})
+
+    doc2 = chunked_doc(app_client, sections=1, tag="Z")
+    app_client.post(f"/api/documents/{doc2}/generate", json={"profile_id": profile_id(app_client, "two")})
+    (facts,) = leased(app_client)
+    system = system_of(facts)
+    assert "Rejected (Basic)" in system and "trop évidente" in system and "Corrected" not in system.split("Lessons")[1]
+    app_client.post(f"/api/worker/jobs/{facts['id']}/result", json=facts_answer(), headers=AUTH)
+    (cards_job,) = leased(app_client)
+    assert "Corrected (Basic)" in system_of(cards_job) and "Rejected (Basic)" in system_of(cards_job)
+
+
+def test_only_the_most_recent_lessons(app_client, db, clock):
+    from app import lessons
+    pid = profile_id(app_client, "one")
+    for i in range(lessons.MAX_SHOWN + 3):
+        db.execute("INSERT INTO lessons (profile_id, kind, note_type, before_json, reason, created_at)"
+                   " VALUES (?, 'reject', 'Basic', ?, ?, ?)", (pid, json.dumps({"Front": f"Old {i}?" , "Back": "x" * 500}), f"r{i}", i))
+    shown = lessons.for_prompt(db, pid)
+    assert [x["reason"] for x in shown] == [f"r{i}" for i in range(3, lessons.MAX_SHOWN + 3)]  # oldest of them first
+    assert len(shown[0]["before"]["Back"]) == lessons.LESSON_FIELD_CHARS + 1  # cut, with "…"

@@ -61,6 +61,10 @@ cards. `tests/test_prompts.py` checks the files reproduce the former in-code pro
 
 `PROMPT_VERSION` (currently `2026-11-28.2`) is stored in each job's context. **Bump it whenever a prompt changes.**
 
+## Lessons
+The profile's lessons ([Lessons](lessons.md)): in the job context (`lessons`), and in the system prompt by
+`lessons_rule` (rejections only for `facts`).
+
 ## Figures on cards (`app/figures.py`)
 A chunk's `[Figure] <description>` lines come from the figures the user described ([Reading pages](reading.md)).
 `chunk_figures` finds the validated page zone of each, in order (whitespace ignored); none found (a page read by the

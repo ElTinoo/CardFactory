@@ -1,7 +1,7 @@
 ---
 title: Lessons
 tags: [server, generation, review]
-sources: [server/app/lessons.py, server/app/api/review.py, server/app/review.py, server/app/db/migrations/0021_lessons.sql, server/web/static/app.js]
+sources: [prompts/lessons, server/app/pipeline/generation.py, server/app/lessons.py, server/app/api/review.py, server/app/review.py, server/app/db/migrations/0021_lessons.sql, server/web/static/app.js]
 updated: 2026-12-06
 ---
 
@@ -25,6 +25,25 @@ outlives its card and its document.
 - `follow_draft`, called by `review.apply` after every decision: a card that has a lesson keeps it in step (edited
   again: the new "after"; rejected after an edit: a rejection, same reason), or loses it when it is no longer edited nor
   rejected (kept as is, back to review). Bulk actions go through `apply` too.
+
+## In the prompt
+- `_base_context` puts `lessons.for_prompt(conn, profile_id)` in the job context: the profile's active lessons, the
+  `MAX_SHOWN` (10) most recent, **oldest first**, each field cut at 300 characters. They stay there, for the record, and a
+  lesson made meanwhile does not change a generation already queued.
+- `lessons_rule(stage, shown)` (generation.py), in the system prompt after the profile's instructions and examples, before
+  the closing line (the fixed part, for the prompt cache): the latest `prompts/lessons/<version>.md`, its lines about
+  the kinds not shown left out, then one line per lesson:
+  `- Corrected (Basic): {"Front": …} → {"Front": …}. Why: trop longue.` or `- Rejected (Basic): {…}. Why: hors sujet.`
+- The **selection of facts** (`facts` stage) sees the rejections only: the corrections are about how a card is written.
+- A profile without active lessons: the request does not change.
+- `run_direct(..., lessons_shown)` for trials.
+
+Tried on a passage of 6 facts with 3 lessons (a question shortened to "Marshal stack: purpose?", an acronym card and a
+unit card rejected). Without them: 16–17 cards, questions of 48–50 characters. With a first wording ("follow them for
+every card"): 9–11 cards of 28–36 characters, but some too short to make sense alone ("Platform?"). With the final
+wording ("go no further than the learner did; every other rule still holds"): 10 and 16 cards of 22–33 characters, in
+the learner's form ("Ball call: content? (3)"). No acronym card nor unit card with the lessons, but none either in the
+two runs without them: this trial does not test the rejections.
 
 ## API
 | Method | Path | Does |

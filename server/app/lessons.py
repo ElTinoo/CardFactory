@@ -93,6 +93,20 @@ def for_profile(conn: sqlite3.Connection, profile_id: int, active_only: bool = F
     return [to_dict(r) for r in conn.execute(sql, params)]
 
 
+LESSON_FIELD_CHARS = 300  # each field, in the prompt
+
+
+def for_prompt(conn: sqlite3.Connection, profile_id: int) -> list[dict[str, Any]]:
+    """The profile's active lessons the model sees: the most recent MAX_SHOWN, oldest first (the last ones weigh most)."""
+    def cut(fields: dict[str, str] | None) -> dict[str, str] | None:
+        if fields is None:
+            return None
+        return {k: (v if len(v) <= LESSON_FIELD_CHARS else v[:LESSON_FIELD_CHARS] + "…") for k, v in fields.items() if v.strip()}
+    shown = for_profile(conn, profile_id, active_only=True, limit=MAX_SHOWN)
+    return [{"id": x["id"], "kind": x["kind"], "note_type": x["note_type"], "before": cut(x["before"]), "after": cut(x["after"]),
+             "reason": x["reason"]} for x in reversed(shown)]
+
+
 def update(conn: sqlite3.Connection, lesson_id: int, *, active: bool | None = None, reason: str | None = None) -> dict:
     if conn.execute("SELECT 1 FROM lessons WHERE id = ?", (lesson_id,)).fetchone() is None:
         raise LessonError("leçon introuvable", 404)

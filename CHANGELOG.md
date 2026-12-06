@@ -21,7 +21,8 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
   of the document's described figures to any card. In Anki, the image is under the answer, sent by the media sync or
   in the `.apkg` file.
 - **Lessons**: when you edit or reject a card, you can make it a lesson for its profile ("Apprendre de cette
-  correction", or why it was rejected, in one tap). Nothing is learned without your choice.
+  correction", or why it was rejected, in one tap). Nothing is learned without your choice. The next generations with
+  that profile see its 10 most recent lessons.
 - The home page shows the version, and the commit the image was built from.
 - The Worker indicator follows the work: "chargement du modèle", then "au travail", with the page or document and for how
   long; it no longer looks absent during a long job (the worker signals every 5 s while it waits for the engine).

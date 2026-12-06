@@ -18,6 +18,7 @@ import json
 import os
 import re
 import sqlite3
+import string
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
@@ -26,7 +27,7 @@ from typing import Any
 
 from pathlib import Path
 
-from app import documents, highlights, profiles, prompts, queue
+from app import documents, highlights, lessons, profiles, prompts, queue
 from app.anki_bridge.bridge import NoteType
 from app.config import Settings
 from app.llm import ollama
@@ -262,7 +263,31 @@ def _profile_extras(spec: ProfileSpec, note_types: list[NoteType], ps: prompts.P
     return "\n\n".join(parts)
 
 
-def system_prompt(stage: str, spec: ProfileSpec, note_types: list[NoteType], version: str | None = None) -> str:
+def lessons_rule(stage: str, shown: list[dict]) -> str:
+    """The profile's lessons (app/lessons.py), from the latest prompts/lessons/<version>.md. For the selection of facts,
+    only the rejections: the corrections are about how a card is written."""
+    if stage == "facts":
+        shown = [x for x in shown if x["kind"] == "reject"]
+    files = sorted((PROMPTS_DIR / "lessons").glob("*.md"), key=lambda p: p.stem)
+    if not shown or not files:
+        return ""
+    def card(fields: dict[str, str]) -> str:
+        return json.dumps(fields, ensure_ascii=False)
+    lines = []
+    for x in shown:
+        why = f" Why: {x['reason']}." if x["reason"] else ""
+        if x["kind"] == "edit":
+            lines.append(f"- Corrected ({x['note_type']}): {card(x['before'])} → {card(x['after'])}.{why}")
+        else:
+            lines.append(f"- Rejected ({x['note_type']}): {card(x['before'])}.{why}")
+    kinds = {x["kind"] for x in shown}
+    rule = [line for line in files[-1].read_text(encoding="utf-8").strip().splitlines()  # explain only the kinds shown
+            if not (line.startswith('- "Corrected"') and "edit" not in kinds or line.startswith('- "Rejected"') and "reject" not in kinds)]
+    return string.Template("\n".join(rule)).safe_substitute(lessons="\n".join(lines))
+
+
+def system_prompt(stage: str, spec: ProfileSpec, note_types: list[NoteType], version: str | None = None,
+                  lessons_shown: list[dict] = ()) -> str:
     """The stage's task, the common rules, the profile's extras, the closing line (prompts/<version>/)."""
     ps = prompt_set(version)
     values = {"min_importance": spec.min_importance, "max_cards": spec.max_cards_per_chunk}
@@ -272,7 +297,7 @@ def system_prompt(stage: str, spec: ProfileSpec, note_types: list[NoteType], ver
         task = ps.render("task-cards" if stage == "cards" else "task-single", **values,
                          card_form=ps.render("card-form"), card_types=_type_rules(note_types, ps))
     common = ps.render("common", goal=spec.goal.strip(), language_rule=ps.render(f"language-{spec.language}"))
-    sections = [task, common, _profile_extras(spec, note_types, ps), ps.render("closing")]
+    sections = [task, common, _profile_extras(spec, note_types, ps), lessons_rule(stage, list(lessons_shown)), ps.render("closing")]
     return "\n\n".join(s for s in sections if s)
 
 
@@ -326,10 +351,11 @@ def build_request(
     chunk: ChunkInput,
     params: GenParams,
     facts: list[Fact] | None = None,
+    lessons_shown: list[dict] = (),
 ) -> LLMRequest:
     think = stage in ("single", "facts")
     max_output = params.think_max_tokens if think else params.max_tokens
-    system = system_prompt(stage, spec, note_types, spec.prompt_version)
+    system = system_prompt(stage, spec, note_types, spec.prompt_version, lessons_shown)
     if stage == "facts":
         chunk = replace(chunk, figures=())  # the facts are chosen first; the cards then say which figure they show
     user = user_prompt(chunk, facts if stage == "cards" else None)
@@ -588,7 +614,7 @@ def _enqueue_stage(conn, ctx: dict, stage: str, chunk: ChunkInput, now: int, fac
     spec = ProfileSpec.model_validate(ctx["profile"])
     note_types = [_note_type_from(n) for n in ctx["note_types"]]
     params = GenParams(**ctx["params"])
-    request = build_request(stage, spec, note_types, chunk, params, facts)
+    request = build_request(stage, spec, note_types, chunk, params, facts, ctx.get("lessons", []))
     job_ctx = {**{k: v for k, v in ctx.items() if k not in ("facts", "figures")}, "stage": stage, "chunk_id": chunk.id}
     if facts is not None:
         job_ctx["facts"] = [asdict(f) for f in facts]
@@ -616,6 +642,7 @@ def _base_context(conn, doc: sqlite3.Row, profile_id: int, spec: ProfileSpec,
         ],
         "params": asdict(params),
         "document": {"id": doc["id"], "title": doc["title"] or doc["filename"]},
+        "lessons": lessons.for_prompt(conn, profile_id),  # shown to the model, kept here for the record
     }
 
 
@@ -934,12 +961,13 @@ def run_direct(
     call: Callable[[LLMRequest], Any],
     params: GenParams,
     max_attempts: int = 3,
+    lessons_shown: list[dict] = (),
 ) -> DirectResult:
     """Same requests and validation as the queue, calling the engine directly."""
     calls: list[dict] = []
 
     def ask(stage, facts=None):
-        request = build_request(stage, spec, note_types, chunk, params, facts)
+        request = build_request(stage, spec, note_types, chunk, params, facts, lessons_shown)
         last_error = None
         for _ in range(max_attempts):
             started = time.monotonic()
