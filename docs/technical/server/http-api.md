@@ -47,7 +47,7 @@ Error bodies are `{"detail": "…"}`; many messages are in French because the UI
 | GET | `/api/documents/{id}/layout` | the preparation: `{rules, pages: [{page, width, height, excluded, needs_ocr, chunks, lines: [{x0, y0, x1, y1, text, decision, heading}]}], locked, status}` |
 | GET | `/api/documents/{id}/placement` | where each card comes from on the pages ([Cards on the page](placement.md)) |
 | PUT | `/api/documents/{id}/preparation` | `{pages: {"3": "exclude"|"include"}, zones: [{page, mode: exclude|keep|restore, x0, y0, x1, y1}], cuts: [{page, y, cut, name}]}` (PDF points; cuts: [Extraction](extraction.md#parts)) → saved, document re-chunked; 409 while extracting or generating, or once purged; 422 invalid rules |
-| GET | `/api/documents/{id}/pages/{n}/image?w=` | the page as PNG (width 480, 960 or 1440), rendered in a child process and cached; 410 once the PDF is purged |
+| GET | `/api/documents/{id}/pages/{n}/image?w=&f=` | the page as PNG, or JPEG with `f=jpg` (the page viewer) (width 480, 960, 1440 or 2400), rendered in a child process and cached; 410 once the PDF is purged |
 | GET | `/api/documents/{id}/reading` | `{pages: {"3": {job: waiting/running/failed/null, error, text, validated, edited, prompt_version}}, zones: [{id, page, x0, y0, x1, y1, + same fields}], occlusions: [{id, page, x0, y0, x1, y1, title, masks, hide_all, validated, anki_state, media_synced, exported_at, job, error}], active, to_validate, status}` ([Reading pages](reading.md)) |
 | POST | `/api/documents/{id}/reading` | `{pages?: [n]}` (none: every page without text) → `{jobs}`; 409 once the generation started |
 | DELETE | `/api/documents/{id}/reading` | drops the readings not finished |

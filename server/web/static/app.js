@@ -1,6 +1,7 @@
 import { api, del, download, get, offline, patch, post, put, upload } from "./api.js";
 import { cardPop } from "./cardpop.js";
 import { maskEditor } from "./masks.js";
+import { pageViewer } from "./viewer.js";
 import { ago, cardForm, cardView, clear, clozeNodes, el, figureImage, isCloze, toast } from "./ui.js";
 
 // CardFactory PWA. Card text comes from an LLM: it is only ever inserted as text (el() / text nodes).
@@ -1044,7 +1045,8 @@ async function documentSection(c) {
     const hasText = read?.validated && read.text != null;
     clear(pageNodes.get(n),
       el("div", { class: "row prep-head" }, el("strong", {}, `Page ${n}`),
-        el("span", { class: "tag" }, on.ids.size ? plural(on.ids.size, "carte", "cartes") : "aucune carte")),
+        el("span", { class: "tag" }, on.ids.size ? plural(on.ids.size, "carte", "cartes") : "aucune carte"),
+        el("span", { class: "spacer" }), enlarge(c, data.pages, n)),
       el("div", { class: hasText ? "prep-read" : "" }, el("div", { class: "prep-sheet" }, img, overlay),
         hasText ? textWithCards(read.text, on.ranges) : null));
   }
@@ -1207,7 +1209,7 @@ async function prepareSection(c) {
         read?.job ? el("span", { class: `tag${read.job === "failed" ? " warn-tag" : ""}`, title: read.error }, READ_JOB[read.job]) : null,
         state.reason ? el("span", { class: `tag${state.out && !state.unread ? " warn-tag" : ""}` }, state.reason) : null,
         p.chunks.length ? el("span", { class: "small muted" }, `morceau${p.chunks.length > 1 ? "x" : ""} ${p.chunks.map((k) => k + 1).join(", ")}`) : null,
-        el("span", { class: "spacer" }), readButton(n, read, rule), toggle),
+        el("span", { class: "spacer" }), enlarge(c, data.pages, n), readButton(n, read, rule), toggle),
       read?.error ? el("p", { class: "small warn" }, `La lecture a échoué : ${read.error}`) : null,
       el("div", { class: hasText ? "prep-read" : "" },
         el("div", { class: `prep-sheet${state.out && !hasText && !state.unread ? " out" : ""}` }, img, overlay),
@@ -2156,6 +2158,12 @@ async function profileEditor(id, draftId = null) {
     id && !draft ? await lessonsPanel(id) : null);
 }
 
+
+// "Agrandir": the page full screen, then the others from there (viewer.js).
+function enlarge(c, pages, n) {
+  return el("button", { type: "button", class: "small quiet", "aria-label": `Agrandir la page ${n}`, onclick: () =>
+    pageViewer({ docId: c.id, pages: pages.map((p) => p.page), start: n, title: c.title }) }, "Agrandir");
+}
 
 // "Préparer le texte": opens the preparation, or, already there, goes back to its top (what is left to read, the tools) (the same hash routes nothing).
 function toPreparation(id) {

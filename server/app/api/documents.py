@@ -9,7 +9,7 @@ import sys
 import secrets
 import sqlite3
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
@@ -112,7 +112,7 @@ class PrepBody(BaseModel):
     cuts: list[Cut] = Field(default=[], max_length=pdf.MAX_CUTS)
 
 
-RENDER_WIDTHS = (480, 960, 1440)
+RENDER_WIDTHS = (480, 960, 1440, 2400)  # 2400: the page viewer, zoomed in
 
 
 class DocumentPatch(BaseModel):
@@ -402,8 +402,10 @@ def set_preparation(doc_id: int, body: PrepBody, request: Request, conn: Conn) -
 
 
 @protected.get("/documents/{doc_id}/pages/{page}/image", tags=["documents"])
-def page_image(doc_id: int, page: int, conn: Conn, settings: AppSettings, w: int = 960):
-    """A page rendered to PNG in a child process (untrusted PDF), cached on disk."""
+def page_image(doc_id: int, page: int, conn: Conn, settings: AppSettings, w: int = 960,
+               f: Literal["png", "jpg"] = "png"):
+    """A page rendered to PNG in a child process (untrusted PDF), cached on disk. `f=jpg`: lighter, for the page viewer
+    (a scanned page is a photo)."""
     row = _get_or_404(conn, doc_id)
     if row["purged_at"] or not file_path(settings, row["sha256"]).exists():
         raise HTTPException(410, "le PDF d'origine n'est plus disponible")
@@ -411,10 +413,11 @@ def page_image(doc_id: int, page: int, conn: Conn, settings: AppSettings, w: int
         raise HTTPException(404, "page inconnue")
     width = min(RENDER_WIDTHS, key=lambda x: abs(x - w))
     try:
-        out = render_page(settings, row["sha256"], page, width)
+        out = render_page(settings, row["sha256"], page, width, fmt=f)
     except RenderError as exc:
         raise HTTPException(500, str(exc)) from None
-    return FileResponse(out, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
+    return FileResponse(out, media_type="image/png" if f == "png" else "image/jpeg",
+                        headers={"Cache-Control": "private, max-age=86400"})
 
 
 # --- pages read by the vision model (app/reading.py) ---------------------------------------------

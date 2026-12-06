@@ -598,6 +598,26 @@ def test_a_scanned_pdf(page, live, tmp_path):
     expect(page.locator("#prep-title")).not_to_be_in_viewport()
     page.locator("button:has-text('Préparer le texte')").first.click()
     expect(page.locator("#prep-title")).to_be_in_viewport()
+
+    # the page viewer: a page full screen, the next ones with the arrows, three sizes
+    page.click("button[aria-label='Agrandir la page 2']")
+    viewer = page.locator("dialog.viewer")
+    expect(viewer).to_be_visible()
+    expect(viewer.locator(".viewer-at")).to_have_text("Page 2 · 2 / 12")
+    img = viewer.locator("img.viewer-page")
+    page.wait_for_function("() => document.querySelector('dialog.viewer img').naturalWidth > 0")
+    assert img.evaluate("i => i.naturalWidth") == 1440
+    page.keyboard.press("ArrowRight")
+    expect(viewer.locator(".viewer-at")).to_have_text("Page 3 · 3 / 12")
+    viewer.locator("button:has-text('Zoom ×2')").click()
+    page.wait_for_function("() => document.querySelector('dialog.viewer img').naturalWidth === 2400")
+    assert viewer.locator(".viewer-stage").evaluate("e => e.scrollWidth > e.clientWidth")
+    if shots := os.environ.get("UI_SHOTS"):
+        viewer.locator("button:has-text('Largeur')").click()
+        page.wait_for_timeout(500)
+        page.screenshot(path=f"{shots}/viewer.png")
+    page.keyboard.press("Escape")
+    expect(page.locator("dialog.viewer")).to_have_count(0)
     expect(page.locator(".tag", has_text="à lire par le modèle")).to_have_count(12)
     if shots := os.environ.get("UI_SHOTS"):
         page.screenshot(path=f"{shots}/scanned.png")

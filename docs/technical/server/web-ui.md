@@ -17,6 +17,7 @@ Plain HTML, CSS and ES modules in `server/web/`, **no framework and no build ste
 | `static/api.js` | JSON client: `api(method, path, body)`, `get`, `post`, `patch`, `del`, `upload(file, onProgress)` (XHR, for progress) |
 | `static/masks.js` | `maskEditor`: the masks over a figure ([Figures with hidden labels](occlusion.md)) |
 | `static/cardpop.js` | `cardPop`: the cards behind a passage ([Cards on the page](placement.md)) |
+| `static/viewer.js` | `pageViewer`: a page full screen ("Agrandir" on each page of the preparation and of the Document view), the others with ‹ › or the arrow keys, sizes "Page entière", "Largeur" (1440 px JPEG), "Zoom ×2" (2400 px; + and −); a modal `<dialog>`, Escape closes |
 | `static/ui.js` | DOM helpers: `el(tag, attrs, ...children)`, `clear`, `cardView(draft)` (with `figureImage` under the answer when the card has a figure; `figureControls` in `app.js`: "Ajouter / Changer / Retirer le schéma", a picker of the document's described figures, those of the card's pages first, in the review and the cards of the document view; a thumbnail on the mini cards), `clozeNodes`, `badge`, `STATUS_LABELS`, `ago`, `toast` |
 | `static/app.js` | router, status pills and views |
 | `static/fonts/` | Inter and Space Grotesk (woff2, Latin subset) and their OFL licenses |
