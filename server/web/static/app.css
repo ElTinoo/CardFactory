@@ -423,5 +423,6 @@ body.prep-parts .prep-overlay { cursor: row-resize; }
 .pill-bar { width: 48px; height: 4px; }
 .queue-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .queue-item { display: flex; flex-direction: column; gap: 3px; }
-.queue-item p { margin: 0; }
+.queue-item .row { gap: 8px; }
+.queue-item button.small { padding: 2px 10px; }
 .queue-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

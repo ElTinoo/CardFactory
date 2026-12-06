@@ -25,7 +25,7 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
   that profile see its 10 most recent lessons. The profile editor lists them (switch off, delete), and the Laboratory
   compares a profile with and without them.
 - The worker's pill shows a bar and the time left; its panel lists the queue (each document or trial, in the worker's
-  order, with its progress and time left). A document is now generated as a block, both passes, before the next one.
+  order, with its progress and time left, and a button to stop it). A document is now generated as a block, both passes, before the next one.
 - The home page shows the version, and the commit the image was built from.
 - The Worker indicator follows the work: "chargement du modèle", then "au travail", with the page or document and for how
   long; it no longer looks absent during a long job (the worker signals every 5 s while it waits for the engine).

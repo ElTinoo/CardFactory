@@ -181,6 +181,15 @@ def _activity(conn: sqlite3.Connection, act: dict | None, now: int) -> dict | No
             "seconds": now - act["started"]}
 
 
+@protected.post("/queue/{batch}/stop", tags=["review"])
+def stop_batch(batch: int, conn: Conn, clock: Now) -> dict:
+    """Stop a launch of the queue (`progress.stop`)."""
+    stopped = progress.stop(conn, batch, clock())
+    if not stopped:
+        raise HTTPException(404, "rien à arrêter : ce travail est déjà fini")
+    return {"stopped": stopped}
+
+
 @protected.get("/overview", tags=["review"])
 def overview(request: Request, conn: Conn, clock: Now) -> dict:
     from app.main import APP_VERSION  # not at import time: app.main imports the routers

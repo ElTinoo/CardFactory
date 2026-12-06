@@ -104,7 +104,19 @@ function queueSection(q) {
       el("div", { class: "row small" }, el("span", { class: "queue-label" }, batchLabel(b)), el("span", { class: "spacer" }),
         el("span", { class: "muted nowrap" }, b.running || i === 0 ? batchLeft(b) : `en attente · ${batchLeft(b)}`)),
       el("progress", { max: b.total || 1, value: b.done + b.failed, "aria-label": `${batchLabel(b)} : ${b.done + b.failed} sur ${b.total}` }),
-      el("p", { class: "tiny muted" }, `${b.done + b.failed} / ${b.total} tâches${b.failed ? `, dont ${b.failed} en échec` : ""}`)))));
+      el("div", { class: "row" }, el("span", { class: "tiny muted" }, `${b.done + b.failed} / ${b.total} tâches${b.failed ? `, dont ${b.failed} en échec` : ""}`),
+        el("span", { class: "spacer" }),
+        el("button", { type: "button", class: "small quiet danger", "aria-label": `Arrêter : ${batchLabel(b)}`, onclick: async (e) => {
+          e.stopPropagation();
+          const what = b.what === "reading" ? "Les pages non lues redeviendront « à lire »."
+            : b.what === "cards" ? "Les morceaux non générés passeront en échec : « Relancer les morceaux en échec » reprendra."
+            : "Ce qui n'est pas fait ne le sera pas.";
+          if (!confirm(`Arrêter « ${batchLabel(b)} » ? ${what} La tâche en cours sur le worker va jusqu'au bout, sans être gardée.`)) return;
+          try { const r = await post(`/queue/${b.batch}/stop`); toast(`${plural(r.stopped, "tâche arrêtée", "tâches arrêtées")}.`); }
+          catch (err) { toast(err.message, "error"); }
+          refreshStatus();
+          route();
+        } }, "Arrêter"))))));
 }
 
 function workerState(o) {

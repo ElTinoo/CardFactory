@@ -7,6 +7,9 @@ import json
 import sqlite3
 import statistics
 
+from app import queue as jobs_queue
+from app.pipeline import generation
+
 SAMPLES = 20  # recent jobs measured per kind of work
 MIN_SAMPLES = 3  # below this, no estimate
 
@@ -90,3 +93,25 @@ def _what(job: sqlite3.Row, ctx: dict) -> tuple[str, int | None, int | None]:
     if job["kind"] == "generate" and job["doc"] is not None:
         return "cards", job["doc"], None
     return "other", job["doc"], None
+
+
+STOPPED = "arrêté à votre demande"
+
+
+def stop(conn: sqlite3.Connection, batch: int, now: int) -> int:
+    """Stop a launch: the jobs not done yet leave the queue. Readings are dropped (their pages are to read again, as a
+    cancelled reading); generation and trial jobs fail, so "Relancer les morceaux en échec" resumes a document. A job the
+    worker is on still runs to its end on the worker, its answer is then ignored. Returns the jobs stopped."""
+    with jobs_queue.immediate(conn):
+        docs = {r[0] for r in conn.execute(
+            "SELECT DISTINCT c.document_id FROM jobs j JOIN chunks c ON c.id = j.chunk_id"
+            " WHERE j.batch = ? AND j.status IN ('pending', 'leased')", (batch,))}
+        dropped = conn.execute(
+            "DELETE FROM jobs WHERE batch = ? AND kind = 'ocr' AND status IN ('pending', 'leased')", (batch,)).rowcount
+        failed = conn.execute(
+            "UPDATE jobs SET status = 'failed', lease_until = NULL, error = ?, finished_at = ?"
+            " WHERE batch = ? AND kind != 'ocr' AND status IN ('pending', 'leased')", (STOPPED, now, batch)).rowcount
+        for doc_id in docs:
+            generation.refresh_document_status(conn, doc_id)
+    return dropped + failed
+

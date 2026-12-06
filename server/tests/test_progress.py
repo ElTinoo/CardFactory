@@ -64,3 +64,32 @@ def test_the_running_job_counts_what_it_has_left(app_client, clock, monkeypatch)
     clock.advance(40)
     q = queue_of(app_client)["batches"][0]
     assert q["running"] and q["remaining_seconds"] == left * 100 - 40
+
+
+def test_stop_a_generation_then_resume_it(app_client):
+    doc = chunked_doc(app_client, sections=8)
+    app_client.post(f"/api/documents/{doc}/generate", json={"profile_id": profile_id(app_client, "two")})
+    running = lease_one(app_client)
+    batch = queue_of(app_client)["batches"][0]["batch"]
+    r = app_client.post(f"/api/queue/{batch}/stop")
+    assert r.status_code == 200 and r.json()["stopped"] >= 2
+    assert queue_of(app_client)["batches"] == []
+    gen = app_client.get(f"/api/documents/{doc}/generation").json()
+    assert gen["status"] == "in_review" and gen["jobs_failed"] == r.json()["stopped"]
+    # the answer of the job the worker was on is not kept
+    assert app_client.post(f"/api/worker/jobs/{running['id']}/result", json=ANSWERS["facts"], headers=AUTH).json()["status"] == "failed"
+    assert app_client.post(f"/api/queue/{batch}/stop").status_code == 404
+    assert app_client.post(f"/api/documents/{doc}/retry-failed").json()["jobs"] == r.json()["stopped"]  # resumed
+
+
+def test_stop_a_reading(app_client):
+    from tests.test_reading import scanned
+
+    doc = scanned(app_client, 3)
+    app_client.post(f"/api/documents/{doc}/reading", json={})
+    lease_one(app_client)
+    b = queue_of(app_client)["batches"][0]
+    assert b["what"] == "reading" and b["total"] == 3 and b["running"]
+    assert app_client.post(f"/api/queue/{b['batch']}/stop").json() == {"stopped": 3}
+    pages = app_client.get(f"/api/documents/{doc}/reading").json()["pages"]
+    assert all(p["job"] is None for p in pages.values())  # to read again
