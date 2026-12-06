@@ -393,3 +393,8 @@ body.prep-parts .prep-overlay { cursor: row-resize; }
 .part-name { min-width: 0; flex: 1 1 220px; overflow-wrap: anywhere; }
 .part-row .grow { flex: 1 1 100%; }
 .review-part { font-size: 14px; }
+
+#reading-panel { flex-wrap: wrap; }
+#reading-panel .reading-note { flex-basis: 100%; margin: 0; }
+#reading-panel input[type="number"] { width: 5.5em; }
+.app-version { margin-top: 2rem; text-align: center; }

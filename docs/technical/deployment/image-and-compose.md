@@ -2,7 +2,7 @@
 title: Image and Compose
 tags: [deployment, docker]
 sources: [server/Dockerfile, .dockerignore, deploy/lock.sh, deploy/check_lock.py, deploy/requirements.lock, docker-compose.yml, deploy/compose.proxy.example.yml, deploy/compose.podman.example.yml, deploy/backup.sh, deploy/systemd/]
-updated: 2026-12-02
+updated: 2026-12-06
 ---
 
 # Image and Compose
@@ -20,7 +20,8 @@ Build context: the repository root (`.dockerignore` keeps out `.git`, venvs, dat
 - Labels `org.opencontainers.image.{title,version,revision,licenses}`; env `ANKI_VERSION`, `PYMUPDF_VERSION`,
   `CARDFACTORY_VERSION` (inventory tools read them from the image), `PYTHONPATH=/app/server`, `HOME=/tmp`,
   `PROFILES_DIR=/app/profiles`.
-- Copies `server/app`, `server/web`, `profiles`; `compileall` (the root filesystem is read-only at run time).
+- Copies `server/app`, `server/web`, `profiles`; `compileall` (the root filesystem is read-only at run time); then
+  `CARDFACTORY_REVISION=${GIT_REVISION}`, last so that a new commit does not rebuild the layers above (shown on the home page).
 - `USER 10001:10001` (Compose overrides it with `APP_UID:APP_GID`), `WORKDIR /app/server`, `CMD uvicorn
   app.main:create_app --factory --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips '*'`.
 

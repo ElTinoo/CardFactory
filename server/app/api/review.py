@@ -1,6 +1,7 @@
 """Review API and the status overview (session required)."""
 
 import json
+import os
 import sqlite3
 from typing import Annotated, Literal
 
@@ -93,6 +94,7 @@ def document_review(doc_id: int, conn: Conn, status: str | None = None, part: in
 
 @protected.get("/overview", tags=["review"])
 def overview(request: Request, conn: Conn, clock: Now) -> dict:
+    from app.main import APP_VERSION  # not at import time: app.main imports the routers
     now = clock()
     worker = conn.execute(
         "SELECT worker_id, last_seen, gpu_free, gpu_vendor, gpu_card, gpu_reason, version, models_json"
@@ -105,6 +107,8 @@ def overview(request: Request, conn: Conn, clock: Now) -> dict:
     to_review = conn.execute("SELECT COUNT(*) FROM card_drafts WHERE status = 'to_review'").fetchone()[0]
     return {
         "now": now,
+        "version": APP_VERSION,
+        "revision": os.environ.get("CARDFACTORY_REVISION") or None,  # the commit the image was built from
         "worker": None if worker is None else {
             "id": worker["worker_id"],
             "last_seen": worker["last_seen"],

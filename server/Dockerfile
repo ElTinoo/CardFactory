@@ -40,6 +40,8 @@ COPY profiles /app/profiles
 COPY prompts /app/prompts
 # The root filesystem is read-only at run time: compile now.
 RUN python -m compileall -q /app/server/app /usr/local/lib/python3.13
+# Last, so that a new commit does not rebuild the layers above.
+ENV CARDFACTORY_REVISION=${GIT_REVISION}
 
 WORKDIR /app/server
 USER 10001:10001

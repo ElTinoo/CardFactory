@@ -123,6 +123,13 @@ def test_overview(app_client, reviewed_doc, clock):
     assert o["cards_to_review"] == len(reviewed_doc[1])
     assert o["documents"] == {"in_review": 1}
     assert o["anki"]["configured"] is False
+    from app.main import APP_VERSION
+    assert o["version"] == APP_VERSION
+
+
+def test_overview_names_the_revision(app_client, monkeypatch):
+    monkeypatch.setenv("CARDFACTORY_REVISION", "abc1234")
+    assert app_client.get("/api/overview").json()["revision"] == "abc1234"
 
 
 def test_failed_generation_is_not_validated(app_client):

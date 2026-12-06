@@ -573,6 +573,36 @@ def test_laboratory(page, live, tmp_path):
     assert page.errors == []
 
 
+def test_a_scanned_pdf(page, live, tmp_path):
+    import pymupdf
+
+    from tests.test_reading import image
+
+    login(page)
+    expect(page.locator(".app-version")).to_contain_text("CardFactory 0.")
+    doc = pymupdf.open()
+    for i in range(12):
+        p = doc.new_page(width=595, height=842)
+        p.insert_image(p.rect, stream=image(f"scan {i}"))
+    doc.save(tmp_path / "scan.pdf")
+    page.set_input_files("#file-input", str(tmp_path / "scan.pdf"))
+    page.wait_for_selector(".prep-page", timeout=30000)
+    expect(page.locator(".doc-side .eyebrow")).to_have_text("Texte à lire")  # not "ready": there is no text yet
+    expect(page.locator("#reading-panel")).to_contain_text("Ce document est scanné")
+    expect(page.locator(".prep-sheet.out")).to_have_count(0)  # to read, not excluded
+    expect(page.locator(".tag", has_text="à lire par le modèle")).to_have_count(12)
+    if shots := os.environ.get("UI_SHOTS"):
+        page.screenshot(path=f"{shots}/scanned.png")
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.screenshot(path=f"{shots}/scanned-phone.png")
+        page.set_viewport_size({"width": 1280, "height": 720})
+    page.fill("#read-from", "2")
+    page.fill("#read-to", "4")
+    page.click("#reading-panel button:text-is('Lire')")
+    expect(page.locator(".tag", has_text="lecture en attente")).to_have_count(3)
+    expect(page.locator("#reading-panel")).to_contain_text("9 pages sans texte à lire")
+
+
 def test_read_scanned_pages(page, live, tmp_path):
     from tests.test_reading import BLOCKS, image
 

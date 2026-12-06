@@ -166,7 +166,8 @@ const STAGE = {
 };
 const ankiSync = () => !overviewCache || overviewCache.anki.configured;
 // `toExport`: kept cards new or changed since the last .apkg file (0 = all exported).
-function stageOf(status, toSend, toExport, kept) {
+function stageOf(status, toSend, toExport, kept, doc) {
+  if (status === "chunked" && doc && !doc.chunk_count && doc.ocr_pages) return { label: "Texte à lire", band: "", step: 1 };
   if (status === "validated" && !kept) return { label: "Relu", band: "stage-anki", step: 4 };
   if (status === "validated" && toSend && !toExport) return { label: "Exporté", band: "stage-anki", step: 5 };
   if (status === "validated" && !ankiSync()) return { ...STAGE.validated, label: "Relu, à télécharger" };
@@ -193,12 +194,15 @@ async function documentsView() {
     ? el("div", { class: "doc-grid" }, docs.map((d) => docCard(d, progress[d.id])))
     : el("div", { class: "empty" }, el("p", {}, "Aucun document pour l'instant."),
         el("p", { class: "small" }, "Déposez un PDF ou des photos avec le bouton ci-dessus, ou faites-les glisser sur la page. Plusieurs photos déposées ensemble forment un seul document, dans l'ordre de leurs noms."));
-  clear(main, head, uploadStatus, grid);
+  const o = overviewCache;
+  const version = o?.version ? el("p", { class: "small muted app-version" },
+    `CardFactory ${o.version}${o.revision ? ` · révision ${o.revision}` : ""}`) : null;
+  clear(main, head, uploadStatus, grid, version);
   if (docs.some((d) => ["uploaded", "extracting", "generating"].includes(d.status))) poll(documentsView);
 }
 
 function docCard(d, gen) {
-  const stage = stageOf(d.status, d.drafts_to_send, d.drafts_to_export, d.drafts_kept);
+  const stage = stageOf(d.status, d.drafts_to_send, d.drafts_to_export, d.drafts_kept, d);
   const meta = [d.pages ? plural(d.pages, "page", "pages") : null, d.chunk_count ? plural(d.chunk_count, "morceau", "morceaux") : null]
     .filter(Boolean).join(" · ");
   let big = null, action = null, bar = null;
@@ -361,7 +365,7 @@ async function documentView(id, section) {
 }
 
 function docFiche(c) {
-  const stage = stageOf(c.status, c.toSend, c.toExport, c.kept);
+  const stage = stageOf(c.status, c.toSend, c.toExport, c.kept, c.doc);
   const g = c.gen;
   const steps = [
     "Déposé",
@@ -1005,7 +1009,7 @@ async function prepareSection(c) {
     if (read?.text != null) return { out: !read.validated, reason: read.validated ? "lue par le modèle, validée" : "lue par le modèle, à valider" };
     if (rule === "include") return { out: false, reason: "réintégrée par vous" };
     if (p.excluded && p.excluded !== "user") return { out: true, reason: PAGE_REASONS[p.excluded] };
-    if (p.needs_ocr) return { out: true, reason: "image sans texte" };
+    if (p.needs_ocr) return { out: true, unread: true, reason: "sans texte : à lire par le modèle" };
     return { out: false, reason: "" };
   }
 
@@ -1050,12 +1054,12 @@ async function prepareSection(c) {
     clear(node,
       el("div", { class: "row prep-head" }, el("strong", {}, `Page ${n}`),
         read?.job ? el("span", { class: `tag${read.job === "failed" ? " warn-tag" : ""}`, title: read.error }, READ_JOB[read.job]) : null,
-        state.reason ? el("span", { class: `tag${state.out ? " warn-tag" : ""}` }, state.reason) : null,
+        state.reason ? el("span", { class: `tag${state.out && !state.unread ? " warn-tag" : ""}` }, state.reason) : null,
         p.chunks.length ? el("span", { class: "small muted" }, `morceau${p.chunks.length > 1 ? "x" : ""} ${p.chunks.map((k) => k + 1).join(", ")}`) : null,
         el("span", { class: "spacer" }), readButton(n, read, rule), toggle),
       read?.error ? el("p", { class: "small warn" }, `La lecture a échoué : ${read.error}`) : null,
       el("div", { class: hasText ? "prep-read" : "" },
-        el("div", { class: `prep-sheet${state.out && !hasText ? " out" : ""}` }, img, overlay),
+        el("div", { class: `prep-sheet${state.out && !hasText && !state.unread ? " out" : ""}` }, img, overlay),
         hasText ? pageEditor(n, read) : null),
       ...figures.map(figurePanel), ...hidden.map(occlusionPanel));
   }
@@ -1279,7 +1283,18 @@ async function prepareSection(c) {
     const unread = data.pages.filter((p) => p.needs_ocr && rules.pages[p.page] !== "exclude" && reading.pages[p.page]?.text == null
       && !["waiting", "running"].includes(reading.pages[p.page]?.job)).map((p) => p.page);
     readingPanel.hidden = (!!locked && !reading.active) || !(unread.length || reading.active || reading.to_validate);
+    const scanned = unread.length && unread.length === data.pages.length;
+    const from = el("input", { type: "number", id: "read-from", min: 1, max: data.pages.length, value: unread[0], "aria-label": "Lire à partir de la page" });
+    const to = el("input", { type: "number", id: "read-to", min: 1, max: data.pages.length, value: unread[Math.min(9, unread.length - 1)], "aria-label": "Jusqu'à la page" });
+    const range = !locked && unread.length > 10 ? el("span", { class: "row small" }, "Lire les pages", from, "à", to,
+      el("button", { type: "button", class: "small", onclick: () => {
+        const a = Number(from.value), b = Number(to.value);
+        const pages = unread.filter((n) => n >= a && n <= b);
+        if (!pages.length) return toast("Aucune page sans texte dans cet intervalle.", "error");
+        startReading(pages);
+      } }, "Lire")) : null;
     clear(readingPanel,
+      scanned ? el("p", { class: "small reading-note" }, "Ce document est scanné : aucune page n'a de texte. Le modèle de vision doit lire chaque page, une à une, puis vous vérifiez le texte lu. Pour un gros document, lisez d'abord quelques pages pour juger du résultat.") : null,
       el("span", { class: "small" }, [
         unread.length ? `${plural(unread.length, "page sans texte", "pages sans texte")} à lire` : null,
         reading.active ? `${plural(reading.active, "lecture en cours ou en attente", "lectures en cours ou en attente")} du worker` : null,
@@ -1293,7 +1308,11 @@ async function prepareSection(c) {
         if (!confirm(`Valider ${reading.to_validate} textes sans les vérifier un par un ? Une erreur de lecture donnerait une carte fausse.`)) return;
         try { await post(`/documents/${c.id}/reading/validate`); await refreshReading(); } catch (e) { toast(e.message, "error"); }
       } }, "Tout valider") : null,
-      !locked && unread.length ? el("button", { type: "button", class: "small primary", onclick: () => startReading(unread) },
+      range,
+      !locked && unread.length ? el("button", { type: "button", class: `small${range ? "" : " primary"}`, onclick: () => {
+        if (unread.length > 10 && !confirm(`Lire les ${unread.length} pages ? Le modèle les lit une à une : cela peut prendre longtemps.`)) return;
+        startReading(unread);
+      } },
         unread.length === 1 ? "Lire la page sans texte" : `Lire les ${unread.length} pages sans texte`) : null);
   }
 

@@ -16,7 +16,11 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
   profile if you like: its cards already reviewed stay, the other parts do not move. Each part can also be a sub-deck in Anki
   (`Deck::Part`); cards already sent or exported stay where they are.
 
+- The home page shows the version, and the commit the image was built from.
+
 ### Changed
+- A scanned PDF is no longer shown as "ready" with every page excluded: its stage is "Texte à lire", a note explains
+  that the vision model must read its pages, and a range of pages can be read first to judge the result.
 - Database schema v19 (migrated at the first start; going back needs the backup).
 
 ## [0.4.0] — 2026-12-03

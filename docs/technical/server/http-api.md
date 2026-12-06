@@ -87,7 +87,7 @@ chunk_count, ocr_pages, drafts_total, drafts_to_review, purge_after, purged_at`.
 | PATCH | `/api/drafts/{id}` | `{"action": accept|reject|edit|reset, "fields"?, "tags"?}`; 404, 409 (in Anki), 422 (invalid edit) |
 | POST | `/api/drafts/bulk` | `{"ids": [...≤1000], "action": accept|reject|reset}` → `{"updated"}` |
 | GET | `/api/documents/{id}/review` | `{document, part, counts, drafts}`; `?status=` and `?part=` (number of a part) filters; each draft has `part_no` (null once its passage is gone) and `part` |
-| GET | `/api/overview` | `{now, worker, jobs, documents, cards_to_review, anki}` (status banner) |
+| GET | `/api/overview` | `{now, version, revision, worker, jobs, documents, cards_to_review, anki}` (status banner; `revision`: `CARDFACTORY_REVISION`, the commit of the image, or null) |
 
 ## Anki — `api/anki.py`
 | Method | Path | Notes |
