@@ -47,10 +47,11 @@ generation start.
 | 17 | `0017_occlusions.sql` | `occlusions`; `jobs.occlusion_id` |
 | 18 | `0018_chunk_state.sql` | `chunks.state` |
 | 19 | `0019_parts.sql` | `chunks.part_no`, `chunks.part` (filled from the first heading for chunks made before), `documents.subdecks` |
+| 20 | `0020_card_figures.sql` | `card_drafts.zone_id` (→ `page_zones`, `ON DELETE SET NULL`; index `card_drafts_zone`), `card_drafts.figure_media_synced` |
 | 11 | `0011_profile_origin.sql` | `profiles.origin` (`file` or `ui`), `profiles.updated_at` |
 | 10 | `0010_preparation.sql` | `documents.prep_rules_json`; `document_pages` rebuilt to accept `excluded = 'user'` |
 
-## Schema (current, v19)
+## Schema (current, v20)
 All tables are `STRICT`. Timestamps are integer Unix seconds (UTC). JSON columns are `TEXT` with `json_valid()` checks.
 
 ```mermaid
@@ -72,7 +73,7 @@ erDiagram
 | `occlusions` | `document_id`, `page_no`, `x0`…`y1` (points), `title`, `masks_json`, `hide_all`, `validated`, `anki_guid`, `anki_state`, `media_synced`, `exported_at` | [Figures with hidden labels](occlusion.md) |
 | `chunks` | UNIQUE (`document_id`, `idx`), `page_start`, `page_end`, `heading_path`, `text`, `state`, `part_no`, `part` | brought to the new text at each extraction ([Changing the text](changes.md)) |
 | `jobs` | `kind` (`generate`/`ocr`/`embed`), `model`, `payload_json` (an `LLMRequest`), `status`, `lease_until`, `attempts`, `result_json`, `error`, `chunk_id`, `context_json`, `document_id`, `page_no`, `zone_id` and `occlusion_id` (`ocr`) | `CHECK ((status='leased') = (lease_until IS NOT NULL))` |
-| `card_drafts` | `note_type`, `fields_json`, `original_fields_json`, `tags`, `source_excerpt`, `importance`, `excerpt_found`, `status`, `anki_guid` UNIQUE, `anki_state`, `anki_note_id`, `reviewed_at`, `exported_at`, `text_hash` | `fields_json` is plain text; HTML only at export |
+| `card_drafts` | `note_type`, `fields_json`, `original_fields_json`, `tags`, `source_excerpt`, `importance`, `excerpt_found`, `status`, `anki_guid` UNIQUE, `anki_state`, `anki_note_id`, `reviewed_at`, `exported_at`, `text_hash`, `zone_id`, `figure_media_synced` | `fields_json` is plain text; HTML only at export; `zone_id`: the figure under the answer ([Generation](generation.md#figures-on-cards-appfigurespy)) |
 | `embeddings` | (`text_hash`, `model`) PK, `vector` | 512 `float16`, normalized |
 | `anki_notes` | `note_id` PK, `guid`, `mod`, `deck`, `text`, `text_hash` | cache of the collection's texts, refreshed after each sync |
 | `profiles` | `name` UNIQUE, `settings_json` (full `ProfileSpec`) | `deck`, `allowed_note_types`, `prompt_template`, `examples_json` are denormalized copies |

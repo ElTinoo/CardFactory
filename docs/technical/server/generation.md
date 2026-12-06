@@ -1,8 +1,8 @@
 ---
 title: Generation
 tags: [server, generation, llm]
-sources: [server/app/pipeline/generation.py, server/app/api/generation.py]
-updated: 2026-12-03
+sources: [server/app/pipeline/generation.py, server/app/api/generation.py, server/app/figures.py, prompts/figure]
+updated: 2026-12-06
 ---
 
 # Generation
@@ -60,6 +60,22 @@ cards. `tests/test_prompts.py` checks the files reproduce the former in-code pro
 - **Temperature**: 0.2 for `facts`, the profile's otherwise.
 
 `PROMPT_VERSION` (currently `2026-11-28.2`) is stored in each job's context. **Bump it whenever a prompt changes.**
+
+## Figures on cards (`app/figures.py`)
+A chunk's `[Figure] <description>` lines come from the figures the user described ([Reading pages](reading.md)).
+`chunk_figures` finds the validated page zone of each, in order (whitespace ignored); none found (a page read by the
+model may say "[Figure]" on its own) → `()`, and the request does not change. Otherwise, for the card stages only
+(`single`, `cards`; never `facts`):
+- the passage shows `[Figure 1]`, `[Figure 2]`… (`numbered_figures`; the chunk's text itself does not change);
+- the latest `prompts/figure/<version>.md` comes before the passage: say which figure shows what the card teaches, 0
+  for most cards; it is only shown with the answer;
+- each card item gets `figure` (integer, 0…n);
+- the job context keeps `figures` (the zone ids, in order), so a zone changed meanwhile does not shift the numbers;
+- `validate_cards(..., figures)`: a number out of range gives no figure, the card is kept; `Draft.zone_id` →
+  `card_drafts.zone_id`.
+
+Tried on a passage with a diagram and a decorative photo: the diagram went to the 5 cards about its geometry, not to
+the 3 others, and the photo to none. A deleted zone leaves its cards, without figure (`ON DELETE SET NULL`).
 
 ## Processing a result — `handle_generate_result` (hook of `generate` jobs)
 1. `parse_content(raw)`: Ollama response → JSON object. No `message.content`, `done_reason == "length"`

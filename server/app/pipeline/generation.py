@@ -79,6 +79,8 @@ class ChunkInput:
     page_start: int | None
     page_end: int | None
     doc_title: str
+    # The page zones of its "[Figure]" lines, in order (None: a figure line whose zone is gone); empty: not numbered.
+    figures: tuple[int | None, ...] = ()
 
 
 @dataclass
@@ -105,6 +107,7 @@ class Draft:
     excerpt_found: bool
     fact: int | None = None
     highlighted: bool = False
+    zone_id: int | None = None  # the figure shown under the answer
 
 
 @dataclass
@@ -124,23 +127,25 @@ class CardsOutcome:
 _IMPORTANCE = {"type": "integer", "minimum": 1, "maximum": 5}
 
 
-def _card_item(nt: NoteType, stage: str) -> dict:
+def _card_item(nt: NoteType, stage: str, figures: int = 0) -> dict:
     # In writing order: which fact, then which type, then the fields.
     props: dict[str, Any] = {} if stage == "single" else {"fact": {"type": "integer", "minimum": 1}}
     props["note_type"] = {"type": "string", "enum": [nt.name]}
     props.update({f: {"type": "string"} for f in nt.fields})
+    if figures:
+        props["figure"] = {"type": "integer", "minimum": 0, "maximum": figures}
     if stage == "single":
         props["importance"] = _IMPORTANCE
         props["source_excerpt"] = {"type": "string"}
     return {"type": "object", "properties": props, "required": list(props)}
 
 
-def cards_schema(note_types: list[NoteType], stage: str) -> dict:
+def cards_schema(note_types: list[NoteType], stage: str, figures: int = 0) -> dict:
     """One list of cards, each of one of the note types, with that type's real fields.
 
     Not one list per note type: the model then goes over the facts again for the second list, and writes
     the same fact as a question/answer and as a cloze (measured: docs/design.md §7)."""
-    items = [_card_item(nt, stage) for nt in note_types]
+    items = [_card_item(nt, stage, figures) for nt in note_types]
     return {
         "type": "object",
         "properties": {"cards": {"type": "array", "items": items[0] if len(items) == 1 else {"anyOf": items}}},
@@ -271,9 +276,21 @@ def system_prompt(stage: str, spec: ProfileSpec, note_types: list[NoteType], ver
     return "\n\n".join(s for s in sections if s)
 
 
+FIGURE = "[Figure] "
+
+
+def numbered_figures(text: str) -> str:
+    """[Figure] → [Figure 1], [Figure 2]…, in the passage shown to the model."""
+    parts = text.split(FIGURE)
+    return parts[0] + "".join(f"[Figure {i}] {p}" for i, p in enumerate(parts[1:], 1))
+
+
 def user_prompt(chunk: ChunkInput, facts: list[Fact] | None = None) -> str:
     pages = f"{chunk.page_start}–{chunk.page_end}" if chunk.page_start else "?"
     head = f"Document: {chunk.doc_title}\nSection: {chunk.heading_path or '—'}\nPages: {pages}\n\n"
+    if chunk.figures:  # only then: the other requests do not change
+        head += f"{highlight_rule('figure')}\n\n"
+        chunk = replace(chunk, text=numbered_figures(chunk.text))
     if facts is not None:
         listed = "\n".join(f"{f.index}. [{f.kind}, importance {f.importance}] {f.text}"
                            + "".join(f"\n   highlighted: {' '.join(h.split())}" for h in f.highlights) for f in facts)
@@ -313,8 +330,10 @@ def build_request(
     think = stage in ("single", "facts")
     max_output = params.think_max_tokens if think else params.max_tokens
     system = system_prompt(stage, spec, note_types, spec.prompt_version)
+    if stage == "facts":
+        chunk = replace(chunk, figures=())  # the facts are chosen first; the cards then say which figure they show
     user = user_prompt(chunk, facts if stage == "cards" else None)
-    schema = facts_schema() if stage == "facts" else cards_schema(note_types, stage)
+    schema = facts_schema() if stage == "facts" else cards_schema(note_types, stage, len(chunk.figures))
     return LLMRequest(
         messages=[Message(role="system", content=system), Message(role="user", content=user)],
         output_schema=schema,
@@ -468,6 +487,7 @@ def validate_cards(
     spec: ProfileSpec,
     note_types: list[NoteType],
     facts: list[Fact] | None = None,
+    figures: tuple[int | None, ...] = (),
 ) -> CardsOutcome:
     cards = _cards_by_type(data, note_types)
     by_index = {f.index: f for f in facts or []}
@@ -511,7 +531,9 @@ def validate_cards(
             outcome.dropped["doublon"] += 1
             continue
         seen.add(key)
-        outcome.drafts.append(Draft(nt.name, fields, importance, excerpt, found, fact_index, highlighted))
+        n = item.get("figure")
+        zone_id = figures[n - 1] if type(n) is int and 1 <= n <= len(figures) else None  # a wrong number: no figure
+        outcome.drafts.append(Draft(nt.name, fields, importance, excerpt, found, fact_index, highlighted, zone_id))
     _drop_repeated_clozes(outcome, note_types)
     if len(outcome.drafts) > spec.max_cards_per_chunk:
         # Stable: keeps the model's order. Cards of highlighted passages first, and never cut.
@@ -533,7 +555,25 @@ def chunk_input(conn: sqlite3.Connection, chunk_id: int) -> ChunkInput:
         (chunk_id,),
     ).fetchone()
     return ChunkInput(row["id"], row["text"], row["heading_path"] or "", row["page_start"], row["page_end"],
-                      row["title"] or row["filename"])
+                      row["title"] or row["filename"], chunk_figures(conn, row))
+
+
+def chunk_figures(conn: sqlite3.Connection, chunk: sqlite3.Row) -> tuple[int | None, ...]:
+    """The validated page zone of each "[Figure] <description>" of the chunk, in order (pdf.figure_lines)."""
+    if FIGURE not in chunk["text"]:
+        return ()
+    zones = conn.execute(
+        "SELECT id, text FROM page_zones WHERE document_id = (SELECT document_id FROM chunks WHERE id = ?)"
+        " AND validated = 1 AND page_no BETWEEN ? AND ? ORDER BY page_no, y0, x0, id",
+        (chunk["id"], chunk["page_start"] or 0, chunk["page_end"] or 0)).fetchall()
+    found, free = [], list(zones)
+    flat = lambda s: " ".join(s.split())  # noqa: E731 - the chunking may join the lines of a description
+    for piece in chunk["text"].split(FIGURE)[1:]:
+        zone = next((z for z in free if flat(piece).startswith(flat(z["text"]))), None)
+        if zone is not None:
+            free.remove(zone)
+        found.append(zone["id"] if zone else None)
+    return tuple(found) if any(found) else ()  # a page read by the model may say "[Figure]" without any zone
 
 
 def _note_type_from(d: dict) -> NoteType:
@@ -549,9 +589,11 @@ def _enqueue_stage(conn, ctx: dict, stage: str, chunk: ChunkInput, now: int, fac
     note_types = [_note_type_from(n) for n in ctx["note_types"]]
     params = GenParams(**ctx["params"])
     request = build_request(stage, spec, note_types, chunk, params, facts)
-    job_ctx = {**{k: v for k, v in ctx.items() if k != "facts"}, "stage": stage, "chunk_id": chunk.id}
+    job_ctx = {**{k: v for k, v in ctx.items() if k not in ("facts", "figures")}, "stage": stage, "chunk_id": chunk.id}
     if facts is not None:
         job_ctx["facts"] = [asdict(f) for f in facts]
+    if chunk.figures and stage != "facts":
+        job_ctx["figures"] = list(chunk.figures)  # the zones numbered in this request, whatever changes meanwhile
     return queue.enqueue(conn, "generate", params.model, request, now, chunk_id=chunk.id, context=job_ctx)
 
 
@@ -831,9 +873,9 @@ def insert_drafts(conn, job_id: int, chunk: ChunkInput, ctx: dict, drafts: list[
             fields[spec.source_field] = _source_value(chunk)
         conn.execute(
             "INSERT INTO card_drafts (id, chunk_id, job_id, note_type, fields_json, tags, source_excerpt, importance,"
-            " status, excerpt_found) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'to_review', ?)",
+            " status, excerpt_found, zone_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'to_review', ?, ?)",
             (documents.next_draft_id(conn), chunk.id, job_id, d.note_type, json.dumps(fields, ensure_ascii=False), tags,
-             d.source_excerpt, d.importance, int(d.excerpt_found)),
+             d.source_excerpt, d.importance, int(d.excerpt_found), d.zone_id),
         )
 
 
@@ -862,7 +904,8 @@ def handle_generate_result(conn: sqlite3.Connection, job: sqlite3.Row, raw: Any,
         return
 
     facts = [Fact(**f) for f in ctx.get("facts", [])]
-    outcome = validate_cards(data, ctx["stage"], chunk.text, spec, note_types, facts)
+    figures = tuple(ctx.get("figures", ()))
+    outcome = validate_cards(data, ctx["stage"], chunk.text, spec, note_types, facts, figures)
     insert_drafts(conn, job["id"], chunk, ctx, outcome.drafts)
     if outcome.summary():
         conn.execute("UPDATE jobs SET error = ? WHERE id = ?", (outcome.summary(), job["id"]))
@@ -917,12 +960,12 @@ def run_direct(
 
     started = time.monotonic()
     if strategy == "single":
-        outcome = validate_cards(ask("single"), "single", chunk.text, spec, note_types)
+        outcome = validate_cards(ask("single"), "single", chunk.text, spec, note_types, figures=chunk.figures)
         return DirectResult(strategy, None, None, outcome, round(time.monotonic() - started, 1), calls)
     facts = validate_facts(ask("facts"), chunk.text)
     kept = select_facts(facts, spec.min_importance)
     if kept:
-        outcome = validate_cards(ask("cards", kept), "cards", chunk.text, spec, note_types, kept)
+        outcome = validate_cards(ask("cards", kept), "cards", chunk.text, spec, note_types, kept, chunk.figures)
     else:
         outcome = CardsOutcome([])
     return DirectResult(strategy, facts, kept, outcome, round(time.monotonic() - started, 1), calls)

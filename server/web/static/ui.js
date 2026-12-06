@@ -41,6 +41,11 @@ export function isCloze(fields) {
   return Object.values(fields).some((v) => /\{\{c\d+::/.test(v));
 }
 
+/** A described figure, as cards show it. */
+export function figureImage(docId, zoneId) {
+  return el("img", { class: "card-figure", src: `/api/documents/${docId}/zones/${zoneId}/image`, alt: "Schéma de la carte", loading: "lazy" });
+}
+
 /** A card: question / cloze text first, then the other non-empty fields. */
 export function cardView(draft) {
   const entries = Object.entries(draft.fields);
@@ -52,6 +57,7 @@ export function cardView(draft) {
     if (!value) continue;
     box.append(el("div", { class: "a" }, cloze ? el("span", { class: "field-name" }, `${name} : `) : null, value));
   }
+  if (draft.zone_id) box.append(figureImage(draft.document_id, draft.zone_id));  // under the answer, as in Anki
   return box;
 }
 

@@ -401,3 +401,4 @@ body.prep-parts .prep-overlay { cursor: row-resize; }
 #reading-panel .reading-note { flex-basis: 100%; margin: 0; }
 #reading-panel input[type="number"] { width: 5.5em; }
 .app-version { margin-top: 2rem; text-align: center; }
+.card-figure { display: block; max-width: 100%; max-height: 360px; margin-top: 10px; border-radius: 8px; border: 1px solid var(--line); background: #fff; }

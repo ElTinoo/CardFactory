@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 
 from starlette.concurrency import run_in_threadpool
 
-from app import anki_export, documents, occlusion, placement, profiles, queue, reading, review
+from app import anki_export, documents, figures, occlusion, placement, profiles, queue, reading, review
 from app.anki_bridge import AnkiError
 from app.anki_bridge import Busy as AnkiBusy
 from app.api import protected
@@ -616,6 +616,22 @@ def delete_occlusion(occlusion_id: int, request: Request, conn: Conn, clock: Now
     except occlusion.OcclusionError as exc:
         raise HTTPException(409, str(exc)) from None
     review.refresh_status(conn, row["id"], clock(), request.app.state.settings.purge_after_days)
+
+
+@protected.get("/documents/{doc_id}/zones/{zone_id}/image", tags=["documents"])
+def zone_image(doc_id: int, zone_id: int, conn: Conn, settings: AppSettings):
+    """A described figure, as cards show it."""
+    doc = _get_or_404(conn, doc_id)
+    zone = conn.execute("SELECT * FROM page_zones WHERE id = ? AND document_id = ?", (zone_id, doc_id)).fetchone()
+    if zone is None:
+        raise HTTPException(404, "schéma introuvable")
+    if doc["purged_at"] or not file_path(settings, doc["sha256"]).exists():
+        raise HTTPException(410, "le PDF d'origine n'est plus disponible")
+    try:
+        out = figures.image_file(settings, doc["sha256"], zone)
+    except RenderError as exc:
+        raise HTTPException(500, str(exc)) from None
+    return FileResponse(out, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
 
 @protected.get("/occlusions/{occlusion_id}/image", tags=["occlusions"])

@@ -16,6 +16,8 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
   profile if you like: its cards already reviewed stay, the other parts do not move. Each part can also be a sub-deck in Anki
   (`Deck::Part`); cards already sent or exported stay where they are.
 
+- **Figures on cards**: when a passage has figures you described, the model says which one shows what a card
+  teaches; it appears under the answer, in the review and the card list.
 - The home page shows the version, and the commit the image was built from.
 - The Worker indicator follows the work: "chargement du modèle", then "au travail", with the page or document and for how
   long; it no longer looks absent during a long job (the worker signals every 5 s while it waits for the engine).
@@ -23,7 +25,7 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 ### Changed
 - A scanned PDF is no longer shown as "ready" with every page excluded: its stage is "Texte à lire", a note explains
   that the vision model must read its pages, and a range of pages can be read first to judge the result.
-- Database schema v19 (migrated at the first start; going back needs the backup).
+- Database schema v20 (migrated at the first start; going back needs the backup).
 
 ## [0.4.0] — 2026-12-03
 

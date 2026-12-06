@@ -53,6 +53,7 @@ def to_dict(row: sqlite3.Row, *, with_chunk: bool = False) -> dict[str, Any]:
         "importance": row["importance"],
         "source_excerpt": row["source_excerpt"],
         "excerpt_found": None if row["excerpt_found"] is None else bool(row["excerpt_found"]),
+        "zone_id": row["zone_id"],  # the figure under its answer
         "status": row["status"],
         "anki_state": row["anki_state"],
         "reviewed_at": row["reviewed_at"],
