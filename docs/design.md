@@ -395,7 +395,7 @@ default; an external service will need an explicit choice (plan drafted on 2026-
 **v0.4.0, cards from diagrams** — *done* (2026-12-03)
 - Image Occlusion: masks proposed by the model, corrected by the user (§7), images sent through the sync (§8)
 
-**v0.5.0, reviewing in context** (agreed on 2026-12-03)
+**v0.5.0, reviewing in context** — *done* (2026-12-06)
 1. The cards shown on the page they come from — *done*
 2. Preparation editable after the generation: unchanged chunks keep their cards, reviewed cards are never deleted, only the
    new or changed chunks are generated — *done*

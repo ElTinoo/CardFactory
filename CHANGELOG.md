@@ -4,41 +4,51 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-06
+
+Reviewing in context: the cards on the page they come from, a text that can still change after the generation, parts,
+and lessons the model learns from your corrections. Also figures on cards, a large-format preparation, the queue with
+its time left, and export and import of a document or a profile.
+
+**Upgrading from 0.4.0**: back up, set `CARDFACTORY_IMAGE_TAG=0.5.0` in `.env` and rebuild (`docs/deployment.md`,
+"Updates"). The worker of 0.4.0 keeps working; update it too for "chargement du modèle" and a worker that never looks
+absent during a long job. The database is migrated at the first start (schema v22); going back needs the backup.
+
 ### Added
-- **Export and import**: a document as a `.cardfactory` file with everything done on it (PDF, preparation, texts read,
-  figures, chunks, cards), dropped on the documents page to import it, here or elsewhere; with or without its link to
-  Anki. A profile as a YAML file with its lessons.
-- **The preparation in large format**: "Agrandir" on a page (or "Grand format") spreads the pages across the screen with
-  the same tools, to read a document and mark what to keep at first sight; a zoom (−, slider, +) from 50 to 300 %. In the Document view, "Agrandir" shows a page
-  full screen, the other pages with the arrows, three sizes (whole page, width, zoom ×2).
 - **The cards on the page they come from**: "Cartes" has a "Document" view, where each passage that gave cards is coloured by their state;
   hover it, or tap it, to see them, keep them, edit them or reject them. A passage without colour gave no card.
 - **The text can change after the generation**: exclude a zone, correct a page or change the chunk size of a document that
   already has cards. Unchanged chunks keep theirs; only the others are generated, when you decide. Cards already reviewed are
   never deleted; those not reviewed yet of the old text are, after a confirmation giving their number.
-
 - **Parts**: a document is divided into parts, from its main headings; in the preparation, "Parties" cuts a part where
   you click, merges two parts or renames one. Each part can be reviewed on its own, and generated again, with another
   profile if you like: its cards already reviewed stay, the other parts do not move. Each part can also be a sub-deck in Anki
   (`Deck::Part`); cards already sent or exported stay where they are.
-
-- **Figures on cards**: when a passage has figures you described, the model says which one shows what a card
-  teaches; it appears under the answer, in the review and the card list. You can remove it, change it, or add one
-  of the document's described figures to any card. In Anki, the image is under the answer, sent by the media sync or
-  in the `.apkg` file.
 - **Lessons**: when you edit or reject a card, you can make it a lesson for its profile ("Apprendre de cette
   correction", or why it was rejected, in one tap). Nothing is learned without your choice. The next generations with
   that profile see its 10 most recent lessons. The profile editor lists them (switch off, delete), and the Laboratory
   compares a profile with and without them.
+- **Figures on cards**: when a passage has figures you described, the model says which one shows what a card
+  teaches; it appears under the answer, in the review and the card list. You can remove it, change it, or add one
+  of the document's described figures to any card. In Anki, the image is under the answer, sent by the media sync or
+  in the `.apkg` file.
+- **The preparation in large format**: "Agrandir" on a page (or "Grand format") spreads the pages across the screen with
+  the same tools, to read a document and mark what to keep at first sight; a zoom (−, slider, +) from 50 to
+  300 %. In the Document view, "Agrandir" shows a page full screen, the other pages with the arrows, three sizes (whole page, width, zoom ×2).
+- **Export and import**: a document as a `.cardfactory` file with everything done on it (PDF, preparation, texts read,
+  figures, chunks, cards), dropped on the documents page to import it, here or elsewhere; with or without its link to
+  Anki. A profile as a YAML file with its lessons.
 - The worker's pill shows a bar and the time left; its panel lists the queue (each document or trial, in the worker's
-  order, with its progress and time left, and a button to stop it). A document is now generated as a block, both passes, before the next one.
-- The home page shows the version, and the commit the image was built from.
+  order, with its progress and time left, and a button to stop it). A document is now generated as a block, both
+  passes, before the next one.
 - The Worker indicator follows the work: "chargement du modèle", then "au travail", with the page or document and for how
   long; it no longer looks absent during a long job (the worker signals every 5 s while it waits for the engine).
+- The home page shows the version, and the commit the image was built from.
 
 ### Changed
 - A scanned PDF is no longer shown as "ready" with every page excluded: its stage is "Texte à lire", a note explains
-  that the vision model must read its pages, and its first pages can be read first to judge the result ("Lire N pages des M restantes").
+  that the vision model must read its pages, and a few pages can be read first to judge the result ("Lire N pages des M
+  restantes").
 - Database schema v22 (migrated at the first start; going back needs the backup).
 
 ## [0.4.0] — 2026-12-03
