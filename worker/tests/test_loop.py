@@ -282,3 +282,67 @@ def test_the_server_hears_from_a_long_job(monkeypatch):
     n = len(server.activities)
     time.sleep(0.05)
     assert len(server.activities) == n  # no more signal once the job is done
+
+
+def two(first, second, gpu=FREE, poll=30):
+    return Worker(CONFIG, first, FakeEngine(), gpu, stop=NoWaitEvent(), others=[second])
+
+
+def test_the_first_server_has_priority():
+    first, second = FakeServer(jobs=[job(1)]), FakeServer(jobs=[job(2)])
+    w = two(first, second)
+    assert w.run_once() == 0.0
+    assert [r[0] for r in first.results] == [1] and second.leases == [] and second.results == []
+    w.run_once()  # nothing left on the first: the second gets the GPU, and its results go back to it
+    assert [r[0] for r in second.results] == [2] and len(first.results) == 1
+    assert len(first.heartbeats) == len(second.heartbeats) == 2  # both hear from the worker each round
+    assert w.run_once() == CONFIG.poll_interval
+
+
+def test_settings_come_from_the_first_server():
+    first, second = FakeServer(), FakeServer()
+    second.remote_config = {"max_gpu_use": 99}
+    w = two(first, second)
+    w.run_once()
+    assert w.config.max_gpu_use == CONFIG.max_gpu_use
+    first.remote_config = {"max_gpu_use": 50}
+    w.run_once()
+    assert w.config.max_gpu_use == 50
+
+
+def test_one_server_down_does_not_stop_the_other(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(main.time, "monotonic", lambda: clock[0])
+    first, second = FakeServer(down=True), FakeServer(jobs=[job(2)])
+    w = two(first, second)
+    w.run_once()  # no exception: the first is skipped for a while
+    assert [r[0] for r in second.results] == [2]
+    first.down = False
+    first.jobs = [job(1)]
+    w.run_once()
+    assert first.leases == []  # still waiting before trying again
+    clock[0] += CONFIG.poll_interval + 1
+    w.run_once()
+    assert [r[0] for r in first.results] == [1]
+
+
+def test_the_others_hear_the_worker_is_busy(monkeypatch):
+    monkeypatch.setattr(main, "PULSE_INTERVAL", 0.001)
+    monkeypatch.setattr(main, "BUSY_EVERY", 2)
+    first, second = FakeServer(jobs=[job(1)]), FakeServer()
+    w = two(first, second)
+    engine = w.engine
+    relay = engine.relay
+
+    def slow_relay(request):
+        deadline = time.monotonic() + 5
+        while len(second.heartbeats) < 3 and time.monotonic() < deadline:
+            time.sleep(0.002)
+        return relay(request)
+
+    engine.relay = slow_relay
+    w.run_once()
+    assert second.heartbeats[0][0] is True  # free at the start of the round
+    assert second.gpu_states[-1].reason == main.BUSY_ELSEWHERE and second.heartbeats[-1][0] is False
+    assert second.activities == [] and first.activities  # the job's signals go to its own server
+    assert all(g.reason != main.BUSY_ELSEWHERE for g in first.gpu_states)

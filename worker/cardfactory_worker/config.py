@@ -11,6 +11,7 @@ from typing import Any
 REMOTE = {"gpu_check": "GPU_CHECK", "gpu_card": "GPU_CARD", "min_free_vram_mb": "MIN_FREE_VRAM_MB",
           "max_gpu_use": "MAX_GPU_USE", "poll_interval": "POLL_INTERVAL"}
 GPU_CHECKS = ("auto", "amd", "nvidia", "off")
+MAX_SERVERS = 9  # CARDFACTORY_URL, then CARDFACTORY_URL_2 … CARDFACTORY_URL_9
 
 
 class ConfigError(ValueError):
@@ -35,6 +36,13 @@ class Config:
     max_gpu_use: int = 30
     ca_bundle: str | None = None
     pinned: frozenset[str] = frozenset()
+    # Other servers served when the first one has nothing to do, in this order: ((url, token), …).
+    more_servers: tuple[tuple[str, str], ...] = field(default=(), repr=False)
+
+    @property
+    def servers(self) -> tuple[tuple[str, str], ...]:
+        """Every server, by priority: the first one is asked for work first, and its settings apply."""
+        return ((self.server_url, self.token), *self.more_servers)
 
     def with_remote(self, remote: Any) -> "Config":
         """This configuration with the server's settings applied, except the pinned ones.
@@ -74,6 +82,14 @@ class Config:
         if not token:
             raise ConfigError("WORKER_TOKEN is required")
 
+        more = []
+        for n in range(2, MAX_SERVERS + 1):
+            url, tok = get(f"CARDFACTORY_URL_{n}"), get(f"WORKER_TOKEN_{n}")
+            if bool(url) != bool(tok):
+                raise ConfigError(f"CARDFACTORY_URL_{n} and WORKER_TOKEN_{n} go together")
+            if url:
+                more.append((url.rstrip("/"), tok))
+
         def num(name: str, kind: type, default):
             raw = get(name)
             if raw is None:
@@ -108,4 +124,5 @@ class Config:
             max_gpu_use=num("MAX_GPU_USE", int, cls.max_gpu_use),
             ca_bundle=get("CA_BUNDLE"),
             pinned=frozenset(k for k, name in REMOTE.items() if get(name) is not None),
+            more_servers=tuple(more),
         )

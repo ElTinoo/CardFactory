@@ -1,5 +1,10 @@
 """Worker loop: heartbeat → GPU check → lease → relay to the engine → report.
 
+With several servers (CARDFACTORY_URL, CARDFACTORY_URL_2 …), work is asked of each in that order: the next one gets the
+GPU only when the ones before have nothing to do. A job under way is never interrupted. While it runs, the other
+servers are told the worker is busy elsewhere, so they do not show it as gone. One unreachable server does not stop
+the others: it is skipped for a while.
+
 Logs carry job ids, durations and errors only: never the token, prompts or answers.
 """
 
@@ -24,6 +29,8 @@ MAX_BACKOFF = 300.0
 # Delays between attempts to hand a finished result to the server.
 REPORT_DELAYS = (5, 15, 30, 60, 120)
 PULSE_INTERVAL = 5.0  # seconds between two activity signals while a job runs
+BUSY_EVERY = 6  # pulses between two "busy elsewhere" heartbeats to the other servers (30 s)
+BUSY_ELSEWHERE = "au travail pour un autre serveur"
 # Right after a job the engine itself keeps the GPU busy for a few seconds: re-check soon
 # rather than waiting a whole poll interval (at most this many quick checks, this far apart).
 QUICK_CHECKS, QUICK_CHECK_DELAY = 6, 5.0
@@ -39,10 +46,16 @@ class Worker:
         engine: Engine,
         gpu_check: GpuCheck,
         stop: threading.Event | None = None,
+        others: list[ServerAPI] | tuple[ServerAPI, ...] = (),
     ):
         self.base_config = config  # the environment; self.config adds the server's settings
         self.config = config
-        self.server = server
+        self.server = server  # the first server: its settings apply
+        self.servers = [server, *others]  # by priority
+        self._retry_at: dict[int, float] = {}  # an unreachable server (several only): skipped until then
+        self._backoff: dict[int, float] = {}
+        self._models: list[str] = []
+        self._state = gpu.GpuState(False, "")
         self.engine = engine
         self.gpu_check = gpu_check
         self.stop = stop or threading.Event()
@@ -52,7 +65,9 @@ class Worker:
     # -- main loop ----------------------------------------------------------
 
     def run(self) -> None:
-        log.info("worker %s started (v%s), server %s", self.config.worker_id, __version__, self.config.server_url)
+        log.info("worker %s started (v%s), %s %s", self.config.worker_id, __version__,
+                 "server" if len(self.servers) == 1 else "servers, in this order:",
+                 ", ".join(self._name(i) for i in range(len(self.servers))))
         backoff = 0.0
         while not self.stop.is_set():
             try:
@@ -73,32 +88,75 @@ class Worker:
         except (TransportError, EngineError) as exc:
             reason = f"moteur injoignable : {exc}"
             self._note_gpu(reason)
-            self._heartbeat(gpu_free=False, models=[], state=gpu.GpuState(False, reason))
+            self._heartbeat_all(models=[], state=gpu.GpuState(False, reason))
             return self.config.poll_interval
 
         state = self.gpu_check(engine_vram)
         self._note_gpu(None if state.free else state.reason)
-        self._heartbeat(gpu_free=state.free, models=models, state=state)
+        self._heartbeat_all(models=models, state=state)
         if not state.free and self._quick_checks > 0:
             self._quick_checks -= 1
             return min(QUICK_CHECK_DELAY, self.config.poll_interval)
         if not state.free or not models or self.stop.is_set():
             return self.config.poll_interval
 
-        jobs = self.server.lease(models)
         self._quick_checks = 0
-        if not jobs:
-            return self.config.poll_interval
-        for job in jobs:
-            if self.stop.is_set():
-                break  # remaining leases expire and are retried by the server
-            self.process(job)
-        self._quick_checks = QUICK_CHECKS
-        return 0.0
+        for i in self._reachable():  # by priority: the first one with work gets the GPU
+            api = self.servers[i]
+            jobs = self._guard(i, lambda api=api: api.lease(models))
+            if not jobs:
+                continue
+            for job in jobs:
+                if self.stop.is_set():
+                    break  # remaining leases expire and are retried by the server
+                self.process(job, api)
+            self._quick_checks = QUICK_CHECKS
+            return 0.0
+        return self.config.poll_interval
 
-    def _heartbeat(self, *, gpu_free: bool, models: list[str], state: gpu.GpuState) -> None:
-        answer = self.server.heartbeat(version=__version__, gpu_free=gpu_free, models=models, gpu=state,
-                                       config=self.config.remote_view())
+    # -- servers ------------------------------------------------------------
+
+    def _reachable(self) -> list[int]:
+        now = time.monotonic()
+        return [i for i in range(len(self.servers)) if self._retry_at.get(i, 0.0) <= now]
+
+    def _guard(self, i: int, call: Callable[[], Any]) -> Any:
+        """Call server i. With one server, errors go up (run() waits and retries); with several, the server is
+        skipped for a while (doubling up to MAX_BACKOFF) and the others carry on; None is returned."""
+        if len(self.servers) == 1:
+            return call()
+        try:
+            answer = call()
+        except (TransportError, ServerError) as exc:
+            delay = min(MAX_BACKOFF, max(self.config.poll_interval, self._backoff.get(i, 0.0) * 2))
+            if i not in self._backoff:
+                log.warning("server %s unavailable (%s), retrying in %.0f s", self._name(i), exc, delay)
+            self._backoff[i] = delay
+            self._retry_at[i] = time.monotonic() + delay
+            return None
+        if self._backoff.pop(i, None) is not None:
+            log.info("server %s reachable again", self._name(i))
+            self._retry_at.pop(i, None)
+        return answer
+
+    def _name(self, i: int) -> str:
+        return getattr(self.servers[i], "url", None) or (self.config.server_url if i == 0 else f"#{i + 1}")
+
+    def _heartbeat_all(self, *, models: list[str], state: gpu.GpuState, skip: ServerAPI | None = None) -> None:
+        """Tell each reachable server how the worker is; `skip`: the server of the job under way, which gets its
+        activity signals instead (the others then hear that the worker is busy elsewhere)."""
+        self._models, self._state = models, state
+        for i in self._reachable():
+            api = self.servers[i]
+            if api is skip:
+                continue
+            answer = self._guard(i, lambda api=api: api.heartbeat(
+                version=__version__, gpu_free=state.free, models=models, gpu=state, config=self.config.remote_view()))
+            if i == 0 and answer is not None:
+                self._apply(answer)
+
+    def _apply(self, answer: Any) -> None:
+        """The first server's settings (the settings page), except those pinned on this machine."""
         remote = answer.get("config") if isinstance(answer, dict) else None
         new = self.base_config.with_remote(remote or {})
         if new != self.config:
@@ -108,20 +166,22 @@ class Worker:
 
     # -- one job ------------------------------------------------------------
 
-    def process(self, job: dict[str, Any]) -> None:
+    def process(self, job: dict[str, Any], api: ServerAPI | None = None) -> None:
+        """Relay one job leased from `api` (the first server by default) and report to it."""
+        api = api or self.server
         job_id = job["id"]
         log.info("job %d: %s on %s (attempt %d)", job_id, job["kind"], job["model"], job["attempt"])
         started = time.monotonic()
         done = threading.Event()
-        pulse = threading.Thread(target=self._pulse, args=(job, done), name=f"pulse-{job_id}", daemon=True)
+        pulse = threading.Thread(target=self._pulse, args=(job, api, done), name=f"pulse-{job_id}", daemon=True)
         pulse.start()
         try:
             resp = self.engine.relay(job["request"])
         except RequestRejected as exc:
-            self._report(job_id, "fail", str(exc), retryable=False)
+            self._report(job_id, "fail", str(exc), api, retryable=False)
             return
         except TransportError as exc:
-            self._report(job_id, "fail", f"moteur : {exc}", retryable=True)
+            self._report(job_id, "fail", f"moteur : {exc}", api, retryable=True)
             return
         finally:
             done.set()
@@ -129,33 +189,43 @@ class Worker:
 
         if resp.ok and isinstance(resp.body, dict):
             log.info("job %d: answered in %.1f s", job_id, elapsed)
-            self._report(job_id, "result", resp.body)
+            self._report(job_id, "result", resp.body, api)
         elif 400 <= resp.status < 500:
-            self._report(job_id, "fail", f"moteur : {resp.error_text()}", retryable=False)
+            self._report(job_id, "fail", f"moteur : {resp.error_text()}", api, retryable=False)
         else:
-            self._report(job_id, "fail", f"moteur : {resp.error_text()}", retryable=True)
+            self._report(job_id, "fail", f"moteur : {resp.error_text()}", api, retryable=True)
 
-    def _pulse(self, job: dict[str, Any], done: threading.Event) -> None:
-        """Tell the server, every few seconds, that the job runs and whether its model is still loading."""
+    def _pulse(self, job: dict[str, Any], api: ServerAPI, done: threading.Event) -> None:
+        """Tell the job's server, every few seconds, that the job runs and whether its model is still loading; and
+        the other servers, every BUSY_EVERY pulses, that the worker is busy elsewhere."""
+        n = 0
         while not done.is_set():
             try:
                 phase = "running" if job["model"] in self.engine.loaded_models() else "loading"
                 if not done.is_set():
-                    self.server.activity(job["id"], phase)
+                    api.activity(job["id"], phase)
             except Exception as exc:  # noqa: BLE001 - a status signal never stops a job
                 log.debug("job %d: activity not sent (%s)", job["id"], exc)
+            n += 1
+            if len(self.servers) > 1 and n % BUSY_EVERY == 0 and not done.is_set():
+                try:
+                    busy = gpu.GpuState(False, BUSY_ELSEWHERE, self._state.vendor, self._state.card)
+                    self._heartbeat_all(models=self._models, state=busy, skip=api)
+                except Exception as exc:  # noqa: BLE001
+                    log.debug("busy heartbeat not sent (%s)", exc)
             done.wait(PULSE_INTERVAL)
 
-    def _report(self, job_id: int, kind: str, payload: Any, *, retryable: bool = True) -> None:
+    def _report(self, job_id: int, kind: str, payload: Any, api: ServerAPI | None = None, *,
+                retryable: bool = True) -> None:
         """Hand the outcome to the server, retrying a few times: a result may cost minutes of GPU."""
         if kind == "fail":
             log.warning("job %d: failed (%s)", job_id, payload)
         for delay in (*REPORT_DELAYS, None):
             try:
                 if kind == "result":
-                    outcome = self.server.result(job_id, payload)
+                    outcome = (api or self.server).result(job_id, payload)
                 else:
-                    outcome = self.server.fail(job_id, payload, retryable=retryable)
+                    outcome = (api or self.server).fail(job_id, payload, retryable=retryable)
             except (TransportError, ServerError) as exc:
                 if isinstance(exc, ServerError) and exc.status < 500:
                     log.error("job %d: server refused the %s: %s", job_id, kind, exc)
@@ -216,7 +286,8 @@ def build(config: Config, stop: threading.Event | None = None) -> Worker:
             engine_vram=engine_vram,
         )
 
-    worker = Worker(config, ServerAPI(config), Engine(config.engine_url, config.engine_timeout), gpu_check, stop)
+    apis = [ServerAPI(config, s) for s in config.servers]
+    worker = Worker(config, apis[0], Engine(config.engine_url, config.engine_timeout), gpu_check, stop, apis[1:])
     vendor_for(config.gpu_check)
     return worker
 

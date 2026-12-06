@@ -45,6 +45,11 @@ systemctl --user enable --now cardfactory-worker
 journalctl --user -u cardfactory-worker -f
 ```
 
+One worker can serve several servers (say a shared one, then a test instance on this machine):
+`CARDFACTORY_URL_2` and `WORKER_TOKEN_2` (up to `_9`) in `worker.env`. Work is asked of them in this order, so a server
+gets the GPU only when the ones before have nothing to do; a job under way always finishes first. The settings sent by
+the first server apply.
+
 The service starts at login. Logs contain job numbers, durations and errors, never the token, prompts or responses.
 
 ## Development

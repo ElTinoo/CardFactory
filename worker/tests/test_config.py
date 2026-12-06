@@ -42,3 +42,12 @@ def test_token_not_in_repr():
 @pytest.mark.parametrize("value,expected", [("on", "auto"), ("AUTO", "auto"), ("amd", "amd"), ("nvidia", "nvidia")])
 def test_gpu_check_values(value, expected):
     assert Config.from_env({**BASE, "GPU_CHECK": value}).gpu_check == expected
+
+
+def test_more_servers_by_priority():
+    c = Config.from_env({**BASE, "CARDFACTORY_URL_2": "http://127.0.0.1:8100/", "WORKER_TOKEN_2": "other",
+                         "CARDFACTORY_URL_4": "http://x", "WORKER_TOKEN_4": "y"})
+    assert c.servers == (("https://cartes.example", "secret"), ("http://127.0.0.1:8100", "other"), ("http://x", "y"))
+    assert "other" not in repr(c)
+    with pytest.raises(ConfigError, match="go together"):
+        Config.from_env({**BASE, "CARDFACTORY_URL_2": "http://127.0.0.1:8100"})

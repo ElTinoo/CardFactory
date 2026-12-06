@@ -31,7 +31,17 @@ Install: [`worker/README.md`](../../../worker/README.md).
 5. `lease(models)` (`max=LEASE_MAX`, `kinds=LEASE_KINDS`); nothing → wait; else process each job and poll again at once.
 
 `run()` repeats; server unreachable (`TransportError`, `ServerError`) → back-off doubling from `POLL_INTERVAL` up to
-`MAX_BACKOFF` (300 s). SIGTERM/SIGINT set a stop event: the current job finishes, remaining leases expire.
+`MAX_BACKOFF` (300 s).
+
+## Several servers, by priority
+`CARDFACTORY_URL_2`/`WORKER_TOKEN_2` … `_9` add servers after the first (`Config.servers`, one `ServerAPI` each). Each
+round, every reachable server gets the heartbeat; then `lease` is asked **in order**: the first server with work gets
+the GPU, the next ones only when those before have nothing. A job under way is never interrupted; results and
+`/activity` go to the job's own server (`process(job, api)`). Every `BUSY_EVERY` pulses (30 s), the other servers get
+a heartbeat `gpu_free=false`, reason "au travail pour un autre serveur", so their UI shows the worker waiting, not
+gone. Only the **first** server's settings apply (`_apply`). With several servers, an unreachable one is skipped for a
+back-off of its own (`_guard`: doubling from `POLL_INTERVAL` to `MAX_BACKOFF`, logged once, then "reachable again"),
+and the others carry on; with one, errors go up to `run()` as before. The servers do not know of each other. SIGTERM/SIGINT set a stop event: the current job finishes, remaining leases expire.
 
 ## One job — `process(job)`
 While the engine works, a thread (`_pulse`) posts `/activity` every `PULSE_INTERVAL` (5 s): `loading` while the job's
@@ -56,6 +66,7 @@ a 4xx from the server (e.g. unknown job) stops retrying. `accepted: false` (late
 |---|---|---|
 | `CARDFACTORY_URL` | required | server base URL |
 | `WORKER_TOKEN` | required | same as the server's |
+| `CARDFACTORY_URL_2` … `_9`, `WORKER_TOKEN_2` … `_9` | none | more servers, served when the ones before have nothing to do (each URL with its token) |
 | `WORKER_ID` | host name | shown in the UI |
 | `ENGINE_URL` | `http://127.0.0.1:11434` | |
 | `ENGINE_TIMEOUT` | 900 | seconds per relayed request |

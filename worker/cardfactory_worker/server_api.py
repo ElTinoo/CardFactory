@@ -16,9 +16,12 @@ class ServerError(Exception):
 
 
 class ServerAPI:
-    def __init__(self, config: Config):
-        self._base = f"{config.server_url}/api/worker"
-        self._headers = {"Authorization": f"Bearer {config.token}"}
+    def __init__(self, config: Config, server: tuple[str, str] | None = None):
+        """`server`: (url, token) of one of `config.servers`; the first one by default."""
+        url, token = server or config.servers[0]
+        self.url = url
+        self._base = f"{url}/api/worker"
+        self._headers = {"Authorization": f"Bearer {token}"}
         self._timeout = config.server_timeout
         self._config = config
         self._ssl = ssl.create_default_context(cafile=config.ca_bundle) if config.ca_bundle else None

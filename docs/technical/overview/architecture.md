@@ -2,7 +2,7 @@
 title: Architecture
 tags: [overview]
 sources: [server/app/main.py, worker/cardfactory_worker/main.py, docker-compose.yml]
-updated: 2026-11-30
+updated: 2026-12-06
 ---
 
 # Architecture
@@ -37,7 +37,7 @@ flowchart LR
 - **`app`**: one FastAPI process (`app.main:create_app`). It serves the PWA and the user API, the worker API,
   runs background threads, and owns its copy of the Anki collection.
 - **`sync`**: the stock Anki sync server from the same `anki` package, same version as the app's library.
-- **worker**: a standard-library Python process on the GPU machine. It only makes outgoing calls.
+- **worker**: a standard-library Python process on the GPU machine. It only makes outgoing calls. It can serve several servers, by priority ([Worker](../worker/worker.md)).
 
 ## Inside the `app` process
 
