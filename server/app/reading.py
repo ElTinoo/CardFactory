@@ -73,8 +73,10 @@ def prompt(folder: str = "ocr") -> tuple[str, str]:
 # --- jobs -------------------------------------------------------------------------------------
 
 
-def start(conn: sqlite3.Connection, doc_id: int, pages: list[int] | None, settings: Settings, now: int) -> int:
-    """Queue the reading of these pages (None: every page without text, not read yet)."""
+def start(conn: sqlite3.Connection, doc_id: int, pages: list[int] | None, settings: Settings, now: int, *,
+          keep_validated: bool = False) -> int:
+    """Queue the reading of these pages (None: every page without text, not read yet). `keep_validated`: leave out the
+    pages whose text is validated (during a generation: their text is in the chunks being generated)."""
     version, system = prompt()
     with queue.immediate(conn):
         if pages is None:
@@ -84,6 +86,9 @@ def start(conn: sqlite3.Connection, doc_id: int, pages: list[int] | None, settin
                 " ORDER BY page_no", (doc_id,))]
         busy = {r["page_no"] for r in conn.execute(
             "SELECT page_no FROM jobs WHERE document_id = ? AND zone_id IS NULL AND " + ACTIVE, (doc_id,))}
+        if keep_validated:
+            busy |= {r["page_no"] for r in conn.execute(
+                "SELECT page_no FROM page_texts WHERE document_id = ? AND validated = 1", (doc_id,))}
         todo = [n for n in dict.fromkeys(pages) if n not in busy]
         batch = None
         for n in todo:

@@ -2,7 +2,7 @@
 title: Reading pages
 tags: [server, extraction, llm, ui]
 sources: [server/app/reading.py, server/app/pipeline/render.py, server/app/pipeline/render_child.py, server/app/pipeline/images_child.py, server/app/db/migrations/0013_reading.sql, server/app/db/migrations/0014_zones.sql, prompts/ocr/, prompts/zone/]
-updated: 2026-12-03
+updated: 2026-12-06
 ---
 
 # Reading pages
@@ -40,7 +40,9 @@ Only **validated** texts are used: `pdf.extract(texts=…)` replaces the page's 
 If that happens during an extraction, the extractor compares the texts it used with the current ones afterwards
 (`rechunk_if_changed`) and starts again. Reading a page again replaces its text, to be validated again.
 
-Generation is refused while readings run; while it runs, texts are locked; afterwards they can change
+Generation is refused while readings run. While it runs, texts are locked, but `POST /reading` still queues the pages
+without a validated text (`start(…, keep_validated=True)`): their answers are stored not validated, so nothing is chunked
+again before the end; the preparation offers the reading buttons, not the validation. Afterwards texts can change
 ([Changing the text after the generation](changes.md)). `zones` do not apply to a read page.
 
 ## Trying another prompt

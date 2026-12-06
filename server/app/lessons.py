@@ -123,3 +123,12 @@ def update(conn: sqlite3.Connection, lesson_id: int, *, active: bool | None = No
 def delete(conn: sqlite3.Connection, lesson_id: int) -> None:
     if conn.execute("DELETE FROM lessons WHERE id = ?", (lesson_id,)).rowcount == 0:
         raise LessonError("leçon introuvable", 404)
+
+
+def copy_to(conn: sqlite3.Connection, source_id: int, target_id: int) -> int:
+    """A duplicated profile gets the lessons of the original, as they are (on or off), without their card: a card
+    makes one lesson only, the original's."""
+    return conn.execute(
+        "INSERT INTO lessons (profile_id, draft_id, kind, note_type, before_json, after_json, reason, active, created_at)"
+        " SELECT ?, NULL, kind, note_type, before_json, after_json, reason, active, created_at FROM lessons"
+        " WHERE profile_id = ? ORDER BY created_at, id", (target_id, source_id)).rowcount

@@ -53,7 +53,10 @@ def draft_out(row: sqlite3.Row) -> dict:
 
 
 def list_drafts(conn: sqlite3.Connection) -> list[dict]:
-    return [draft_out(r) for r in conn.execute("SELECT * FROM profile_drafts ORDER BY updated_at DESC, id DESC")]
+    """`lessons`: the active lessons of each draft's profile, which a trial gives it."""
+    count = dict(conn.execute("SELECT profile_id, COUNT(*) FROM lessons WHERE active = 1 GROUP BY profile_id").fetchall())
+    return [{**draft_out(r), "lessons": count.get(r["profile_id"], 0)}
+            for r in conn.execute("SELECT * FROM profile_drafts ORDER BY updated_at DESC, id DESC")]
 
 
 def get_draft(conn: sqlite3.Connection, draft_id: int) -> dict:
@@ -205,7 +208,11 @@ def _variant(conn: sqlite3.Connection, ref: dict) -> dict:
         return {"kind": "profile", "id": found[0], "label": label, "spec": found[1].model_dump(), "lessons": shown}
     if ref.get("kind") == "draft":
         d = get_draft(conn, int(ref.get("id") or 0))
-        return {"kind": "draft", "id": d["id"], "label": f"Brouillon {d['label']}", "spec": d["spec"]}
+        # its profile's lessons, as the profile would get them once the draft is adopted
+        shown = lessons.for_prompt(conn, d["profile_id"]) if d["profile_id"] and ref.get("lessons", True) else []
+        label = f"Brouillon {d['label']}" + (", sans les leçons" if not ref.get("lessons", True)
+                                              else f", avec {len(shown)} leçon(s)" if shown else "")
+        return {"kind": "draft", "id": d["id"], "label": label, "spec": d["spec"], "lessons": shown}
     raise LabError("variante inconnue", 422)
 
 

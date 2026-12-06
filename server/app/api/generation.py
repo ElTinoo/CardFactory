@@ -8,7 +8,7 @@ from fastapi import Body, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, ValidationError
 
-from app import documents, profiles, review, transfer
+from app import documents, lessons, profiles, review, transfer
 from app.api import protected
 from app.config import Settings
 from app.deps import Clock, db_conn, get_app_settings, get_clock
@@ -108,7 +108,9 @@ def duplicate_profile(profile_id: int, conn: Conn, clock: Now) -> dict:
     spec = found[1]
     copy = spec.model_copy(update={"name": profiles.free_name(conn, spec.name),
                                    "description": (spec.description + " (copie)").strip()})
-    return _profile_out(conn, profiles.create(conn, copy, clock()))
+    new = profiles.create(conn, copy, clock())
+    lessons.copy_to(conn, profile_id, new)  # the copy learns what the original learned
+    return _profile_out(conn, new)
 
 
 @protected.delete("/profiles/{profile_id}", status_code=204, tags=["generation"])

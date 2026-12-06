@@ -174,3 +174,34 @@ def test_a_trial_with_and_without_the_lessons(app_client, cards):
     assert r.status_code == 200, r.text
     labels = [v["label"] for v in app_client.get(f"/api/lab/trials/{t['id']}").json()["variants"]]
     assert labels == ["Profil one, avec 1 leçon(s)", "Profil one, sans ses leçons"]
+
+
+def test_a_duplicated_profile_keeps_the_lessons(app_client, cards):
+    _, (first, second, _) = cards
+    act(app_client, first, "reject")
+    app_client.post(f"/api/drafts/{first['id']}/lesson", json={"reason": "hors sujet"})
+    act(app_client, second, "reject")
+    lesson = app_client.post(f"/api/drafts/{second['id']}/lesson", json={"reason": "fausse"}).json()
+    app_client.patch(f"/api/lessons/{lesson['id']}", json={"active": False})
+    copy = app_client.post(f"/api/profiles/{profile_id(app_client, 'one')}/duplicate").json()
+    got = app_client.get(f"/api/profiles/{copy['id']}/lessons").json()["lessons"]
+    assert sorted((x["reason"], x["active"], x["draft_id"]) for x in got) == [("fausse", False, None), ("hors sujet", True, None)]
+    # each its own: the original's lessons do not move
+    app_client.delete(f"/api/lessons/{got[0]['id']}")
+    assert len(lessons_of(app_client)) == 2
+
+
+def test_a_laboratory_draft_has_its_profile_s_lessons(app_client, cards):
+    doc, (first, *_) = cards
+    act(app_client, first, "reject")
+    app_client.post(f"/api/drafts/{first['id']}/lesson", json={"reason": "LAB-DRAFT"})
+    draft = app_client.post("/api/lab/drafts", json={"profile_id": profile_id(app_client, "one")}).json()
+    assert next(d for d in app_client.get("/api/lab/drafts").json() if d["id"] == draft["id"])["lessons"] == 1
+    s = app_client.post("/api/lab/sets", json={"name": "S", "mode": "random", "size": 1, "document_ids": [doc]}).json()
+    t = app_client.post("/api/lab/trials", json={"name": "Brouillon", "test_set_id": s["id"], "variants": [
+        {"kind": "draft", "id": draft["id"]}, {"kind": "draft", "id": draft["id"], "lessons": False}]}).json()
+    jobs = leased(app_client)
+    assert len(jobs) == 2 and sum("LAB-DRAFT" in system_of(j) for j in jobs) == 1
+    app_client.post(f"/api/lab/trials/{t['id']}/reveal")
+    labels = [v["label"] for v in app_client.get(f"/api/lab/trials/{t['id']}").json()["variants"]]
+    assert labels[0].endswith(", avec 1 leçon(s)") and labels[1].endswith(", sans les leçons")

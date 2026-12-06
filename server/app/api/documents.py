@@ -453,12 +453,18 @@ def get_reading(doc_id: int, conn: Conn) -> dict:
 
 @protected.post("/documents/{doc_id}/reading", tags=["documents"])
 def start_reading(doc_id: int, body: ReadBody, conn: Conn, settings: AppSettings, clock: Now) -> dict:
-    """Queue the reading of pages by the vision model; a text already there is replaced when the answer comes."""
-    row = _readable(conn, doc_id)
+    """Queue the reading of pages by the vision model; a text already there is replaced when the answer comes. During a
+    generation, only pages without a validated text are read: the texts wait, not validated, for its end."""
+    row = _get_or_404(conn, doc_id)
+    generating = row["status"] == documents.GENERATING
+    if not generating:
+        _readable(conn, doc_id)
+    elif row["purged_at"]:
+        raise HTTPException(409, "le PDF d'origine a été purgé")
     if body.pages is not None and any(not 1 <= n <= (row["pages"] or 0) for n in body.pages):
         raise HTTPException(422, "page hors du document")
     try:
-        return {"jobs": reading.start(conn, doc_id, body.pages, settings, clock())}
+        return {"jobs": reading.start(conn, doc_id, body.pages, settings, clock(), keep_validated=generating)}
     except reading.ReadingError as exc:
         raise HTTPException(409, str(exc)) from None
 

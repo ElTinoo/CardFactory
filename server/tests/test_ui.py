@@ -731,6 +731,21 @@ def test_read_scanned_pages(page, live, tmp_path):
     page.click(".section-nav a:has-text('Texte découpé')")
     expect(page.locator("summary .tag")).to_have_text("lu par le modèle : p. 1")
     assert "CORRIGE" in page.locator(".chunk-text").first.text_content()
+
+    # during a generation: the page not validated can be read again, the validated one cannot; nothing to validate
+    doc_id = int(re.search(r"#/doc/(\d+)", page.url).group(1))
+    status = page.evaluate("""async (id) => {
+        const profiles = await (await fetch('/api/profiles')).json();
+        const r = await fetch(`/api/documents/${id}/generate`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ profile_id: profiles[0].id }) });
+        return r.status; }""", doc_id)
+    assert status == 200
+    page.goto(f"{live}/#/doc/{doc_id}/prepare")
+    expect(page.locator(".panel", has_text="Préparation verrouillée")).to_contain_text("peuvent quand même être lues")
+    pages = page.locator(".prep-page")
+    expect(pages.nth(1).locator("button:has-text('Relire avec le modèle')")).to_be_visible()
+    expect(pages.nth(0).locator("button:has-text('Relire avec le modèle')")).to_have_count(0)
+    expect(pages.nth(1).locator("button:has-text('Valider ce texte')")).to_have_count(0)
     assert page.errors == []
 
 

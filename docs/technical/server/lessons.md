@@ -65,5 +65,6 @@ A card (`review.to_dict`) carries `lesson: {id, reason}` or null.
 - **Profile editor** (`lessonsPanel`, apart from the form, saved at once): each lesson with its before/after, reason and
   date; "Montrer au modèle" switches it on or off, with what the model sees ("vue par le modèle", "trop ancienne",
   "désactivée"); "Supprimer".
-- **Laboratory**: a profile variant comes with its lessons; a profile that has some also offers "…, sans ses leçons", to
-  compare the two blind ([Laboratory](laboratory.md)).
+- **Laboratory**: a profile variant comes with its lessons, a draft with those of its profile (as once adopted); with
+  some, "…, sans ses leçons" / "…, sans les leçons" is offered too, to compare the two blind ([Laboratory](laboratory.md)).
+- **Duplicating a profile** copies its lessons (on or off, without their card: `copy_to`); the two then live apart.

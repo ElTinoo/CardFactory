@@ -4,6 +4,10 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+### Changed
+- During a generation, the pages without a validated text can still be read; their texts are checked once it is over.
+- Duplicating a profile copies its lessons; a Laboratory draft comes with its profile's lessons, or without them to compare.
+
 ## [0.5.0] — 2026-12-06
 
 Reviewing in context: the cards on the page they come from, a text that can still change after the generation, parts,

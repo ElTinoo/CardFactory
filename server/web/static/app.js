@@ -1110,6 +1110,8 @@ async function prepareSection(c) {
   const rules = JSON.parse(saved);
   rules.cuts ||= [];
   const locked = data.locked;
+  // During a generation, the pages without a validated text can still be read; their texts wait for its end.
+  const canRead = !data.purged && (!locked || data.status === "generating");
   document.body.classList.remove("prep-drawing");  // left on by a tool, in another document
   let mode = "view";
   const pageNodes = new Map();
@@ -1319,7 +1321,7 @@ async function prepareSection(c) {
   }
 
   function readButton(n, read, rule) {
-    if (locked || rule === "exclude" || ["waiting", "running"].includes(read?.job)) return null;
+    if ((locked && !(canRead && !read?.validated)) || rule === "exclude" || ["waiting", "running"].includes(read?.job)) return null;
     const again = read?.text != null;
     return el("button", { type: "button", class: `small${again ? " quiet" : ""}`, onclick: async () => {
       if (again && !confirm("Relire cette page ? Le texte actuel et vos corrections seront remplacés.")) return;
@@ -1484,12 +1486,12 @@ async function prepareSection(c) {
   function drawReading() {
     const unread = data.pages.filter((p) => p.needs_ocr && rules.pages[p.page] !== "exclude" && reading.pages[p.page]?.text == null
       && !["waiting", "running"].includes(reading.pages[p.page]?.job)).map((p) => p.page);
-    readingPanel.hidden = (!!locked && !reading.active) || !(unread.length || reading.active || reading.to_validate);
+    readingPanel.hidden = (!canRead && !reading.active) || !(unread.length || reading.active || reading.to_validate);
     const scanned = unread.length && unread.length === data.pages.length;
     // A big document is read a few pages at a time: the first ones still without text, in order.
     const count = el("input", { type: "number", id: "read-count", class: "page-input", min: 1, max: unread.length, value: Math.min(10, unread.length),
       "aria-label": "Nombre de pages à lire" });
-    const range = !locked && unread.length > 10 ? el("span", { class: "row small" }, "Lire", count, `${unread.length > 1 ? "pages" : "page"} des ${unread.length} restantes`,
+    const range = canRead && unread.length > 10 ? el("span", { class: "row small" }, "Lire", count, `${unread.length > 1 ? "pages" : "page"} des ${unread.length} restantes`,
       el("button", { type: "button", class: "small", onclick: () => {
         const n = Math.floor(Number(count.value));
         if (!(n >= 1)) return toast("Indiquez un nombre de pages.", "error");
@@ -1511,7 +1513,7 @@ async function prepareSection(c) {
         try { await post(`/documents/${c.id}/reading/validate`); await refreshReading(); } catch (e) { toast(e.message, "error"); }
       } }, "Tout valider") : null,
       range,
-      !locked && unread.length ? el("button", { type: "button", class: `small${range ? "" : " primary"}`, onclick: () => {
+      canRead && unread.length ? el("button", { type: "button", class: `small${range ? "" : " primary"}`, onclick: () => {
         if (unread.length > 10 && !confirm(`Lire les ${unread.length} pages ? Le modèle les lit une à une : cela peut prendre longtemps.`)) return;
         startReading(unread);
       } },
@@ -1584,7 +1586,7 @@ async function prepareSection(c) {
     c.gen.changes && REST.includes(c.status) ? el("div", { class: "panel row small" }, el("span", {}, "Le texte a changé depuis la génération."),
       el("a", { href: `#/doc/${c.id}/generation` }, "Mettre à jour les cartes")) : null,
     readingPanel,
-    locked ? el("div", { class: "panel small" }, `Préparation verrouillée : ${locked}.${data.purged ? "" : " « Cacher les étiquettes » d'un schéma reste possible."}`,
+    locked ? el("div", { class: "panel small" }, `Préparation verrouillée : ${locked}.${data.purged ? "" : " « Cacher les étiquettes » d'un schéma reste possible."}${locked && canRead ? " Les pages sans texte peuvent quand même être lues : vous vérifierez leur texte une fois la génération finie." : ""}`,
       c.total ? [" ", el("a", { href: `#/doc/${c.id}/document` }, "Voir les cartes sur le document")] : null) : el("p", { class: "small muted" },
       c.total ? ["Des cartes existent déjà : vous pouvez quand même changer le texte. Seuls les morceaux modifiés seront à générer, quand vous le déciderez, et les cartes déjà relues restent. ",
         el("a", { href: `#/doc/${c.id}/document` }, "Voir les cartes sur le document"), ". "] : null,
@@ -2339,7 +2341,9 @@ function variantSelect(id, profiles, drafts, optional) {
     el("optgroup", { label: "Profils" }, profiles.flatMap((p) => [
       el("option", { value: `profile:${p.id}`, selected: !optional && p.default }, p.lessons ? `${p.name} (avec ses ${plural(p.lessons, "leçon", "leçons")})` : p.name),
       p.lessons ? el("option", { value: `profile-bare:${p.id}` }, `${p.name}, sans ses leçons`) : null])),
-    drafts.length ? el("optgroup", { label: "Brouillons" }, drafts.map((d) => el("option", { value: `draft:${d.id}` }, d.label))) : null);
+    drafts.length ? el("optgroup", { label: "Brouillons" }, drafts.flatMap((d) => [
+      el("option", { value: `draft:${d.id}` }, d.lessons ? `${d.label} (avec les ${plural(d.lessons, "leçon", "leçons")} du profil)` : d.label),
+      d.lessons ? el("option", { value: `draft-bare:${d.id}` }, `${d.label}, sans les leçons`) : null])) : null);
 }
 
 function trialForm(sets, profiles, drafts) {
@@ -2362,7 +2366,8 @@ function trialForm(sets, profiles, drafts) {
     e.preventDefault();
     const ref = (v) => {
       const [kind, id] = v.split(":");
-      return kind === "profile-bare" ? { kind: "profile", id: Number(id), lessons: false } : { kind, id: Number(id) };
+      if (kind.endsWith("-bare")) return { kind: kind.replace("-bare", ""), id: Number(id), lessons: false };
+      return { kind, id: Number(id) };
     };
     const variants = [ref(a.value)].concat(b.value ? [ref(b.value)] : []);
     if (variants.length === 2 && a.value === b.value) return toast("Choisissez deux variantes différentes.", "error");
