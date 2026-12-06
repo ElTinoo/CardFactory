@@ -83,6 +83,8 @@ class ChunkOut(BaseModel):
     tokens: int
     text: str
     read_pages: list[int] = []  # pages with a text or a figure read by the vision model
+    part_no: int = 0
+    part: str = ""
 
 
 class Zone(BaseModel):
@@ -94,10 +96,19 @@ class Zone(BaseModel):
     y1: float
 
 
+class Cut(BaseModel):
+    """A part starts at the first line of the page at or below `y` (PDF points), or not (`cut` false); page 0 names the first part."""
+    page: int = Field(ge=0)
+    y: float
+    cut: bool | None = None
+    name: str = Field(default="", max_length=pdf.MAX_PART_NAME)
+
+
 class PrepBody(BaseModel):
-    """The user's corrections; pages: {"3": "exclude", "4": "include"}; zones in PDF points."""
+    """The user's corrections; pages: {"3": "exclude", "4": "include"}; zones in PDF points; cuts: where parts start."""
     pages: dict[str, str] = {}
     zones: list[Zone] = Field(default=[], max_length=pdf.MAX_ZONES)
+    cuts: list[Cut] = Field(default=[], max_length=pdf.MAX_CUTS)
 
 
 RENDER_WIDTHS = (480, 960, 1440)
@@ -290,6 +301,8 @@ def get_chunks(doc_id: int, conn: Conn) -> list[ChunkOut]:
             heading_path=c["heading_path"],
             tokens=max(1, len(c["text"]) // 4),
             text=c["text"],
+            part_no=c["part_no"],
+            part=c["part"],
             read_pages=[n for n in read if (c["page_start"] or 0) <= n <= (c["page_end"] or 0)],
         )
         for c in documents.chunks(conn, doc_id)

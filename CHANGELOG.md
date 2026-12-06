@@ -11,8 +11,11 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
   already has cards. Unchanged chunks keep theirs; only the others are generated, when you decide. Cards already reviewed are
   never deleted; those not reviewed yet of the old text are, after a confirmation giving their number.
 
+- **Parts**: a document is divided into parts, from its main headings; in the preparation, "Parties" cuts a part where
+  you click, merges two parts or renames one.
+
 ### Changed
-- Database schema v18 (migrated at the first start; going back needs the backup).
+- Database schema v19 (migrated at the first start; going back needs the backup).
 
 ## [0.4.0] — 2026-12-03
 

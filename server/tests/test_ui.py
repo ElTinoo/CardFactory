@@ -963,3 +963,50 @@ def test_changing_the_text_after_the_generation(page, live, tmp_path):
     page.click("button.chip:has-text('Toutes')")
     expect(page.locator(".mini:has-text('ancien texte')")).to_have_count(1)
     assert page.errors == []
+
+
+def test_parts_of_a_document(page, live, tmp_path):
+    login(page)
+    p1 = PageSpec().heading("1. Engines", 18).paragraph(10, tag="ENG")
+    p2 = PageSpec().heading("2. Radio", 18).paragraph(9, tag="RADA").paragraph(9, tag="RADB")
+    path = tmp_path / "parts.pdf"
+    path.write_bytes(to_bytes(build([p1, p2])))
+    page.set_input_files("#file-input", str(path))
+    page.wait_for_url(re.compile(r"#/doc/\d+$"))
+    page.wait_for_selector(".prep-page", timeout=30000)
+    labels = page.locator(".part-label")
+    expect(labels).to_have_count(2)
+    expect(labels.nth(1)).to_contain_text("Partie 2 : 2. Radio")
+
+    page.click("button.chip:has-text('Parties')")
+    sheet = page.locator(".prep-page").nth(1).locator(".prep-overlay")
+    sheet.evaluate("el => el.scrollIntoView({block: 'center'})")
+    layout = json.loads(page.evaluate("async () => JSON.stringify(await (await fetch('/api/documents/1/layout')).json())"))
+    line = next(x for x in layout["pages"][1]["lines"] if "RADB" in x["text"])
+    b = sheet.bounding_box()
+    page.mouse.click(b["x"] + b["width"] * 0.5, b["y"] + b["height"] * (line["y0"] - 2) / layout["pages"][1]["height"])
+    expect(page.locator(".part-cut.pending")).to_have_count(1)
+    page.once("dialog", lambda d: d.accept("Radio, suite"))
+    page.locator(".part-cut.pending button:has-text('Renommer')").click()
+    page.once("dialog", lambda d: d.accept("Moteurs"))
+    labels.nth(0).locator("button:has-text('Renommer')").click()
+    expect(page.locator(".prep-bar")).to_contain_text("2 changements de partie")
+    page.click("button:has-text('Enregistrer et redécouper')")
+    expect(labels).to_have_count(3, timeout=20000)
+    expect(labels.nth(0)).to_contain_text("Moteurs")
+    expect(labels.nth(2)).to_contain_text("Partie 3 : Radio, suite")
+    if shots := os.environ.get("UI_SHOTS"):
+        sheet.evaluate("el => el.scrollIntoView({block: 'center'})")
+        page.screenshot(path=f"{shots}/parts.png")
+
+    chunks = json.loads(page.evaluate("async () => JSON.stringify(await (await fetch('/api/documents/1/chunks')).json())"))
+    assert [c["part"] for c in chunks] == ["Moteurs", "2. Radio", "Radio, suite"]
+    assert "RADB" in chunks[2]["text"] and "RADA" not in chunks[2]["text"]
+
+    page.click("button.chip:has-text('Parties')")
+    labels.nth(1).locator("button[aria-label='Fusionner avec la partie précédente']").click()
+    expect(page.locator(".part-cut.merged")).to_have_count(1)
+    page.click("button:has-text('Enregistrer et redécouper')")
+    expect(labels).to_have_count(2, timeout=20000)
+    expect(labels.nth(1)).to_contain_text("Partie 2 : Radio, suite")
+    assert page.errors == []

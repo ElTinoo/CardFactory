@@ -2,7 +2,7 @@
 title: Upload, extraction and chunking
 tags: [server, pipeline, pdf]
 sources: [server/app/api/documents.py, server/app/documents.py, server/app/pipeline/extractor.py, server/app/pipeline/extract_child.py, server/app/pipeline/pdf.py]
-updated: 2026-12-03
+updated: 2026-12-06
 ---
 
 # Upload, extraction and chunking
@@ -78,6 +78,23 @@ extractor writes it to `FILES_DIR/layout/<sha256>.json`; page images are rendere
 `app.pipeline.render_child` (same isolation as the extraction) and cached in `FILES_DIR/pages/<sha256>/`. Both are
 deleted with the PDF (purge, deletion: `extractor.remove_derived`). The rules can change even once cards exist:
 [Changing the text after the generation](changes.md).
+
+## Parts
+A document is divided into **parts** (`pdf.Part`): one per level-1 heading, and where the user cuts. Each chunk belongs to
+one part (`Chunk.part_no`, `Chunk.part`: its name); later, each can be reviewed and generated again on its own, and be a
+sub-deck in Anki.
+
+- `Rules.cuts` (`pdf.Cut`: `page`, `y`, `cut`, `name`): a cut belongs to the first kept line of its page whose middle is at
+  or below `y` (`Rules.mark_cuts`); on a page read by the model, the blocks have `y` = 10, 20, … in their order. `cut` true
+  starts a part there, false removes the part of a level-1 heading (a merge), None only names it; page 0 names the first
+  part, before any cut.
+- `build_sections` gives each section its part (`Section.part`) and the number of the user's cuts before it
+  (`Section.hard`). **Only the user's cuts are strict borders** of the chunks: without any, the chunks are exactly those of
+  earlier versions (a slide deck has a level-1 heading per slide; its tiny chunks are still merged). A chunk belongs to the
+  part holding most of its text, so a tiny part merged into its neighbour disappears from the list.
+- Default names: the heading's text, the line's text for a cut in the middle of a section, and for the first part its first
+  heading or the document's title. A section split by a cut keeps its heading, for the model.
+- The layout lists, per page, the parts starting there (`parts`: `no`, `name`, `page`, `y`, `auto`).
 
 ## Calibrating
 `python -m app.cli extract file.pdf --target-tokens N` prints removed lines, excluded pages, headings and chunks

@@ -196,4 +196,78 @@ def test_extraction_serializes(tmp_path):
     data = to_bytes(build([PageSpec().heading("Title").paragraph()]))
     d = pdf.extract_file(write(tmp_path, data), target_tokens=1500, max_pages=10).to_dict()
     assert set(d) >= {"title", "page_count", "pages", "chunks", "headings", "removed_lines"}
-    assert set(d["chunks"][0]) == {"idx", "page_start", "page_end", "heading_path", "text"}
+    assert set(d["chunks"][0]) == {"idx", "page_start", "page_end", "heading_path", "text", "part_no", "part"}
+
+
+# --- parts ---------------------------------------------------------------------------------------
+
+
+def _x(pages, target_tokens=1500, **kw):
+    return pdf.extract(build(pages), target_tokens=target_tokens, **kw)
+
+
+def _parts_doc():
+    p1 = PageSpec().heading("1. Engines", 20).paragraph(3, tag="E1").heading("1.1 Start", 14).paragraph(3, tag="E2")
+    p2 = PageSpec().heading("2. Radio", 20).paragraph(3, tag="R1").paragraph(3, tag="R2")
+    return [p1, p2]
+
+
+def _line(pages, page, tag):
+    ex = _x(pages, target_tokens=1500)
+    line = next(x for x in ex.layout[page - 1]["lines"] if tag in x["text"])
+    return (line["y0"] + line["y1"]) / 2
+
+
+def test_level_one_headings_make_the_parts_without_changing_the_chunks():
+    ex = _x(_parts_doc(), target_tokens=1500)
+    assert [(p.name, p.page, p.auto) for p in ex.parts] == [("1. Engines", 1, True), ("2. Radio", 2, True)]
+    assert [(c.part_no, c.part) for c in ex.chunks] == [(0, "1. Engines"), (1, "2. Radio")]
+    assert [p["name"] for p in ex.layout[1]["parts"]] == ["2. Radio"]
+
+
+def test_a_cut_of_the_user_starts_a_part_and_splits_the_chunk():
+    pages = _parts_doc()
+    y = _line(pages, 2, "R2")
+    ex = _x(pages, target_tokens=1500, rules=pdf.Rules.parse({"cuts": [{"page": 2, "y": y, "cut": True, "name": "Radio, suite"}]}))
+    assert [p.name for p in ex.parts] == ["1. Engines", "2. Radio", "Radio, suite"]
+    assert ex.parts[2].auto is False
+    last = ex.chunks[-1]
+    assert (last.part_no, last.part) == (2, "Radio, suite") and "R2" in last.text and "R1" not in last.text
+    assert last.heading_path == "2. Radio"  # the passage keeps its heading for the model
+
+
+def test_removing_a_cut_merges_two_parts():
+    pages = _parts_doc()
+    y = _line(pages, 2, "2. Radio")
+    before = _x(pages, target_tokens=1500)
+    ex = _x(pages, target_tokens=1500, rules=pdf.Rules.parse({"cuts": [{"page": 2, "y": y, "cut": False}]}))
+    assert [p.name for p in ex.parts] == ["1. Engines"] and {c.part_no for c in ex.chunks} == {0}
+    assert [c.text for c in ex.chunks] == [c.text for c in before.chunks]  # only the user's cuts split chunks
+
+
+def test_renaming_parts():
+    pages = _parts_doc()
+    y = _line(pages, 2, "2. Radio")
+    ex = _x(pages, target_tokens=1500, rules=pdf.Rules.parse(
+        {"cuts": [{"page": 2, "y": y, "cut": None, "name": "Communications"}, {"page": 0, "y": 0, "cut": None, "name": "Ignored"}]}))
+    assert [p.name for p in ex.parts] == ["1. Engines", "Communications"]  # the first part starts at a heading here
+    p = PageSpec().paragraph(12, tag="Intro").heading("1. Engines", 20).paragraph(12)
+    ex = _x([p], target_tokens=150, rules=pdf.Rules.parse({"cuts": [{"page": 0, "y": 0, "name": "Préambule"}]}))
+    assert [(x.name, x.auto) for x in ex.parts] == [("Préambule", None), ("1. Engines", True)]
+
+
+def test_a_cut_on_a_page_read_by_the_model():
+    pages = [PageSpec().heading("1. Engines", 20).paragraph(3), PageSpec()]
+    texts = {2: "Intro du chapitre.\n\nSuite du chapitre."}
+    ex = _x(pages, target_tokens=1500, texts=texts, rules=pdf.Rules.parse({"cuts": [{"page": 2, "y": 20, "cut": True, "name": "Fin"}]}))
+    assert [p.name for p in ex.parts] == ["1. Engines", "Fin"]
+    assert "Suite du chapitre." in ex.chunks[-1].text and "Intro" not in ex.chunks[-1].text
+
+
+@pytest.mark.parametrize("bad", [
+    {"cuts": [{"page": -1, "y": 0, "cut": True}]}, {"cuts": [{"page": 0, "y": 0, "cut": True}]},
+    {"cuts": [{"page": 1}]}, {"cuts": [{"page": 1, "y": 0, "cut": True, "name": "x" * 101}]}, {"cuts": "x"},
+])
+def test_invalid_cuts(bad):
+    with pytest.raises(ValueError):
+        pdf.Rules.parse(bad)

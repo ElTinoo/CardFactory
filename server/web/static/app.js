@@ -864,6 +864,7 @@ const PREP_MODES = [
   ["restore", "Réintégrer une zone"],
   ["describe", "Décrire un schéma"],
   ["occlude", "Cacher les étiquettes"],
+  ["parts", "Parties"],
 ];
 const PAGE_REASONS = { toc: "sommaire", blank: "page vide", user: "exclue par vous" };
 const READ_JOB = { waiting: "lecture en attente", running: "lecture en cours…", failed: "lecture échouée" };
@@ -882,13 +883,14 @@ async function prepareSection(c) {
   }
   const saved = JSON.stringify(data.rules);
   const rules = JSON.parse(saved);
+  rules.cuts ||= [];
   const locked = data.locked;
   document.body.classList.remove("prep-drawing");  // left on by a tool, in another document
   let mode = "view";
   const pageNodes = new Map();
   const edits = new Map();  // page → text being corrected, not saved yet
 
-  const dirty = () => JSON.stringify(rules) !== saved;
+  const dirty = () => JSON.stringify({ ...rules, cuts: rules.cuts.length ? rules.cuts : undefined }) !== saved;
   const save = el("button", { type: "button", class: "primary", disabled: true, onclick: async () => {
     if (edits.size) return toast("Validez ou annulez d'abord les corrections de texte en cours.", "error");  // the masks stay (maskDrafts)
     save.disabled = true;
@@ -910,13 +912,14 @@ async function prepareSection(c) {
     save.disabled = reset.disabled = !d || !!locked;
     bar.hidden = !d;
     const nPages = Object.keys(rules.pages).length, nZones = rules.zones.length;
-    changes.textContent = `${plural(nPages, "règle de page", "règles de page")} · ${plural(nZones, "zone", "zones")}${d ? " · non enregistré" : ""}`;
+    const nCuts = rules.cuts.filter((x) => x.page).length;
+    changes.textContent = `${plural(nPages, "règle de page", "règles de page")} · ${plural(nZones, "zone", "zones")}${nCuts ? ` · ${plural(nCuts, "changement de partie", "changements de partie")}` : ""}${d ? " · non enregistré" : ""}`;
   };
 
   const modeChips = el("div", { class: "row", role: "group", "aria-label": "Outil" });
   const drawModes = () => clear(modeChips, PREP_MODES.map(([key, label]) => el("button", { type: "button", class: "chip",
     "aria-pressed": String(mode === key), disabled: key === "occlude" ? data.purged : !!locked && key !== "view",
-    onclick: () => { mode = key; drawModes(); document.body.classList.toggle("prep-drawing", mode !== "view"); } }, label)));
+    onclick: () => { mode = key; drawModes(); document.body.classList.toggle("prep-drawing", mode !== "view"); document.body.classList.toggle("prep-parts", mode === "parts"); } }, label)));
   drawModes();
 
   const from = el("input", { type: "number", min: 1, max: data.pages.length, id: "keep-from", class: "page-input", placeholder: "1" });
@@ -975,6 +978,7 @@ async function prepareSection(c) {
         } }, "×")), z, p);
       overlay.append(zone);
     });
+    for (const marker of partMarkers(p)) overlay.append(marker);
     const figures = zonesOn(reading, n);
     figures.forEach((z, i) => overlay.append(box(el("div", { class: "prep-zone describe" }, el("span", { class: "zone-label" }, `schéma ${i + 1}`)), z, p)));
     const hidden = occlusionsOn(reading, n);
@@ -993,6 +997,58 @@ async function prepareSection(c) {
         el("div", { class: `prep-sheet${state.out && !hasText ? " out" : ""}` }, img, overlay),
         hasText ? pageEditor(n, read) : null),
       ...figures.map(figurePanel), ...hidden.map(occlusionPanel));
+  }
+
+  // Parts: where they start (level-1 headings, or the user's cuts), saved or not yet. A cut points at the first line at or
+  // below its `y`; on a page read by the model, at its first block (y 10).
+  const near = (a, b) => Math.abs(a - b) <= 1;
+  const ruleAt = (page, y) => rules.cuts.find((x) => x.page === page && near(x.y, y));
+  const partNo = (part) => data.pages.flatMap((q) => q.parts || []).findIndex((x) => x === part) + 1;
+  function partMarkers(p) {
+    const out = [];
+    const marker = (y, label, cls, actions) => {
+      const top = p.read ? 0 : Math.max(0, y - 9);
+      const node = box(el("div", { class: `part-cut ${cls}` }, el("span", { class: "part-label" }, label, ...actions)),
+        { x0: 0, x1: p.width, y0: top, y1: top + 1 }, p);
+      return node;
+    };
+    const rename = (current, set) => locked ? null : el("button", { type: "button", class: "part-action", onclick: (e) => {
+      e.stopPropagation();
+      const name = prompt("Nom de la partie (et de son sous-paquet) :", current);
+      if (name == null) return;
+      set(name.trim().replace(/\s+/g, " ").slice(0, 100));
+      drawPage(p.page);
+      refreshBar();
+    } }, "Renommer");
+    const remove = (title, fn) => locked ? null : el("button", { type: "button", class: "part-action", "aria-label": title, title, onclick: (e) => {
+      e.stopPropagation(); fn(); drawPage(p.page); refreshBar();
+    } }, "×");
+    for (const part of p.parts || []) {
+      const first = part.auto === null;
+      const rule = first ? rules.cuts.find((x) => x.page === 0) : ruleAt(p.page, part.y);
+      const name = rule?.name || part.name;
+      if (rule?.cut === false) {
+        out.push(marker(part.y, `Fusionnée avec la partie précédente : ${part.name}`, "merged",
+          [remove("Garder cette partie", () => rules.cuts.splice(rules.cuts.indexOf(rule), 1))]));
+        continue;
+      }
+      const setName = (v) => {
+        if (first) { if (rule) rule.name = v; else rules.cuts.push({ page: 0, y: 0, cut: null, name: v }); }
+        else if (rule) rule.name = v;
+        else rules.cuts.push({ page: p.page, y: part.y, cut: null, name: v });
+      };
+      out.push(marker(part.y, `Partie ${partNo(part)} : ${name}`, part.auto === false ? "user" : "", [rename(name, setName),
+        first ? null : remove("Fusionner avec la partie précédente", () => {
+          if (part.auto === false) rules.cuts.splice(rules.cuts.indexOf(rule), 1);
+          else if (rule) { rule.cut = false; rule.name = ""; }
+          else rules.cuts.push({ page: p.page, y: part.y, cut: false, name: "" });
+        })]));
+    }
+    for (const rule of rules.cuts.filter((x) => x.page === p.page && x.cut && !(p.parts || []).some((s) => near(s.y, x.y)))) {
+      out.push(marker(rule.y, `Nouvelle partie${rule.name ? ` : ${rule.name}` : ""} (après enregistrement)`, "pending",
+        [rename(rule.name, (v) => { rule.name = v; }), remove("Retirer cette coupure", () => rules.cuts.splice(rules.cuts.indexOf(rule), 1))]));
+    }
+    return out;
   }
 
   function readButton(n, read, rule) {
@@ -1189,6 +1245,18 @@ async function prepareSection(c) {
         Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)) * p.height];
     };
     overlay.addEventListener("pointerdown", (e) => {
+      if (mode === "parts" && !locked && e.button === 0 && !e.target.closest("button")) {
+        e.preventDefault();
+        // the line the part will start at (the server takes the first one at or below the cut)
+        const below = p.lines.filter((l) => l.decision === "kept").map((l) => (l.y0 + l.y1) / 2).find((m) => m >= at(e)[1] - 1);
+        if (!p.read && below === undefined) return;
+        const y = p.read ? 10 : below;
+        if (ruleAt(n, y) || (p.parts || []).some((s) => near(s.y, y))) return;
+        rules.cuts.push({ page: n, y, cut: true, name: "" });
+        drawPage(n);
+        refreshBar();
+        return;
+      }
       if (mode === "view" || (locked && mode !== "occlude") || e.button !== 0 || e.target.closest("button")) return;
       e.preventDefault();
       start = at(e);
@@ -1238,7 +1306,7 @@ async function prepareSection(c) {
       c.total ? [" ", el("a", { href: `#/doc/${c.id}/document` }, "Voir les cartes sur le document")] : null) : el("p", { class: "small muted" },
       c.total ? ["Des cartes existent déjà : vous pouvez quand même changer le texte. Seuls les morceaux modifiés seront à générer, quand vous le déciderez, et les cartes déjà relues restent. ",
         el("a", { href: `#/doc/${c.id}/document` }, "Voir les cartes sur le document"), ". "] : null,
-      "Ce que l'outil retire est surligné en rouge, les titres repérés en bleu. Excluez des pages, ou choisissez un outil puis dessinez une zone sur la page. Les règles s'appliquent au prochain découpage. Pour un schéma, une carte ou une photo utile, « Décrire un schéma » demande au modèle un texte, que vous vérifiez ; « Cacher les étiquettes » en fait des cartes où il faut retrouver chaque étiquette à sa place."),
+      "Ce que l'outil retire est surligné en rouge, les titres repérés en bleu. Excluez des pages, ou choisissez un outil puis dessinez une zone sur la page. Les règles s'appliquent au prochain découpage. Pour un schéma, une carte ou une photo utile, « Décrire un schéma » demande au modèle un texte, que vous vérifiez ; « Cacher les étiquettes » en fait des cartes où il faut retrouver chaque étiquette à sa place. « Parties » découpe le document en parties, une par sous-paquet Anki si vous le voulez : cliquez juste au-dessus d'une ligne pour qu'une partie commence là, × pour fusionner une partie avec la précédente."),
     el("div", { class: "panel stack" }, locked ? null : range,
       el("div", { class: "row small prep-legend" },
         el("span", { class: "legend removed" }, "retiré par l'outil"), el("span", { class: "legend heading" }, "titre"),

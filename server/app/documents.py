@@ -116,15 +116,16 @@ def _replace_chunks(conn: sqlite3.Connection, doc_id: int, new: list[dict[str, A
     conn.execute("UPDATE chunks SET idx = -id, state = CASE state WHEN 'current' THEN 'retired' ELSE state END"
                  " WHERE document_id = ?", (doc_id,))
     for c in new:
-        place = (c["idx"], c["page_start"], c["page_end"], c["heading_path"])
+        place = (c["idx"], c["page_start"], c["page_end"], c["heading_path"], c.get("part_no", 0), c.get("part", ""))
         if same := old.get(c["text"]):
             row = next((r for r in same if r["page_start"] == c["page_start"]), same[0])
             same.remove(row)
-            conn.execute("UPDATE chunks SET idx = ?, page_start = ?, page_end = ?, heading_path = ?, state = 'current'"
+            conn.execute("UPDATE chunks SET idx = ?, page_start = ?, page_end = ?, heading_path = ?, part_no = ?, part = ?,"
+                         " state = 'current'"
                          " WHERE id = ?", (*place, row["id"]))
         else:
-            conn.execute("INSERT INTO chunks (idx, page_start, page_end, heading_path, document_id, text)"
-                         " VALUES (?, ?, ?, ?, ?, ?)", (*place, doc_id, c["text"]))
+            conn.execute("INSERT INTO chunks (idx, page_start, page_end, heading_path, part_no, part, document_id, text)"
+                         " VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (*place, doc_id, c["text"]))
     conn.execute("DELETE FROM chunks WHERE document_id = ? AND state != 'current'"
                  " AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.chunk_id = chunks.id)"
                  " AND NOT EXISTS (SELECT 1 FROM card_drafts d WHERE d.chunk_id = chunks.id)", (doc_id,))

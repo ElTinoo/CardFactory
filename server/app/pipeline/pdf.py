@@ -70,6 +70,8 @@ class Line:
     # Blocks of a page read by the vision model: 0 = a whole paragraph, 1-3 = a heading; None = a PDF line.
     read: int | None = None
     marks: list[tuple[int, int]] = field(default_factory=list)  # highlighted parts of `text`
+    cut: bool | None = None  # the user's choice: a part starts here (True), or not (False); None: level-1 headings do
+    part_name: str = ""  # the user's name for the part starting here
 
 
 @dataclass
@@ -96,10 +98,23 @@ class Chunk:
     page_end: int
     heading_path: str
     text: str
+    part_no: int = 0  # the part of the document it belongs to (one sub-deck each, if the user wants)
+    part: str = ""
 
     @property
     def tokens(self) -> int:
         return estimate_tokens(self.text)
+
+
+@dataclass
+class Part:
+    """Where a part starts: `page` and `y` (the middle of its first line; for a page read by the model, 10 × the block's rank),
+    `auto` when a level-1 heading made it, None for the first part, which starts with the document."""
+
+    name: str
+    page: int
+    y: float
+    auto: bool | None
 
 
 @dataclass
@@ -109,6 +124,7 @@ class Extraction:
     pages: list[PageInfo]
     chunks: list[Chunk]
     headings: list[Heading] = field(default_factory=list)
+    parts: list[Part] = field(default_factory=list)
     removed_lines: list[str] = field(default_factory=list)
     body_style: str = ""
     # What the extraction did, page by page, for the preparation viewer (see layout_page()).
@@ -122,6 +138,8 @@ class Extraction:
 
 ZONE_MODES = ("exclude", "keep", "restore")
 MAX_ZONES = 500
+MAX_CUTS = 500
+MAX_PART_NAME = 100
 
 
 @dataclass(frozen=True)
@@ -144,6 +162,7 @@ class Rules:
 
     pages: dict[int, str] = field(default_factory=dict)  # page → "exclude" | "include"
     zones: tuple[Zone, ...] = ()
+    cuts: tuple["Cut", ...] = ()
 
     @classmethod
     def parse(cls, data) -> "Rules":
@@ -173,14 +192,54 @@ class Rules:
             if zone.page < 1 or zone.mode not in ZONE_MODES or zone.x1 <= zone.x0 or zone.y1 <= zone.y0:
                 raise ValueError("zone invalide")
             zones.append(zone)
-        return cls(pages, tuple(zones))
+        cuts = []
+        raw_cuts = data.get("cuts") or []
+        if not isinstance(raw_cuts, list) or len(raw_cuts) > MAX_CUTS:
+            raise ValueError("parties invalides")
+        for c in raw_cuts:
+            try:
+                cut = Cut(int(c["page"]), float(c["y"]), bool(c["cut"]) if c.get("cut") is not None else None,
+                          " ".join(str(c.get("name") or "").split()))
+            except (KeyError, TypeError, ValueError):
+                raise ValueError("partie invalide") from None
+            if cut.page < 0 or (cut.page == 0 and cut.cut is not None) or len(cut.name) > MAX_PART_NAME:
+                raise ValueError("partie invalide")
+            cuts.append(cut)
+        return cls(pages, tuple(zones), tuple(cuts))
 
     def to_dict(self) -> dict:
-        return {"pages": {str(k): v for k, v in sorted(self.pages.items())},
-                "zones": [asdict(z) for z in self.zones]}
+        out = {"pages": {str(k): v for k, v in sorted(self.pages.items())},
+               "zones": [asdict(z) for z in self.zones]}
+        if self.cuts:
+            out["cuts"] = [asdict(c) for c in self.cuts]
+        return out
 
     def zones_on(self, page: int, mode: str) -> list[Zone]:
         return [z for z in self.zones if z.page == page and z.mode == mode]
+
+    def first_part_name(self) -> str:
+        return next((c.name for c in self.cuts if c.page == 0), "")
+
+    def mark_cuts(self, lines: list["Line"]) -> None:
+        """Each cut belongs to the first line of its page at or below `y` (the user clicks between two lines)."""
+        for cut in self.cuts:
+            if cut.page == 0:
+                continue
+            line = next((x for x in lines if x.page == cut.page and (x.y0 + x.y1) / 2 >= cut.y - 1), None)
+            if line is not None:
+                line.cut = cut.cut if cut.cut is not None else line.cut
+                line.part_name = cut.name or line.part_name
+
+
+@dataclass(frozen=True)
+class Cut:
+    """A part starts at this line (`cut` true), or does not even at a level-1 heading (false); `cut` None only names it.
+    Page 0: the name of the first part."""
+
+    page: int
+    y: float
+    cut: bool | None
+    name: str = ""
 
 
 def estimate_tokens(text: str) -> int:
@@ -368,13 +427,14 @@ def read_blocks(text: str, page_no: int) -> list[Line]:
 
         def flush():
             if paragraph:
-                out.append(Line(page_no, i, "\n".join(paragraph), 0, "", False, read=0))
+                out.append(Line(page_no, i, "\n".join(paragraph), 0, "", False, y0=10 * (len(out) + 1), y1=10 * (len(out) + 1), read=0))
                 paragraph.clear()
 
         for line in _close_marks(block.splitlines()):
             if m := re.match(r"^(#{1,6})\s+(\S.*)$", HL_CHARS.sub("", line)):
                 flush()
-                out.append(Line(page_no, i, m[2].strip(), 0, "", False, read=min(MAX_LEVEL, len(m[1]))))
+                out.append(Line(page_no, i, m[2].strip(), 0, "", False, y0=10 * (len(out) + 1), y1=10 * (len(out) + 1),
+                                read=min(MAX_LEVEL, len(m[1]))))
             elif line.strip():
                 paragraph.append(line.rstrip())
         flush()
@@ -445,6 +505,8 @@ class Section:
     path: list[str]
     level: int
     paragraphs: list[tuple[int, str]]  # (page, text)
+    part: int = 0
+    hard: int = 0  # how many cuts of the user before it: chunks never mix two (the parts of level-1 headings may)
 
     def text(self) -> str:
         parts = []
@@ -512,7 +574,7 @@ def _starts_paragraph(prev: Line, line: Line) -> bool:
 
 def build_sections(
     lines: list[Line], body: tuple[float, str], page_count: int
-) -> tuple[list[Section], list[Heading]]:
+) -> tuple[list[Section], list[Heading], list[Part]]:
     block_sizes = collections.Counter((line.page, line.block) for line in lines)
     flags = [line.read is None and is_heading_candidate(line, body, block_sizes[(line.page, line.block)])
              for line in lines]
@@ -524,6 +586,9 @@ def build_sections(
     stack: list[tuple[int, str]] = []
     pending: list[Line] = []
     cand_i = 0
+    parts = [Part("", 0, 0, None)]
+    named_by: list[Line | None] = [None]  # the heading that gave the part its name (a wrapped one grows)
+    hard = [0]
 
     def flush_paragraph():
         if pending:
@@ -534,14 +599,31 @@ def build_sections(
         while stack and stack[-1][0] >= level:
             stack.pop()
         stack.append((level, text))
-        sections.append(Section([t for _, t in stack], level, []))
+        sections.append(Section([t for _, t in stack], level, [], len(parts) - 1, hard[0]))
         headings.append(Heading(page, level, text))
+
+    def start_part(line: Line, level: int | None) -> bool:
+        """Before `line` (a heading of this level, or None): a new part if it is the user's choice or a level-1 heading."""
+        if not (line.cut if line.cut is not None else level == 1):
+            return False
+        flush_paragraph()
+        hard[0] += line.cut is True
+        part = Part(line.part_name or line.text[:MAX_PART_NAME], line.page, (line.y0 + line.y1) / 2,
+                    line.cut is None)
+        if not any(s.paragraphs for s in sections if s.part == len(parts) - 1):
+            parts[-1], named_by[-1] = part, None if line.part_name or level is None else line  # nothing yet: same part
+        else:
+            parts.append(part)
+            named_by.append(None if line.part_name or level is None else line)
+        return True
 
     prev: Line | None = None
     prev_was_heading = False
     for line, is_head in zip(lines, flags):
         if line.read is not None:
             flush_paragraph()
+            if start_part(line, line.read or None) and not line.read:
+                sections.append(Section(list(sections[-1].path), sections[-1].level, [], len(parts) - 1, hard[0]))
             if line.read:
                 open_section(line.read, line.text, line.page)
             else:
@@ -552,6 +634,7 @@ def build_sections(
             level = levels_by_cand[cand_i]
             cand_i += 1
             flush_paragraph()
+            start_part(line, level)
             current = sections[-1]
             empty = not current.paragraphs and current.path
             if empty and _normalize(current.path[-1]) == _normalize(line.text):
@@ -572,6 +655,8 @@ def build_sections(
             ):
                 # A heading wrapped on two lines.
                 merged = f"{current.path[-1]} {line.text}"
+                if named_by[-1] is not None and parts[-1].name == current.path[-1][:MAX_PART_NAME]:
+                    parts[-1].name = merged[:MAX_PART_NAME]
                 current.path[-1] = merged
                 stack[-1] = (stack[-1][0], merged)
                 headings[-1].text = merged
@@ -579,13 +664,15 @@ def build_sections(
                 open_section(level, line.text, line.page)
             prev_was_heading = True
         else:
-            if prev is not None and (prev_was_heading or _starts_paragraph(prev, line) or line.text.startswith("• ")):
+            if start_part(line, None):
+                sections.append(Section(list(sections[-1].path), sections[-1].level, [], len(parts) - 1, hard[0]))
+            elif prev is not None and (prev_was_heading or _starts_paragraph(prev, line) or line.text.startswith("• ")):
                 flush_paragraph()
             pending.append(line)
             prev_was_heading = False
         prev = line
     flush_paragraph()
-    return [s for s in sections if s.paragraphs or s.path], headings
+    return [s for s in sections if s.paragraphs or s.path], headings, parts
 
 
 def _split_long(paragraph: str, max_chars: int) -> list[str]:
@@ -613,12 +700,12 @@ def _units(section: Section, max_chars: int) -> list[Section]:
     """A section, split into several units when it is too long on its own."""
     if len(section.text()) <= max_chars:
         return [section]
-    units, current = [], Section(section.path, section.level, [])
+    units, current = [], Section(section.path, section.level, [], section.part, section.hard)
     for page, paragraph in section.paragraphs:
         for piece in _split_long(paragraph, max_chars):
             if current.paragraphs and len(current.text()) + len(piece) + 2 > max_chars:
                 units.append(current)
-                current = Section(section.path, section.level, [])
+                current = Section(section.path, section.level, [], section.part, section.hard)
             current.paragraphs.append((page, piece))
     if current.paragraphs:
         units.append(current)
@@ -644,6 +731,9 @@ def _merge_small(groups: list[list[Section]], min_chars: int, max_chars: int) ->
     out: list[list[Section]] = []
     carry: list[Section] = []
     for group in groups:
+        if carry and carry[0].hard != group[0].hard:  # never across a cut of the user
+            out.append(carry)
+            carry = []
         group = carry + group
         carry = []
         if _size(group) < min_chars:
@@ -651,7 +741,7 @@ def _merge_small(groups: list[list[Section]], min_chars: int, max_chars: int) ->
             continue
         out.append(group)
     if carry:
-        if out and _size(out[-1]) + _size(carry) <= max_chars:
+        if out and out[-1][0].hard == carry[0].hard and _size(out[-1]) + _size(carry) <= max_chars:
             out[-1] = out[-1] + carry
         else:
             out.append(carry)
@@ -666,7 +756,11 @@ def _chunk_path(group: list[Section]) -> str:
     return " ; ".join(tops)[:300]
 
 
-def build_chunks(sections: list[Section], target_tokens: int) -> list[Chunk]:
+def build_chunks(sections: list[Section], target_tokens: int, parts: list[Part] | None = None,
+                 used: list[int] | None = None) -> list[Chunk]:
+    """`parts`: their names. A chunk belongs to the part holding most of its text: a tiny part merged into its neighbour
+    disappears. Only the user's cuts are strict borders, so that without any the chunks are those of earlier versions.
+    `used` receives the index in `parts` of each part kept, in order."""
     target = target_tokens * CHARS_PER_TOKEN
     max_chars = int(target * 1.5)
     units = [u for s in sections for u in _units(s, max_chars)]
@@ -676,7 +770,7 @@ def build_chunks(sections: list[Section], target_tokens: int) -> list[Chunk]:
         if groups:
             group = groups[-1]
             size = sum(len(u.text()) + 2 for u in group)
-            same_top = (group[0].path[:1] == unit.path[:1]) or not group[0].path
+            same_top = ((group[0].path[:1] == unit.path[:1]) or not group[0].path) and group[0].hard == unit.hard
             continuation = unit.path == group[-1].path  # pieces of one long section stay apart
             if same_top and not continuation and size + len(unit.text()) <= target:
                 group.append(unit)
@@ -684,13 +778,22 @@ def build_chunks(sections: list[Section], target_tokens: int) -> list[Chunk]:
         groups.append([unit])
     groups = _merge_small(groups, min_chars=target // 4, max_chars=max_chars)
 
-    chunks = []
+    chunks: list[Chunk] = []
+    numbers: dict[int, int] = {}
     for group in groups:
         pages = [p for u in group for p in u.pages] or [0]
         text = "\n\n".join(u.text() for u in group).strip()
         text = text.replace(HL_OPEN, highlights.OPEN).replace(HL_CLOSE, highlights.CLOSE)
         if text:
-            chunks.append(Chunk(len(chunks), min(pages), max(pages), _chunk_path(group), text))
+            sizes = collections.Counter()
+            for u in group:
+                sizes[u.part] += len(u.text())
+            part = max(sizes, key=lambda k: (sizes[k], -k))
+            number = numbers.setdefault(part, len(numbers))
+            if used is not None and number == len(used):
+                used.append(part)
+            chunks.append(Chunk(len(chunks), min(pages), max(pages), _chunk_path(group), text, number,
+                                parts[part].name if parts else ""))
     return chunks
 
 
@@ -782,16 +885,24 @@ def extract(doc: pymupdf.Document, *, target_tokens: int, fallback_title: str = 
         decisions[n] = page_decisions
 
     body = body_style([line for line in kept if line.read is None])
-    sections, headings = build_sections(kept, body, doc.page_count)
-    chunks = build_chunks(sections, target_tokens)
+    rules.mark_cuts(kept)
+    sections, headings, parts = build_sections(kept, body, doc.page_count)
+    title = guess_title(doc, raw.get(1, []), next((b.text for b in kept if b.read), fallback_title))
+    if parts[0].auto is None:  # the first part, before any cut
+        first = next((s for s in sections if s.part == 0 and s.path), None)
+        parts[0].name = rules.first_part_name() or (first.path[0][:MAX_PART_NAME] if first else title[:MAX_PART_NAME])
+    used: list[int] = []
+    chunks = build_chunks(sections, target_tokens, parts, used)
+    parts = [parts[i] for i in used]
     heading_level = {(h.page, h.text): h.level for h in headings}
-    layout = [layout_page(n, sizes[n], infos[n], decisions[n], heading_level, chunks) for n in raw]
+    layout = [layout_page(n, sizes[n], infos[n], decisions[n], heading_level, chunks, parts) for n in raw]
     return Extraction(
-        title=guess_title(doc, raw.get(1, []), next((b.text for b in kept if b.read), fallback_title)),
+        title=title,
         page_count=doc.page_count,
         pages=list(infos.values()),
         chunks=chunks,
         headings=headings,
+        parts=parts,
         removed_lines=[f"{text} (×{n})" for text, n in removed.most_common(20)],
         body_style=f"{body[1]} {body[0]} pt",
         layout=layout,
@@ -799,7 +910,7 @@ def extract(doc: pymupdf.Document, *, target_tokens: int, fallback_title: str = 
 
 
 def layout_page(n: int, size: tuple[float, float], info: PageInfo, decisions: list[tuple[Line, str]],
-                heading_level: dict[tuple[int, str], int], chunks: list[Chunk]) -> dict:
+                heading_level: dict[tuple[int, str], int], chunks: list[Chunk], parts: list[Part] = ()) -> dict:
     """One page for the preparation viewer: its size (points), why it is excluded, each line's box and
     decision (kept, repeated, page_number, user; "page" when the whole page is set aside), headings,
     and the chunks it belongs to."""
@@ -808,6 +919,7 @@ def layout_page(n: int, size: tuple[float, float], info: PageInfo, decisions: li
         "page": n, "width": round(size[0], 1), "height": round(size[1], 1),
         "excluded": info.excluded, "needs_ocr": info.needs_ocr, "read": info.read,
         "chunks": [c.idx for c in chunks if c.page_start <= n <= c.page_end],
+        "parts": [{"no": i, **asdict(p)} for i, p in enumerate(parts) if p.page == n],  # those starting on this page
         "lines": [
             {"x0": round(line.x0, 1), "y0": round(line.y0, 1), "x1": round(max(line.x1, line.x0 + 1), 1),
              "y1": round(line.y1, 1), "text": line.text[:200],

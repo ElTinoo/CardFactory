@@ -378,3 +378,13 @@ table.scores thead th { font-family: var(--display); }
 .view-chip { display: inline-flex; align-items: center; text-decoration: none; }
 a.prep-zone { text-decoration: none; }
 .review-view { font-size: 14px; white-space: nowrap; }
+
+/* parts of the document */
+.part-cut { position: absolute; border-top: 3px solid #C2410C; pointer-events: none; }
+.part-cut.user, .part-cut.pending { border-top-style: dashed; }
+.part-cut.merged { border-top: 2px dotted #6B7280; }
+.part-label { position: absolute; left: 0; bottom: 1px; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; font-size: 12px; font-weight: 600;
+  background: #FFF7ED; color: #7C2D12; border: 1px solid #FDBA74; border-radius: 6px; padding: 1px 4px 1px 8px; pointer-events: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.part-cut.merged .part-label { background: #F3F4F6; color: #374151; border-color: #D1D5DB; }
+.part-action { min-height: 0; height: 22px; padding: 0 7px; font-size: 12px; border-radius: 5px; }
+body.prep-parts .prep-overlay { cursor: row-resize; }
