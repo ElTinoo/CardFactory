@@ -420,3 +420,8 @@ body.prep-parts .prep-overlay { cursor: row-resize; }
 .lesson-card { margin: 0; white-space: pre-wrap; font-size: 13px; padding: 8px; border-radius: 8px; background: var(--surface-2, rgba(0,0,0,.04)); }
 .lesson-card.before { text-decoration: none; }
 .lesson-card.after { border-left: 3px solid var(--ok); }
+.pill-bar { width: 48px; height: 4px; }
+.queue-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.queue-item { display: flex; flex-direction: column; gap: 3px; }
+.queue-item p { margin: 0; }
+.queue-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

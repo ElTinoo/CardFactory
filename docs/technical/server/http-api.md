@@ -90,7 +90,7 @@ chunk_count, ocr_pages, drafts_total, drafts_to_review, purge_after, purged_at`.
 | PATCH | `/api/drafts/{id}` | `{"action": accept|reject|edit|reset, "fields"?, "tags"?}`; 404, 409 (in Anki), 422 (invalid edit) |
 | POST | `/api/drafts/bulk` | `{"ids": [...≤1000], "action": accept|reject|reset}` → `{"updated"}` |
 | GET | `/api/documents/{id}/review` | `{document, part, counts, drafts}`; `?status=` and `?part=` (number of a part) filters; each draft has `part_no` (null once its passage is gone) and `part` |
-| GET | `/api/overview` | `{now, version, revision, worker, jobs, documents, cards_to_review, anki}` (status banner; `revision`: `CARDFACTORY_REVISION`, the commit of the image, or null) |
+| GET | `/api/overview` | `{now, version, revision, worker, jobs, queue, documents, cards_to_review, anki}` (status banner; `queue`: the launches still running, their progress and time left, `progress.queue`; `revision`: `CARDFACTORY_REVISION`, the commit of the image, or null) |
 
 ## Anki — `api/anki.py`
 | Method | Path | Notes |
@@ -111,7 +111,7 @@ chunk_count, ocr_pages, drafts_total, drafts_to_review, purge_after, purged_at`.
 | Method | Path | Body | Result |
 |---|---|---|---|
 | POST | `/api/worker/heartbeat` | `{worker_id, version?, gpu_free?, models[], gpu_vendor?, gpu_card?, gpu_reason?, config?}` (`config` ≤ 4 KiB: `{pinned, effective}`) | `{"ok": true, "config": {worker settings set on the server}}` |
-| POST | `/api/worker/activity` | `{worker_id, job_id, phase: "loading" \| "running"}`, every 5 s while a job runs | `{"ok": true}`; refreshes `last_seen`; kept in memory (`app.state.worker_activity`), cleared by the next heartbeat; the overview shows it as `worker.activity` `{phase, kind, document, page, seconds}` while the job is leased and the last signal is under 30 s old |
+| POST | `/api/worker/activity` | `{worker_id, job_id, phase: "loading" \| "running"}`, every 5 s while a job runs | `{"ok": true}`; refreshes `last_seen`; kept in memory (`app.state.worker_activity`), cleared by the next heartbeat; the overview shows it as `worker.activity` `{phase, kind, document, page, seconds}` while the job is leased and the last signal is under 30 s old; the first signal for a job sets its `started_at` (time left, [Job queue](job-queue.md#batches-and-the-visible-queue)) |
 | POST | `/api/worker/lease?max=1..50&kinds=generate,ocr,embed` | `{worker_id, models?}` (`null` = any model) | `{"jobs": [{id, kind, model, attempt, lease_until, request: {method, path, body}}]}`; 422 unknown kind |
 | POST | `/api/worker/jobs/{id}/result` | raw engine JSON | `{accepted, status}`; 404 unknown job |
 | POST | `/api/worker/jobs/{id}/fail` | `{error, retryable=true}` | `{accepted, status}` |

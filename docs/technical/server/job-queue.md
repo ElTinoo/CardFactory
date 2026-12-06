@@ -1,8 +1,8 @@
 ---
 title: Job queue
 tags: [server, queue]
-sources: [server/app/queue.py, server/app/worker_api/routes.py]
-updated: 2026-12-02
+sources: [server/app/queue.py, server/app/worker_api/routes.py, server/app/progress.py]
+updated: 2026-12-06
 ---
 
 # Job queue
@@ -14,8 +14,8 @@ State diagram: [Life cycles](../overview/lifecycles.md#job-jobsstatus).
 ## Functions
 | Function | Does |
 |---|---|
-| `enqueue(conn, kind, model, request, now, *, chunk_id=None, context=None)` | validates and inserts a `pending` job; `payload_json` = `LLMRequest` JSON (`EmbedRequest` for `embed`). Refuses unknown kinds, the wrong type of request, an empty model, and `generate`/`ocr` without `output_schema` (`InvalidJobRequest`). |
-| `lease(conn, *, kinds, models, max_jobs, now, lease_seconds, max_attempts)` | in one `BEGIN IMMEDIATE`: `requeue_expired`, pick the model of the **oldest** eligible job, lease up to `max_jobs` jobs of that model (`attempts + 1`, `lease_until = now + lease_seconds`). `models=None` accepts any model; `[]` leases nothing. Returns `LeasedJob`s. |
+| `enqueue(conn, kind, model, request, now, *, chunk_id=None, context=None, batch=None)` | validates and inserts a `pending` job; `batch`: the launch it belongs to (the id of the launch's first job; a job without one starts its own); `payload_json` = `LLMRequest` JSON (`EmbedRequest` for `embed`). Refuses unknown kinds, the wrong type of request, an empty model, and `generate`/`ocr` without `output_schema` (`InvalidJobRequest`). |
+| `lease(conn, *, kinds, models, max_jobs, now, lease_seconds, max_attempts)` | in one `BEGIN IMMEDIATE`: `requeue_expired`, pick the model of the first eligible job **by `batch`, then `id`**, lease up to `max_jobs` jobs of that model in that order (`attempts + 1`, `lease_until = now + lease_seconds`, `started_at = now`). `models=None` accepts any model; `[]` leases nothing. Returns `LeasedJob`s. |
 | `requeue_expired(conn, now, max_attempts)` | expired leases → `failed` if out of attempts, else `pending`; `error = "réservation expirée"`. Runs inside `lease`. |
 | `complete(conn, job_id, result, now, *, hooks, max_attempts)` | stores a result and runs the kind's hook (below). Returns `Outcome(accepted, status)`. |
 | `fail(conn, job_id, error, *, retryable, now, max_attempts)` | only for a `leased` job: back to `pending` if retryable and attempts left, else `failed`. |
@@ -53,3 +53,18 @@ SQLite's `busy_timeout` (5 s) absorbs contention. Index `jobs_queue (status, kin
   run concurrently.
 - `ocr` jobs read a page ([Reading pages](reading.md)); `embed` jobs compare cards: they are created by the lease route when the queue
   has nothing else for the worker ([Similar cards](similar.md)).
+
+## Batches and the visible queue
+A **batch** is one launch: a document's generation (`start_generation`, a part, the changes, `retry_failed`), a reading
+of pages, a Laboratory trial; a figure or an occlusion reading is a batch of one. The cards stage of a two-pass chunk is
+enqueued by the facts hook **in its parent's batch**, so the worker finishes a document, both passes, before the next
+one: ordering by id alone put the cards of document A behind the facts of a document B launched later. No reordering.
+
+`started_at` is set at lease, and again by `/api/worker/activity` when the worker reports a job it was not on (a
+worker leasing several jobs runs them one by one). `server/app/progress.py`:
+
+| Function | Does |
+|---|---|
+| `durations(conn)` | median `finished_at - started_at` of the last 20 `done` jobs per kind of work (`ocr`, `generate:single`, `generate:facts`, `generate:cards`); none below 3 |
+| `queue(conn, now)` | the batches with active jobs (not `embed`: background work), oldest first: `{batch, what (cards, reading, figure, occlusion, trial, other), document_id, trial_id, title, done, failed, total, running, remaining_seconds}`, and the sum `remaining_seconds`. `total` counts the cards stage each active facts job will create; the time left is a median per job still to run, minus what the running one has spent; `null` if a kind of work is not measured yet |
+

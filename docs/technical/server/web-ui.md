@@ -53,7 +53,10 @@ Hash routing; `route()` clears the polling timer and the keyboard handler of the
 **Status pills** (header, every page): Worker and Anki, colored dot (`ok`, `waiting`, `down`, `busy` pulsing; orange
 while the model loads), refreshed every 20 s, every 4 s while the worker works, jobs wait or the view polls, and on each
 view from `GET /api/overview`. While a job runs, the Worker pill says "chargement du modèle" or "au travail", and its panel
-what it works on (page, document, for how long). Clicking one opens a panel: worker state and GPU reason, jobs, Anki state
+what it works on (page, document, for how long), with a small bar (the first launch of the queue) and the time left of the
+whole queue. Clicking one opens a panel: worker state and GPU reason, jobs, the **queue** (each launch in the worker's
+order: "Cartes de « … »", "Lecture de « … »", "Essai « … »"…, its bar, "3 / 12 tâches", the time left, rounded:
+"environ 15 min", by 5 min past 20 min; "Estimation du temps après quelques tâches mesurées." until then), Anki state
 and "Synchroniser maintenant", logout. It replaces the former status page (`#/status` opens the panel). The banner
 still shows what needs attention (jobs waiting for an absent worker, Anki sync error).
 

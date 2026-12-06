@@ -134,6 +134,8 @@ def activity(body: Activity, request: Request, conn: Conn, now: Now) -> dict[str
     conn.execute("UPDATE worker_status SET last_seen = ? WHERE worker_id = ?", (t, body.worker_id))
     known = request.app.state.worker_activity.get(body.worker_id)
     started = known["started"] if known and known["job_id"] == body.job_id else t
+    if started == t:  # the worker starts on this job now (it may have leased several at once)
+        conn.execute("UPDATE jobs SET started_at = ? WHERE id = ? AND status = 'leased'", (t, body.job_id))
     request.app.state.worker_activity[body.worker_id] = {"job_id": body.job_id, "phase": body.phase, "started": started, "at": t}
     return {"ok": True}
 

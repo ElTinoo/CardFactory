@@ -73,6 +73,40 @@ function duration(s) {
   return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")}` : `${Math.floor(s / 3600)} h ${String(Math.floor(s / 60) % 60).padStart(2, "0")}`;
 }
 
+// A time left, rounded: the model's thinking varies a lot from one chunk to the next.
+function approx(s) {
+  if (s < 60) return "moins d'une minute";
+  const m = s < 1200 ? Math.ceil(s / 60) : Math.ceil(s / 300) * 5;
+  return m < 60 ? `environ ${m} min` : `environ ${Math.floor(m / 60)} h${m % 60 ? ` ${String(m % 60).padStart(2, "0")}` : ""}`;
+}
+
+const QUEUE_WHAT = { cards: "Cartes", reading: "Lecture", figure: "Description d'un schéma", occlusion: "Étiquettes d'une image", trial: "Essai", other: "Tâches" };
+
+function batchLabel(b) {
+  const what = QUEUE_WHAT[b.what] || QUEUE_WHAT.other;
+  if (!b.title) return what;
+  return b.what === "trial" ? `${what} « ${b.title} »` : `${what} de « ${b.title} »`;
+}
+
+function batchLeft(b) {
+  const n = b.total - b.done - b.failed;
+  return b.remaining_seconds == null ? `${plural(n, "tâche", "tâches")} à faire` : `reste ${approx(b.remaining_seconds)}`;
+}
+
+// The queue in the worker's panel: each launch, oldest first (the worker's order), its bar and its time left.
+function queueSection(q) {
+  if (!q || !q.batches.length) return null;
+  const head = q.remaining_seconds == null ? "Estimation du temps après quelques tâches mesurées."
+    : q.batches.length > 1 ? `Tout sera fini dans ${approx(q.remaining_seconds)}.` : null;
+  return el("section", { class: "queue", "aria-label": "File d'attente" }, el("h3", {}, "File d'attente"),
+    head ? el("p", { class: "tiny muted" }, head) : null,
+    el("ol", { class: "queue-list" }, q.batches.map((b, i) => el("li", { class: "queue-item" },
+      el("div", { class: "row small" }, el("span", { class: "queue-label" }, batchLabel(b)), el("span", { class: "spacer" }),
+        el("span", { class: "muted nowrap" }, b.running || i === 0 ? batchLeft(b) : `en attente · ${batchLeft(b)}`)),
+      el("progress", { max: b.total || 1, value: b.done + b.failed, "aria-label": `${batchLabel(b)} : ${b.done + b.failed} sur ${b.total}` }),
+      el("p", { class: "tiny muted" }, `${b.done + b.failed} / ${b.total} tâches${b.failed ? `, dont ${b.failed} en échec` : ""}`)))));
+}
+
 function workerState(o) {
   const w = o.worker;
   const waiting = o.jobs.pending + o.jobs.leased;
@@ -83,9 +117,12 @@ function workerState(o) {
     const what = act.kind === "ocr" ? `lecture ${act.page ? `de la page ${act.page}` : "d'une image"}` : act.kind === "generate" ? "génération de cartes" : "comparaison de cartes";
     const on = act.document ? ` de « ${act.document} »` : "";
     const since = act.seconds >= 5 ? `, depuis ${duration(act.seconds)}` : "";
+    const q = o.queue, first = q && q.batches[0];
+    const left = q && q.remaining_seconds != null && q.batches.length ? `, reste ${approx(q.remaining_seconds).replace(/^environ /, "~")}` : "";
+    const bar = first ? { max: first.total || 1, value: first.done + first.failed } : null;
     return act.phase === "loading"
-      ? { cls: "busy loading", short: "chargement du modèle", text: `Worker « ${w.id} » : chargement du modèle en mémoire${since}, pour la ${what}${on}.` }
-      : { cls: "busy", short: "au travail", text: `Worker « ${w.id} » au travail : ${what}${on}${since}.` };
+      ? { cls: "busy loading", short: `chargement du modèle${left}`, bar, text: `Worker « ${w.id} » : chargement du modèle en mémoire${since}, pour la ${what}${on}.` }
+      : { cls: "busy", short: `au travail${left}`, bar, text: `Worker « ${w.id} » au travail : ${what}${on}${since}.` };
   }
   if (w.gpu_free === false) return { cls: "waiting", text: `Worker « ${w.id} » en attente : ${w.gpu_reason || "GPU occupé"}.` };
   return { cls: "ok", text: `Worker « ${w.id} » disponible, passage ${ago(w.seconds_ago)}.` };
@@ -104,7 +141,8 @@ function renderPills(o) {
   const pill = (label, state) => el("button", { type: "button", class: "pill", "aria-expanded": String(statusOpen),
     "aria-label": `${label} : ${state.text}`, onclick: toggleStatus },
     el("span", { class: `dot ${state.cls}`, "aria-hidden": "true" }), el("span", { class: "pill-label" }, label),
-    state.short ? el("span", { class: "pill-label pill-state" }, state.short) : null);
+    state.short ? el("span", { class: "pill-label pill-state" }, state.short) : null,
+    state.bar ? el("progress", { class: "pill-bar", max: state.bar.max, value: state.bar.value, "aria-hidden": "true" }) : null);
   clear(pills, pill("Worker", w), pill("Anki", a), statusOpen ? statusPanel(o, w, a) : null);
 }
 
@@ -121,6 +159,7 @@ function statusPanel(o, w, a) {
     el("section", {}, el("h3", {}, "Worker"), el("p", { class: "small" }, w.text),
       vendor ? el("p", { class: "tiny muted" }, vendor) : null,
       el("p", { class: "tiny muted" }, `Jobs en attente : ${o.jobs.pending} · en cours : ${o.jobs.leased} · échoués : ${o.jobs.failed}`)),
+    queueSection(o.queue),
     el("section", {}, el("h3", {}, "Anki"), el("p", { class: "small" }, a.text), el("div", { class: "row" }, sync)),
     el("section", {}, el("div", { class: "row" }, el("span", { class: "spacer" }),
       el("button", { type: "button", class: "small quiet", onclick: async () => {

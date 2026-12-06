@@ -621,6 +621,17 @@ def test_a_scanned_pdf(page, live, tmp_path):
         pill.click()
     call("/api/worker/activity", {"worker_id": "ui-test", "job_id": job["id"], "phase": "running"})
     expect(pill).to_contain_text("au travail", timeout=10000)
+    expect(pill.locator("progress.pill-bar")).to_have_attribute("max", "3")
+    # its panel: the queue, the reading of « scan » first, nothing measured yet
+    pill.click()
+    queue = page.locator(".status-panel .queue")
+    expect(queue.locator(".queue-item")).to_have_count(1)
+    expect(queue).to_contain_text("Lecture de « scan »")
+    expect(queue).to_contain_text("0 / 3 tâches")
+    expect(queue).to_contain_text("Estimation du temps après quelques tâches mesurées.")
+    if shots := os.environ.get("UI_SHOTS"):
+        page.screenshot(path=f"{shots}/worker-queue.png", clip={"x": 600, "y": 0, "width": 680, "height": 360})
+    pill.click()
 
 
 def test_read_scanned_pages(page, live, tmp_path):

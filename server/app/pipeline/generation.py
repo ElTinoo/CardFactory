@@ -610,7 +610,8 @@ def _first_stage(spec: ProfileSpec) -> str:
     return "single" if spec.strategy == "single" else "facts"
 
 
-def _enqueue_stage(conn, ctx: dict, stage: str, chunk: ChunkInput, now: int, facts: list[Fact] | None = None) -> int:
+def _enqueue_stage(conn, ctx: dict, stage: str, chunk: ChunkInput, now: int, facts: list[Fact] | None = None,
+                   batch: int | None = None) -> int:
     spec = ProfileSpec.model_validate(ctx["profile"])
     note_types = [_note_type_from(n) for n in ctx["note_types"]]
     params = GenParams(**ctx["params"])
@@ -620,7 +621,7 @@ def _enqueue_stage(conn, ctx: dict, stage: str, chunk: ChunkInput, now: int, fac
         job_ctx["facts"] = [asdict(f) for f in facts]
     if chunk.figures and stage != "facts":
         job_ctx["figures"] = list(chunk.figures)  # the zones numbered in this request, whatever changes meanwhile
-    return queue.enqueue(conn, "generate", params.model, request, now, chunk_id=chunk.id, context=job_ctx)
+    return queue.enqueue(conn, "generate", params.model, request, now, chunk_id=chunk.id, context=job_ctx, batch=batch)
 
 
 def _base_context(conn, doc: sqlite3.Row, profile_id: int, spec: ProfileSpec,
@@ -680,8 +681,10 @@ def start_generation(conn, doc_id: int, profile_id: int, available: list[NoteTyp
     if not chunk_ids:
         raise GenerationError("le document n'a aucun morceau de texte")
     with queue.immediate(conn):
+        batch = None
         for chunk_id in chunk_ids:
-            _enqueue_stage(conn, ctx, _first_stage(spec), chunk_input(conn, chunk_id), now)
+            job = _enqueue_stage(conn, ctx, _first_stage(spec), chunk_input(conn, chunk_id), now, batch=batch)
+            batch = batch or job
         conn.execute(
             "UPDATE documents SET status = ?, profile_id = ?, deck = ? WHERE id = ?",
             (documents.GENERATING, profile_id, path, doc_id),
@@ -766,8 +769,10 @@ def regenerate_part(conn, doc_id: int, part_no: int, replace: int, profile_id: i
             " (SELECT id FROM chunks WHERE document_id = ? AND state = 'current' AND part_no = ?)", (doc_id, part_no)).rowcount
         rows = conn.execute("SELECT id FROM chunks WHERE document_id = ? AND state = 'current' AND part_no = ? ORDER BY idx",
                             (doc_id, part_no)).fetchall()
+        batch = None
         for r in rows:
-            _enqueue_stage(conn, ctx, _first_stage(spec), chunk_input(conn, r["id"]), now)
+            job = _enqueue_stage(conn, ctx, _first_stage(spec), chunk_input(conn, r["id"]), now, batch=batch)
+            batch = batch or job
         conn.execute("UPDATE documents SET status = ? WHERE id = ?", (documents.GENERATING, doc_id))
     return len(rows), deleted
 
@@ -793,8 +798,10 @@ def generate_changes(conn, doc_id: int, replace: int, available: Callable[[], li
         deleted = documents.delete_replaced_drafts(conn, doc_id)
         rows = conn.execute("SELECT c.id FROM chunks c WHERE c.document_id = ? AND c.state = 'current'"
                             " AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.chunk_id = c.id) ORDER BY c.idx", (doc_id,)).fetchall()
+        batch = None
         for r in rows:
-            _enqueue_stage(conn, ctx, _first_stage(spec), chunk_input(conn, r["id"]), now)
+            job = _enqueue_stage(conn, ctx, _first_stage(spec), chunk_input(conn, r["id"]), now, batch=batch)
+            batch = batch or job
         if rows:
             conn.execute("UPDATE documents SET status = ? WHERE id = ?", (documents.GENERATING, doc_id))
     return len(rows), deleted
@@ -813,8 +820,10 @@ def retry_failed(conn, doc_id: int, available: list[NoteType], settings: Setting
     if not rows:
         return 0
     with queue.immediate(conn):
+        batch = None
         for r in rows:
-            _enqueue_stage(conn, ctx, _first_stage(spec), chunk_input(conn, r["id"]), now)
+            job = _enqueue_stage(conn, ctx, _first_stage(spec), chunk_input(conn, r["id"]), now, batch=batch)
+            batch = batch or job
         conn.execute("UPDATE documents SET status = ? WHERE id = ?", (documents.GENERATING, doc_id))
     return len(rows)
 
@@ -925,7 +934,7 @@ def handle_generate_result(conn: sqlite3.Connection, job: sqlite3.Row, raw: Any,
         kept = select_facts(facts, spec.min_importance)
         conn.execute("UPDATE jobs SET error = ? WHERE id = ?", (facts_summary(facts, kept), job["id"]))
         if kept:
-            _enqueue_stage(conn, ctx, "cards", chunk, now, kept)
+            _enqueue_stage(conn, ctx, "cards", chunk, now, kept, batch=job["batch"])  # the launch stays a block
         else:
             refresh_document_status(conn, ctx["document"]["id"])
         return

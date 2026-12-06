@@ -85,6 +85,7 @@ def start(conn: sqlite3.Connection, doc_id: int, pages: list[int] | None, settin
         busy = {r["page_no"] for r in conn.execute(
             "SELECT page_no FROM jobs WHERE document_id = ? AND zone_id IS NULL AND " + ACTIVE, (doc_id,))}
         todo = [n for n in dict.fromkeys(pages) if n not in busy]
+        batch = None
         for n in todo:
             request = LLMRequest(
                 messages=[Message(role="system", content=system),
@@ -92,7 +93,8 @@ def start(conn: sqlite3.Connection, doc_id: int, pages: list[int] | None, settin
                 output_schema=SCHEMA, num_ctx=min(NUM_CTX, settings.generation_max_ctx),
                 temperature=0, think=False, max_tokens=MAX_TOKENS)
             job_id = queue.enqueue(conn, "ocr", settings.generation_model, request, now,
-                                   context={"prompt_version": version})
+                                   context={"prompt_version": version}, batch=batch)
+            batch = batch or job_id
             conn.execute("UPDATE jobs SET document_id = ?, page_no = ? WHERE id = ?", (doc_id, n, job_id))
     return len(todo)
 

@@ -213,7 +213,8 @@ def item_input(item: dict) -> ChunkInput:
     return ChunkInput(None, item["text"], item["heading_path"] or "", item["page_start"], item["page_end"], item["doc_title"])
 
 
-def _enqueue(conn, ctx: dict, stage: str, item: dict, now: int, facts: list[Fact] | None = None) -> int:
+def _enqueue(conn, ctx: dict, stage: str, item: dict, now: int, facts: list[Fact] | None = None,
+             batch: int | None = None) -> int:
     spec = ProfileSpec.model_validate(ctx["spec"])
     note_types = [generation._note_type_from(n) for n in ctx["note_types"]]
     params = GenParams(**ctx["params"])
@@ -221,7 +222,7 @@ def _enqueue(conn, ctx: dict, stage: str, item: dict, now: int, facts: list[Fact
     job_ctx = {**{k: v for k, v in ctx.items() if k != "facts"}, "stage": stage}
     if facts is not None:
         job_ctx["facts"] = [asdict(f) for f in facts]
-    return queue.enqueue(conn, "generate", params.model, request, now, context=job_ctx)
+    return queue.enqueue(conn, "generate", params.model, request, now, context=job_ctx, batch=batch)
 
 
 def start_trial(conn: sqlite3.Connection, *, name: str, test_set_id: int, variants: list[dict],
@@ -252,10 +253,13 @@ def start_trial(conn: sqlite3.Connection, *, name: str, test_set_id: int, varian
         trial_id = conn.execute(
             "INSERT INTO trials (name, test_set_id, variants_json, swap_json, created_at) VALUES (?, ?, ?, ?, ?)",
             (name, test_set_id, json.dumps(frozen, ensure_ascii=False), json.dumps(swap), now)).lastrowid
+        batch = None
         for it in test_set["items"]:
             for i, ctx in enumerate(contexts):
                 first = "single" if ctx["strategy"] == "single" else "facts"
-                _enqueue(conn, {**ctx, "trial": {"trial_id": trial_id, "item_id": it["id"], "variant": i}}, first, it, now)
+                job = _enqueue(conn, {**ctx, "trial": {"trial_id": trial_id, "item_id": it["id"], "variant": i}},
+                         first, it, now, batch=batch)
+                batch = batch or job
     return get_trial(conn, trial_id)
 
 
@@ -275,7 +279,7 @@ def handle_trial_result(conn: sqlite3.Connection, job: sqlite3.Row, raw: Any, no
         kept = generation.select_facts(facts, spec.min_importance)
         conn.execute("UPDATE jobs SET error = ? WHERE id = ?", (generation.facts_summary(facts, kept), job["id"]))
         if kept:
-            _enqueue(conn, ctx, "cards", item, now, kept)
+            _enqueue(conn, ctx, "cards", item, now, kept, batch=job["batch"])
         else:
             _store(conn, t, [], [asdict(f) for f in facts], {}, now)
         return

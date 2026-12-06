@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from fastapi import Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from app import documents, figures, lessons, review, similar
+from app import documents, figures, lessons, progress, review, similar
 from app.api import protected
 from app.config import Settings
 from app.deps import Clock, db_conn, get_app_settings, get_clock
@@ -212,6 +212,7 @@ def overview(request: Request, conn: Conn, clock: Now) -> dict:
             "activity": activity,
         },
         "jobs": {"pending": jobs.get("pending", 0), "leased": jobs.get("leased", 0), "failed": jobs.get("failed", 0)},
+        "queue": progress.queue(conn, now),
         "documents": docs,
         "cards_to_review": to_review,
         "anki": request.app.state.anki.status_dict(),

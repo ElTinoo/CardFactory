@@ -49,10 +49,11 @@ generation start.
 | 19 | `0019_parts.sql` | `chunks.part_no`, `chunks.part` (filled from the first heading for chunks made before), `documents.subdecks` |
 | 20 | `0020_card_figures.sql` | `card_drafts.zone_id` (→ `page_zones`, `ON DELETE SET NULL`; index `card_drafts_zone`), `card_drafts.figure_media_synced` |
 | 21 | `0021_lessons.sql` | `lessons` (+ indexes `lessons_profile`, unique `lessons_draft`): [Lessons](lessons.md) |
+| 22 | `0022_job_batches.sql` | `jobs.batch` (filled with `id` for older jobs, index `jobs_batch`), `jobs.started_at`: [Job queue](job-queue.md#batches-and-the-visible-queue) |
 | 11 | `0011_profile_origin.sql` | `profiles.origin` (`file` or `ui`), `profiles.updated_at` |
 | 10 | `0010_preparation.sql` | `documents.prep_rules_json`; `document_pages` rebuilt to accept `excluded = 'user'` |
 
-## Schema (current, v21)
+## Schema (current, v22)
 All tables are `STRICT`. Timestamps are integer Unix seconds (UTC). JSON columns are `TEXT` with `json_valid()` checks.
 
 ```mermaid
@@ -73,7 +74,7 @@ erDiagram
 | `page_zones` | `document_id`, `page_no`, `x0`…`y1` (points), `text` (NULL until described), `validated`, `edited` | figures described by the model |
 | `occlusions` | `document_id`, `page_no`, `x0`…`y1` (points), `title`, `masks_json`, `hide_all`, `validated`, `anki_guid`, `anki_state`, `media_synced`, `exported_at` | [Figures with hidden labels](occlusion.md) |
 | `chunks` | UNIQUE (`document_id`, `idx`), `page_start`, `page_end`, `heading_path`, `text`, `state`, `part_no`, `part` | brought to the new text at each extraction ([Changing the text](changes.md)) |
-| `jobs` | `kind` (`generate`/`ocr`/`embed`), `model`, `payload_json` (an `LLMRequest`), `status`, `lease_until`, `attempts`, `result_json`, `error`, `chunk_id`, `context_json`, `document_id`, `page_no`, `zone_id` and `occlusion_id` (`ocr`) | `CHECK ((status='leased') = (lease_until IS NOT NULL))` |
+| `jobs` | `kind` (`generate`/`ocr`/`embed`), `model`, `payload_json` (an `LLMRequest`), `status`, `lease_until`, `attempts`, `result_json`, `error`, `chunk_id`, `context_json`, `document_id`, `page_no`, `zone_id` and `occlusion_id` (`ocr`), `batch` (the launch), `started_at` | `CHECK ((status='leased') = (lease_until IS NOT NULL))` |
 | `card_drafts` | `note_type`, `fields_json`, `original_fields_json`, `tags`, `source_excerpt`, `importance`, `excerpt_found`, `status`, `anki_guid` UNIQUE, `anki_state`, `anki_note_id`, `reviewed_at`, `exported_at`, `text_hash`, `zone_id`, `figure_media_synced` | `fields_json` is plain text; HTML only at export; `zone_id`: the figure under the answer ([Generation](generation.md#figures-on-cards-appfigurespy)) |
 | `lessons` | `profile_id`, `draft_id`, `kind`, `note_type`, `before_json`, `after_json`, `reason`, `active`, `created_at` | an edited or rejected card shown to the model by its profile; a copy, it outlives the card ([Lessons](lessons.md)) |
 | `embeddings` | (`text_hash`, `model`) PK, `vector` | 512 `float16`, normalized |

@@ -81,11 +81,13 @@ def enqueue(
     *,
     chunk_id: int | None = None,
     context: dict[str, Any] | None = None,
+    batch: int | None = None,
 ) -> int:
     """Queue an engine-neutral request; it is translated for the engine at lease time.
 
     `chunk_id` and `context` are optional: the queue itself stays generic, they are
-    for the result hook of the job's kind.
+    for the result hook of the job's kind. `batch`: the launch the job belongs to (its
+    first job's id), else the job starts its own; jobs are leased batch by batch.
     """
     if kind not in KINDS:
         raise InvalidJobRequest(f"unknown job kind: {kind!r}")
@@ -106,6 +108,7 @@ def enqueue(
             None if context is None else json.dumps(context, ensure_ascii=False),
         ),
     )
+    conn.execute("UPDATE jobs SET batch = ? WHERE id = ?", (batch or cur.lastrowid, cur.lastrowid))
     return cur.lastrowid
 
 
@@ -152,15 +155,15 @@ def lease(
     with immediate(conn):
         requeue_expired(conn, now, max_attempts)
         first = conn.execute(
-            f"SELECT model FROM jobs WHERE {where} ORDER BY id LIMIT 1", params
+            f"SELECT model FROM jobs WHERE {where} ORDER BY batch, id LIMIT 1", params
         ).fetchone()
         if first is None:
             return []
         rows = conn.execute(
-            "UPDATE jobs SET status = 'leased', lease_until = ?, attempts = attempts + 1"
-            f" WHERE id IN (SELECT id FROM jobs WHERE {where} AND model = ? ORDER BY id LIMIT ?)"
+            "UPDATE jobs SET status = 'leased', lease_until = ?, started_at = ?, attempts = attempts + 1"
+            f" WHERE id IN (SELECT id FROM jobs WHERE {where} AND model = ? ORDER BY batch, id LIMIT ?)"
             " RETURNING id, kind, model, attempts, lease_until, payload_json",
-            [now + lease_seconds, *params, first["model"], max_jobs],
+            [now + lease_seconds, now, *params, first["model"], max_jobs],
         ).fetchall()
 
     jobs = [
