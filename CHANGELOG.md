@@ -17,7 +17,8 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
   (`Deck::Part`); cards already sent or exported stay where they are.
 
 - **Figures on cards**: when a passage has figures you described, the model says which one shows what a card
-  teaches; it appears under the answer, in the review and the card list.
+  teaches; it appears under the answer, in the review and the card list. You can remove it, change it, or add one
+  of the document's described figures to any card.
 - The home page shows the version, and the commit the image was built from.
 - The Worker indicator follows the work: "chargement du modèle", then "au travail", with the page or document and for how
   long; it no longer looks absent during a long job (the worker signals every 5 s while it waits for the engine).

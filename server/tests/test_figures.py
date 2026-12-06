@@ -99,3 +99,28 @@ def test_a_deleted_figure_leaves_the_card(app_client, db):
     assert app_client.delete(f"/api/documents/{doc}/zones/{zones[0]}").status_code == 204
     assert db.execute("SELECT COUNT(*) FROM card_drafts WHERE zone_id IS NOT NULL").fetchone()[0] == 0
     assert len(drafts(app_client, doc)) >= 1
+
+
+def test_the_user_adds_changes_and_removes_the_figure(app_client, db):
+    doc, zones = with_figures(app_client)
+    generate(app_client, doc)
+    for job in jobs(app_client):
+        answer(app_client, job, {"cards": [{"note_type": "Basic", **card("Q?")}]})
+    figs = app_client.get(f"/api/documents/{doc}/figures").json()
+    assert [(f["id"], f["page"]) for f in figs] == [(zones[0], 1), (zones[1], 1)]
+    d = drafts(app_client, doc)[0]
+    app_client.patch(f"/api/drafts/{d['id']}", json={"action": "accept"})
+    db.execute("UPDATE card_drafts SET exported_at = 5 WHERE id = ?", (d["id"],))
+    put = lambda zone: app_client.put(f"/api/drafts/{d['id']}/figure", json={"zone_id": zone})  # noqa: E731
+    got = put(zones[0]).json()
+    assert got["zone_id"] == zones[0] and got["status"] == "accepted"  # the review state does not change
+    assert got["exported_at"] is None  # changed since the .apkg file
+    assert put(zones[1]).json()["zone_id"] == zones[1]
+    assert put(None).json()["zone_id"] is None
+    assert put(999).status_code == 422
+    other, _ = with_figures(app_client, 1)
+    other_zone = app_client.get(f"/api/documents/{other}/figures").json()[0]["id"]
+    assert put(other_zone).status_code == 422  # another document's
+    db.execute("UPDATE card_drafts SET anki_state = 'synced' WHERE id = ?", (d["id"],))
+    assert put(zones[0]).status_code == 409
+    assert app_client.put("/api/drafts/9999/figure", json={"zone_id": None}).status_code == 404

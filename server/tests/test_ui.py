@@ -1110,3 +1110,49 @@ def test_reviewing_and_generating_a_part_again(page, live, tmp_path):
     doc = json.loads(page.evaluate("async () => JSON.stringify(await (await fetch('/api/documents/1')).json())"))
     assert doc["subdecks"] is True
     assert page.errors == []
+
+
+def test_a_figure_under_the_answer(page, live, tmp_path):
+    """The model shows a described figure under a card's answer; the user removes it, then adds it again."""
+    login(page)
+    p = PageSpec()
+    p.heading("1. Holding", 16).paragraph(4, tag="HOLD")
+    (tmp_path / "doc.pdf").write_bytes(to_bytes(build([p])))
+    page.set_input_files("#file-input", str(tmp_path / "doc.pdf"))
+    page.wait_for_url(re.compile(r"#/doc/\d+$"))
+    page.wait_for_selector(".prep-page", timeout=30000)
+
+    def fetch(method, path, body=None):
+        return page.evaluate("""async ([method, path, body]) => {
+            const r = await fetch('/api' + path, {method, headers: {'Content-Type': 'application/json'},
+                                                  body: body === null ? undefined : JSON.stringify(body)});
+            return r.status === 204 ? null : await r.json(); }""", [method, path, body])
+
+    zone = fetch("POST", "/documents/1/zones", {"page": 1, "x0": 50, "y0": 300, "x1": 250, "y1": 400})["id"]
+    worker_answers(live, raw(json.dumps({"description": "Holding pattern: a left-hand racetrack."})))
+    fetch("PUT", f"/documents/1/zones/{zone}/text", {"text": "Holding pattern: a left-hand racetrack.", "validated": True})
+    deadline = time.monotonic() + 20
+    while "[Figure]" not in "".join(c["text"] for c in fetch("GET", "/documents/1/chunks")):
+        assert time.monotonic() < deadline
+        time.sleep(0.2)
+    profile = fetch("GET", "/profiles")[0]["id"]
+    assert "error" not in str(fetch("POST", "/documents/1/generate", {"profile_id": profile}))
+    worker_answers(live, raw({"cards": [{"note_type": "Basic", "Front": "Which way do you turn in the hold?", "Back": "Left",
+                                         "importance": 4, "source_excerpt": "x", "figure": 1}]}))
+
+    page.goto(f"{live}/#/review/1")
+    figure = page.locator(".review-card img.card-figure")
+    expect(figure).to_be_visible()
+    assert figure.evaluate("img => img.complete && img.naturalWidth") > 0  # rendered, not broken
+    if shots := os.environ.get("UI_SHOTS"):
+        page.screenshot(path=f"{shots}/figure-review.png", full_page=True)
+    page.click("button:has-text('Retirer le schéma')")
+    expect(figure).to_have_count(0)
+    page.click("button:has-text('Ajouter un schéma')")
+    page.click(".figure-choice")
+    expect(figure).to_be_visible()
+    page.keyboard.press("g")
+    expect(page.locator(".review-head")).not_to_contain_text("carte 1 sur")  # kept, with its figure
+    page.goto(f"{live}/#/doc/1/cards")
+    expect(page.locator(".mini .mini-figure img")).to_be_visible()
+    assert page.errors == []

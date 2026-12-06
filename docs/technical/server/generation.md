@@ -77,6 +77,9 @@ model may say "[Figure]" on its own) → `()`, and the request does not change. 
 Tried on a passage with a diagram and a decorative photo: the diagram went to the 5 cards about its geometry, not to
 the 3 others, and the photo to none. A deleted zone leaves its cards, without figure (`ON DELETE SET NULL`).
 
+The user decides in the review: `set_figure(conn, draft, zone_id)` (`PUT /api/drafts/{id}/figure`) adds, changes or
+removes it, before the card is in Anki, like its text; `for_document` lists the choices.
+
 ## Processing a result — `handle_generate_result` (hook of `generate` jobs)
 1. `parse_content(raw)`: Ollama response → JSON object. No `message.content`, `done_reason == "length"`
    (truncated), invalid JSON or not an object → **`InvalidResult`** (the attempt fails, the job is retried).

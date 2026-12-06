@@ -24,10 +24,30 @@ def image_name(instance: str, zone_id: int) -> str:
     return f"cf-{instance}-z{zone_id}.jpg"
 
 
-def choices(conn: sqlite3.Connection, doc_id: int, pages: tuple[int | None, int | None]) -> list[dict[str, Any]]:
-    """The described figures a card of these pages can show: those of its pages first, then the others of the document."""
-    first, last = pages[0] or 0, pages[1] or pages[0] or 0
-    rows = conn.execute(
-        "SELECT id, page_no, text FROM page_zones WHERE document_id = ? AND validated = 1"
-        " ORDER BY page_no NOT BETWEEN ? AND ?, page_no, y0, x0, id", (doc_id, first, last)).fetchall()
-    return [{"id": r["id"], "page": r["page_no"], "text": r["text"], "on_pages": first <= r["page_no"] <= last} for r in rows]
+class FigureError(Exception):
+    def __init__(self, message: str, status: int = 409):
+        super().__init__(message)
+        self.status = status
+
+
+def for_document(conn: sqlite3.Connection, doc_id: int) -> list[dict[str, Any]]:
+    """The described figures a card of this document can show."""
+    rows = conn.execute("SELECT id, page_no, text FROM page_zones WHERE document_id = ? AND validated = 1"
+                        " ORDER BY page_no, y0, x0, id", (doc_id,)).fetchall()
+    return [{"id": r["id"], "page": r["page_no"], "text": r["text"]} for r in rows]
+
+
+def set_figure(conn: sqlite3.Connection, draft_id: int, zone_id: int | None) -> None:
+    """Show this figure under the card's answer (None: none). Not once the card is in Anki, like its text."""
+    draft = conn.execute("SELECT d.anki_state, d.zone_id, c.document_id FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id"
+                         " WHERE d.id = ?", (draft_id,)).fetchone()
+    if draft is None:
+        raise FigureError("carte introuvable", 404)
+    if draft["anki_state"] != "none":
+        raise FigureError("carte déjà ajoutée à Anki : elle ne se modifie plus ici")
+    if zone_id is not None and conn.execute("SELECT 1 FROM page_zones WHERE id = ? AND document_id = ? AND validated = 1",
+                                            (zone_id, draft["document_id"])).fetchone() is None:
+        raise FigureError("schéma introuvable dans ce document (il doit être décrit et validé)", 422)
+    if zone_id != draft["zone_id"]:  # changed since the last .apkg file: to export again
+        conn.execute("UPDATE card_drafts SET zone_id = ?, figure_media_synced = 0, exported_at = NULL WHERE id = ?",
+                     (zone_id, draft_id))

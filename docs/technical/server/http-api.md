@@ -56,6 +56,8 @@ Error bodies are `{"detail": "…"}`; many messages are in French because the UI
 | POST | `/api/documents/{id}/zones` | `{page, x0, y0, x1, y1}` (points) → `{id}`: a figure to describe |
 | POST | `/api/documents/{id}/zones/{zone}/reading` | describe again → `{jobs}` |
 | PUT | `/api/documents/{id}/zones/{zone}/text` | `{text, validated}` |
+| PUT | `/api/drafts/{id}/figure` | `{zone_id}` (null: none) → the draft; a validated figure of the same document (422), not once in Anki (409); its review state does not change, `exported_at` is cleared |
+| GET | `/api/documents/{id}/figures` | `[{id, page, text}]`: the described figures its cards can show |
 | GET | `/api/documents/{id}/zones/{zone}/image` | the figure as cards show it (JPEG, longest side 1600 px); 404 unknown, 410 PDF purged |
 | DELETE | `/api/documents/{id}/zones/{zone}` | removes the figure and its description |
 | POST | `/api/documents/{id}/occlusions` | `{page, x0, y0, x1, y1}` (points) → `{id}`: a [figure whose labels are hidden](occlusion.md); 409 once purged |

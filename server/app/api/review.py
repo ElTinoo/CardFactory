@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from fastapi import Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from app import documents, review, similar
+from app import documents, figures, review, similar
 from app.api import protected
 from app.config import Settings
 from app.deps import Clock, db_conn, get_app_settings, get_clock
@@ -60,6 +60,28 @@ def review_draft(draft_id: int, body: ReviewBody, request: Request, conn: Conn, 
         )
     except review.ReviewError as exc:
         _raise(exc)
+
+
+class FigureBody(BaseModel):
+    zone_id: int | None  # None: no figure
+
+
+@protected.put("/drafts/{draft_id}/figure", tags=["review"])
+def set_figure(draft_id: int, body: FigureBody, conn: Conn) -> dict:
+    """The described figure under the card's answer; its review state does not change."""
+    try:
+        figures.set_figure(conn, draft_id, body.zone_id)
+    except figures.FigureError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    return review.to_dict(review.get(conn, draft_id))
+
+
+@protected.get("/documents/{doc_id}/figures", tags=["review"])
+def document_figures(doc_id: int, conn: Conn) -> list[dict]:
+    """[{id, page, text}]: the described figures its cards can show."""
+    if documents.get(conn, doc_id) is None:
+        raise HTTPException(404, "document not found")
+    return figures.for_document(conn, doc_id)
 
 
 @protected.post("/drafts/bulk", tags=["review"])

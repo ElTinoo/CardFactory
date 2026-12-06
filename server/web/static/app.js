@@ -1,7 +1,7 @@
-import { api, del, download, get, offline, patch, post, upload } from "./api.js";
+import { api, del, download, get, offline, patch, post, put, upload } from "./api.js";
 import { cardPop } from "./cardpop.js";
 import { maskEditor } from "./masks.js";
-import { ago, cardForm, cardView, clear, clozeNodes, el, isCloze, toast } from "./ui.js";
+import { ago, cardForm, cardView, clear, clozeNodes, el, figureImage, isCloze, toast } from "./ui.js";
 
 // CardFactory PWA. Card text comes from an LLM: it is only ever inserted as text (el() / text nodes).
 
@@ -655,6 +655,7 @@ function miniCard(d, selected, redraw) {
       d.importance ? el("span", {}, `importance ${d.importance}`) : null),
     el("div", { class: "q" }, cloze ? clozeNodes(first) : first),
     rest ? el("div", { class: "a" }, rest) : null,
+    d.zone_id ? el("div", { class: "mini-figure" }, figureImage(d.document_id, d.zone_id)) : null,
     el("div", { class: "row" },
       el("span", { class: "tag" }, STATUS_TAG[d.status] || d.status),
       d.anki_state === "synced" ? el("span", { class: "tag anki" }, "Dans Anki") : null,
@@ -663,6 +664,31 @@ function miniCard(d, selected, redraw) {
       d.passage_gone ? el("span", { class: "tag" }, "ancien texte") : null,
       d.excerpt_found === false ? el("span", { class: "tag warn-tag" }, "extrait non retrouvé") : null),
     maybeDuplicate(d) ? similarBox(d) : null);
+}
+
+// The figure under a card's answer: add, change or remove one of the document's described figures (`figs`:
+// GET /documents/{id}/figures), those of the card's pages first. `onchange(draft)` gets the card as saved.
+function figureControls(d, figs, onchange) {
+  if (d.anki_state !== "none" || (!d.zone_id && !figs.length)) return null;
+  const wrap = el("div", { class: "figure-controls" });
+  const set = async (zoneId) => {
+    try { onchange(await put(`/drafts/${d.id}/figure`, { zone_id: zoneId })); } catch (e) { toast(e.message, "error"); }
+  };
+  const [from, to] = [d.pages[0] || 0, d.pages[1] || d.pages[0] || 0];
+  const away = (f) => f.page < from || f.page > to;
+  const sorted = [...figs].sort((x, y) => away(x) - away(y) || x.page - y.page);
+  const buttons = () => clear(wrap, el("div", { class: "row" },
+    figs.some((f) => f.id !== d.zone_id) ? el("button", { type: "button", class: "small", onclick: picker }, d.zone_id ? "Changer le schéma" : "Ajouter un schéma") : null,
+    d.zone_id ? el("button", { type: "button", class: "small quiet", onclick: () => set(null) }, "Retirer le schéma") : null));
+  const picker = () => clear(wrap,
+    el("p", { class: "small muted" }, "Le schéma s'affiche sous la réponse. Ceux des pages de la carte d'abord :"),
+    el("div", { class: "figure-picker" }, sorted.map((f) => el("button", {
+      type: "button", class: `figure-choice${f.id === d.zone_id ? " current" : ""}${away(f) ? " away" : ""}`,
+      "aria-pressed": String(f.id === d.zone_id), "aria-label": `Schéma page ${f.page} : ${f.text.slice(0, 80)}`, onclick: () => set(f.id),
+    }, figureImage(d.document_id, f.id), el("span", { class: "tiny" }, `p. ${f.page} · ${f.text.slice(0, 60)}`)))),
+    el("button", { type: "button", class: "small quiet", onclick: buttons }, "Annuler"));
+  buttons();
+  return wrap;
 }
 
 const SIMILAR_STATE = { to_review: "à relire", kept: "déjà gardée", rejected: "déjà rejetée", anki: "déjà dans Anki" };
@@ -809,6 +835,7 @@ async function documentSection(c) {
   const [data, reading, placement] = await Promise.all([get(`/documents/${c.id}/layout`), get(`/documents/${c.id}/reading`),
     get(`/documents/${c.id}/placement`)]);
   if (!data.pages.length) return [...head, el("div", { class: "empty" }, "Les pages ne sont plus disponibles : le PDF d'origine a été purgé.")];
+  const figs = reading.zones.filter((z) => z.validated).map((z) => ({ id: z.id, page: z.page, text: z.text }));
   let cardShown = null;  // only the cards in this state
   const pageNodes = new Map();
 
@@ -869,7 +896,8 @@ async function documentSection(c) {
       el("div", { class: "row small" }, el("span", { class: `tag card-tag ${d.status}` }, STATUS_TAG[d.status]),
         d.anki_state === "none" ? null : el("span", { class: "tag anki" }, d.anki_state === "synced" ? "Dans Anki" : "Envoi en cours"),
         el("span", { class: "spacer" }), el("span", { class: "muted" }, d.note_type)),
-      cardView(d), maybeDuplicate(d) ? similarBox(d) : null,
+      cardView(d), figureControls(d, figs, (saved) => { Object.assign(d, saved); show(); pop.refresh(); }),
+      maybeDuplicate(d) ? similarBox(d) : null,
       d.anki_state !== "none" ? el("p", { class: "tiny muted" }, "Déjà dans Anki : elle se modifie là-bas.") : el("div", { class: "row" },
         ["accepted", "edited"].includes(d.status) ? null : button("Garder", "accept", "primary"),
         el("button", { type: "button", class: "small", onclick: edit }, "Modifier"),
@@ -1492,7 +1520,8 @@ const PATHS = { reject: "M18 6L6 18M6 6l12 12", keep: "M20 6L9 17l-5-5", edit: "
 const SWIPE = 110;  // px to decide
 
 async function reviewView(id, part = null) {  // part: only the cards of this part of the document
-  const data = await get(`/documents/${id}/review?status=to_review${part == null ? "" : `&part=${part}`}`);
+  const [data, figs] = await Promise.all([get(`/documents/${id}/review?status=to_review${part == null ? "" : `&part=${part}`}`),
+    get(`/documents/${id}/figures`)]);
   const queue = data.drafts.map((d) => d.id);
   const total = Object.values(data.counts).reduce((a, b) => a + b, 0);
   const history = [];
@@ -1540,7 +1569,7 @@ async function reviewView(id, part = null) {  // part: only the cards of this pa
       el("div", { class: "band stage-review", "aria-hidden": "true" }),
       el("div", { class: "body" },
         el("div", { class: "row eyebrow" }, el("span", {}, draft.note_type), el("span", { class: "spacer" }), el("span", {}, `importance ${draft.importance ?? "?"}`)),
-        face, similarBox(draft, true), excerpt),
+        face, figureControls(draft, figs, () => show()), similarBox(draft, true), excerpt),
       el("span", { class: "swipe-label keep", "aria-hidden": "true" }, "GARDER"),
       el("span", { class: "swipe-label reject", "aria-hidden": "true" }, "REJETER"));
     const actions = el("div", { class: "review-actions actions" },
