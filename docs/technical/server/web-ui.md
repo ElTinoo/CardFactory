@@ -73,6 +73,11 @@ in, undo the rule), "Ne garder que les pages a à b". Changes stay local until "
 ([Changing the text after the generation](changes.md)). Overlay positions are set in %
 through the CSSOM.
 
+### Parts (`partsPanel`)
+Above the list of cards: each part with its pages, its cards reviewed, "Relire" (`#/review/<id>/part/<no>`, the review of
+this part only) and "Régénérer", which says how many cards will be deleted and which stay, with a choice of profile. A
+select filters the list by part.
+
 ### Chunk text (`highlight`)
 Shows the learner's highlights (`<mark>` tags, underlined) and the card's quote (yellow background), as text nodes only.
 

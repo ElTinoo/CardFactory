@@ -12,7 +12,8 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
   never deleted; those not reviewed yet of the old text are, after a confirmation giving their number.
 
 - **Parts**: a document is divided into parts, from its main headings; in the preparation, "Parties" cuts a part where
-  you click, merges two parts or renames one.
+  you click, merges two parts or renames one. Each part can be reviewed on its own, and generated again, with another
+  profile if you like: its cards already reviewed stay, the other parts do not move.
 
 ### Changed
 - Database schema v19 (migrated at the first start; going back needs the backup).

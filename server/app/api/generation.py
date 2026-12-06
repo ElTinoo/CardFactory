@@ -147,6 +147,32 @@ def generate_changes(doc_id: int, body: ChangesBody, request: Request, conn: Con
     return {"jobs": jobs, "deleted": deleted, **generation.progress(conn, doc_id)}
 
 
+class RegenerateBody(BaseModel):
+    replace: int = Field(ge=0)  # how many cards not reviewed the user agreed to lose
+    profile_id: int | None = None  # None: the document's
+
+
+@protected.get("/documents/{doc_id}/parts", tags=["generation"])
+def document_parts(doc_id: int, conn: Conn) -> list[dict]:
+    if documents.get(conn, doc_id) is None:
+        raise HTTPException(404, "document not found")
+    return generation.parts(conn, doc_id)
+
+
+@protected.post("/documents/{doc_id}/parts/{part_no}/regenerate", tags=["generation"])
+def regenerate_part(doc_id: int, part_no: int, body: RegenerateBody, request: Request, conn: Conn, settings: AppSettings,
+                    clock: Now) -> dict:
+    """Generate the cards of one part again; those already reviewed stay."""
+    if documents.get(conn, doc_id) is None:
+        raise HTTPException(404, "document not found")
+    try:
+        jobs, deleted = generation.regenerate_part(conn, doc_id, part_no, body.replace, body.profile_id,
+                                                   lambda: available_note_types(request), settings, clock())
+    except generation.GenerationError as exc:
+        raise HTTPException(409, str(exc)) from None
+    return {"jobs": jobs, "deleted": deleted, **generation.progress(conn, doc_id)}
+
+
 @protected.post("/documents/{doc_id}/retry-failed", tags=["generation"])
 def retry_failed(doc_id: int, request: Request, conn: Conn, settings: AppSettings, clock: Now) -> dict:
     if documents.get(conn, doc_id) is None:

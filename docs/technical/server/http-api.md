@@ -73,6 +73,8 @@ chunk_count, ocr_pages, drafts_total, drafts_to_review, purge_after, purged_at`.
 | GET | `/api/profiles` | `[{id, …ProfileSpec}]` |
 | POST | `/api/documents/{id}/generate` | `{"profile_id", "deck"?}` (default: the profile's deck) → `{"jobs", jobs_pending, jobs_done, jobs_failed, drafts}`; 409 if no collection copy, wrong status, already generated, unknown note type |
 | POST | `/api/documents/{id}/generate-changes` | `{"replace": n}` → `{jobs, deleted, …}` ([Changing the text after the generation](changes.md)); 409 if `n` is not the number of cards to delete, or nothing changed |
+| GET | `/api/documents/{id}/parts` | the parts: `[{no, name, pages, chunks, cards, replace, busy, failed, not_started}]` |
+| POST | `/api/documents/{id}/parts/{no}/regenerate` | `{"replace": n, "profile_id"?}` → `{jobs, deleted, …}`; 409 if `n` is not the number of cards not reviewed of the part |
 | POST | `/api/documents/{id}/retry-failed` | relaunch failed chunks; same answer |
 | GET | `/api/documents/{id}/generation` | `{status, …progress}` (per-chunk progress, see [Generation](generation.md#progress-and-status)); also refreshes the status (lease-expiry failures) |
 | GET | `/api/documents/{id}/drafts` | drafts of the document |
@@ -84,7 +86,7 @@ chunk_count, ocr_pages, drafts_total, drafts_to_review, purge_after, purged_at`.
 | GET | `/api/documents/{id}/similar` | `{card id: [match]}` for the cards close to another one ([Similar cards](similar.md)); `GET /api/drafts/{id}` has the same list in `similar` |
 | PATCH | `/api/drafts/{id}` | `{"action": accept|reject|edit|reset, "fields"?, "tags"?}`; 404, 409 (in Anki), 422 (invalid edit) |
 | POST | `/api/drafts/bulk` | `{"ids": [...≤1000], "action": accept|reject|reset}` → `{"updated"}` |
-| GET | `/api/documents/{id}/review` | `{document, counts, drafts}`; `?status=` filter |
+| GET | `/api/documents/{id}/review` | `{document, part, counts, drafts}`; `?status=` and `?part=` (number of a part) filters; each draft has `part_no` (null once its passage is gone) and `part` |
 | GET | `/api/overview` | `{now, worker, jobs, documents, cards_to_review, anki}` (status banner) |
 
 ## Anki — `api/anki.py`

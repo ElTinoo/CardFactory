@@ -2,7 +2,7 @@
 title: Review
 tags: [server, review]
 sources: [server/app/review.py, server/app/api/review.py]
-updated: 2026-12-02
+updated: 2026-12-06
 ---
 
 # Review
@@ -26,8 +26,8 @@ After each action, `refresh_status` recomputes the document status (`in_review` 
 when every kept card is already there); see [Life cycles](../overview/lifecycles.md).
 
 ## Listing
-`list_for_document(conn, doc_id, status=None)` → drafts in chunk order, as `to_dict`: `id, document_id, chunk_id,
-chunk_idx, pages, heading_path, note_type, fields, original_fields, tags, importance, source_excerpt, excerpt_found,
+`list_for_document(conn, doc_id, status=None, part=None)` → drafts in chunk order (`part`: only those of this part of the
+document), as `to_dict`: `id, document_id, chunk_id, chunk_idx, pages, heading_path, passage_gone, part_no, part, note_type, fields, original_fields, tags, importance, source_excerpt, excerpt_found,
 status, anki_state, reviewed_at` (+ `chunk_text` and [`similar`](similar.md) for a single draft).
 
 ## Overview

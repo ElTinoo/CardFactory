@@ -71,20 +71,24 @@ def review_bulk(body: BulkBody, request: Request, conn: Conn, clock: Now) -> dic
 
 
 @protected.get("/documents/{doc_id}/review", tags=["review"])
-def document_review(doc_id: int, conn: Conn, status: str | None = None) -> dict:
+def document_review(doc_id: int, conn: Conn, status: str | None = None, part: int | None = None) -> dict:
+    """`part`: only the cards of this part of the document (its current text)."""
     doc = documents.get(conn, doc_id)
     if doc is None:
         raise HTTPException(404, "document not found")
-    drafts = review.list_for_document(conn, doc_id, status)
+    drafts = review.list_for_document(conn, doc_id, status, part)
+    in_part = "" if part is None else " AND c.state = 'current' AND c.part_no = ?"
     counts = dict(
         conn.execute(
             "SELECT d.status, COUNT(*) FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id"
-            " WHERE c.document_id = ? GROUP BY d.status",
-            (doc_id,),
+            f" WHERE c.document_id = ?{in_part} GROUP BY d.status",
+            (doc_id,) if part is None else (doc_id, part),
         ).fetchall()
     )
+    name = None if part is None else conn.execute(
+        "SELECT part FROM chunks WHERE document_id = ? AND state = 'current' AND part_no = ? LIMIT 1", (doc_id, part)).fetchone()
     return {"document": {"id": doc["id"], "title": doc["title"] or doc["filename"], "status": doc["status"]},
-            "counts": counts, "drafts": drafts}
+            "part": name[0] if name else None, "counts": counts, "drafts": drafts}
 
 
 @protected.get("/overview", tags=["review"])

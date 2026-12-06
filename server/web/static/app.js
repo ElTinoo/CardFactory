@@ -16,7 +16,7 @@ let keyHandler = null;
 const routes = [
   [/^#?\/?$/, () => documentsView()],
   [/^#\/doc\/(\d+)(?:\/(cards|document|prepare|generation|text|advanced))?$/, (id, section) => documentView(Number(id), section || null)],
-  [/^#\/review\/(\d+)$/, (id) => reviewView(Number(id))],
+  [/^#\/review\/(\d+)(?:\/part\/(\d+))?$/, (id, part) => reviewView(Number(id), part == null ? null : Number(part))],
   [/^#\/settings(?:\/([a-z]+))?$/, (section) => settingsView(section)],
   [/^#\/profiles$/, () => profilesView()],
   [/^#\/profiles\/(new|\d+)$/, (id) => profileEditor(id === "new" ? null : Number(id))],
@@ -318,13 +318,14 @@ async function documentView(id, section) {
     get(`/documents/${id}/similar`).catch(() => ({})),  // a help for the review: the page works without it
     get(`/documents/${id}/reading`),
   ]);
+  const parts = BEFORE_CARDS.includes(gen.status) ? [] : await get(`/documents/${id}/parts`);
   for (const d of review.drafts) d.similar = similar[d.id] || [];
   const status = gen.status;
   // No section in the address: preparation until there are cards, then the cards.
   section = section || (BEFORE_CARDS.includes(status) ? "prepare" : "cards");
   const title = doc.title || doc.filename;
   const total = review.drafts.length;
-  const ctx = { id, doc, gen, review, overview, status, title, total };
+  const ctx = { id, doc, gen, review, overview, status, title, total, parts };
   // The figures with hidden labels count as kept cards, one per mask, once validated.
   const countCards = (occlusions) => {
     const cards = (test) => occlusions.filter((o) => o.validated && test(o)).reduce((n, o) => n + o.masks.length, 0);
@@ -507,6 +508,54 @@ function maybeDuplicate(d) {
 }
 let cardFilter = "to_review";
 
+// The parts of the document: reviewed, and generated again, one by one.
+function partsPanel(c) {
+  if (!c.parts.length || (c.parts.length === 1 && !REST.includes(c.status))) return null;
+  const profiles = get("/profiles").catch(() => []);
+  const row = (p) => {
+    const total = Object.values(p.cards).reduce((a, b) => a + b, 0);
+    const waiting = p.cards.to_review || 0;
+    const box = el("div", { class: "part-row" });
+    const show = () => clear(box,
+      el("div", { class: "part-name" }, el("strong", {}, p.name),
+        el("span", { class: "small muted" }, ` · p. ${p.pages[0]}${p.pages[1] !== p.pages[0] ? `–${p.pages[1]}` : ""}`)),
+      el("span", { class: "small" }, total ? `${total - waiting} / ${plural(total, "carte relue", "cartes relues")}` : "aucune carte"),
+      p.busy ? el("span", { class: "tag" }, "génération en cours") : null,
+      p.failed ? el("span", { class: "tag warn-tag" }, plural(p.failed, "morceau en échec", "morceaux en échec")) : null,
+      el("span", { class: "spacer" }),
+      waiting ? el("button", { type: "button", class: "small primary", onclick: () => { location.hash = `#/review/${c.id}/part/${p.no}`; } }, `Relire ${waiting}`) : null,
+      REST.includes(c.status) ? el("button", { type: "button", class: "small", onclick: () => ask() }, "Régénérer") : null);
+    const ask = async () => {
+      const list = await profiles;
+      const pick = el("select", { id: `regen-profile-${p.no}`, "aria-label": "Profil" },
+        list.map((x) => el("option", { value: x.id, selected: x.id === c.doc.profile_id }, x.name)));
+      const kept = total - waiting;
+      const go = el("button", { type: "button", class: "small primary", onclick: async () => {
+        go.disabled = true;
+        try {
+          const r = await post(`/documents/${c.id}/parts/${p.no}/regenerate`, { replace: p.replace, profile_id: Number(pick.value) });
+          toast(`Génération lancée : ${plural(r.jobs, "morceau", "morceaux")}.`);
+          location.hash = `#/doc/${c.id}/generation`;
+        } catch (e) { toast(e.message, "error"); go.disabled = false; }
+      } }, p.replace ? `Régénérer et remplacer ${plural(p.replace, "carte", "cartes")}` : "Régénérer");
+      clear(box, el("div", { class: "stack-tight grow" },
+        el("strong", {}, `Régénérer « ${p.name} »`),
+        el("p", { class: "small" }, [
+          p.replace ? `${plural(p.replace, "carte pas encore relue sera supprimée", "cartes pas encore relues seront supprimées")}.` : null,
+          kept ? `${plural(kept, "carte déjà relue reste", "cartes déjà relues restent")} ; une nouvelle carte trop proche sera signalée comme doublon possible.` : null,
+          `${plural(p.chunks, "morceau", "morceaux")} à envoyer au modèle.`].filter(Boolean).join(" ")),
+        el("div", { class: "row small" }, el("label", { for: `regen-profile-${p.no}` }, "Profil"), pick),
+        el("div", { class: "row" }, go, el("button", { type: "button", class: "small quiet", onclick: show }, "Annuler"))));
+      go.focus();
+    };
+    show();
+    return box;
+  };
+  return el("div", { class: "panel stack-tight", id: "parts-panel" }, el("h3", {}, c.parts.length > 1 ? `${c.parts.length} parties` : "Partie"),
+    ...c.parts.map(row),
+    el("p", { class: "tiny muted" }, "Les parties suivent les grands titres ; corrigez-les dans la préparation, outil « Parties »."));
+}
+
 // Two views of the cards: the list, and the document they come from.
 const cardsHead = (c, view) => el("div", { class: "row" }, el("h2", {}, "Cartes"), el("span", { class: "spacer" }),
   el("nav", { class: "row", "aria-label": "Vue des cartes" }, [["cards", "Liste"], ["document", "Document"]].map(([key, label]) =>
@@ -522,6 +571,10 @@ function cardsSection(c) {
     return [el("h2", {}, "Cartes"), figures, el("div", { class: "empty" }, text)];
   }
   if (!drafts.some(FILTERS.find((f) => f[0] === cardFilter)[2])) cardFilter = "all";
+  let inPart = null;  // only the cards of this part
+  const partPick = c.parts.length > 1 ? el("select", { id: "card-part", "aria-label": "Partie", onchange: (e) => {
+    inPart = e.target.value === "" ? null : Number(e.target.value); selected.clear(); draw();
+  } }, el("option", { value: "" }, "Toutes les parties"), c.parts.map((p) => el("option", { value: p.no }, p.name))) : null;
   const selected = new Set();
   const grid = el("div", { class: "card-grid" });
   const bar = el("div", { class: "bulk-bar", hidden: true });
@@ -542,10 +595,11 @@ function cardsSection(c) {
   };
   const draw = () => {
     const test = FILTERS.find((f) => f[0] === cardFilter)[2];
-    const shown = drafts.filter(test);
+    const pool = inPart == null ? drafts : drafts.filter((d) => d.part_no === inPart);
+    const shown = pool.filter(test);
     clear(chips, FILTERS.filter(([key, , f]) => key !== "similar" || drafts.some(f)).map(([key, label, f]) => el("button", { type: "button", class: "chip", "aria-pressed": String(key === cardFilter),
-      onclick: () => { cardFilter = key; selected.clear(); draw(); } }, `${label} ${drafts.filter(f).length}`)),
-      el("span", { class: "spacer" }),
+      onclick: () => { cardFilter = key; selected.clear(); draw(); } }, `${label} ${pool.filter(f).length}`)),
+      el("span", { class: "spacer" }), partPick,
       shown.some((d) => d.anki_state === "none") ? el("button", { type: "button", class: "link small", onclick: () => {
         for (const d of shown) if (d.anki_state === "none") selected.add(d.id);
         draw();
@@ -554,7 +608,7 @@ function cardsSection(c) {
     updateBar();
   };
   draw();
-  return [cardsHead(c, "cards"), figures, chips, grid, bar];
+  return [cardsHead(c, "cards"), partsPanel(c), figures, chips, grid, bar];
 }
 
 const STATUS_TAG = { accepted: "Gardée", edited: "Modifiée", rejected: "Rejetée", to_review: "À relire" };
@@ -1393,8 +1447,8 @@ function icon(path, size, width = 2.5) {
 const PATHS = { reject: "M18 6L6 18M6 6l12 12", keep: "M20 6L9 17l-5-5", edit: "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z", back: "M15 18l-6-6 6-6" };
 const SWIPE = 110;  // px to decide
 
-async function reviewView(id) {
-  const data = await get(`/documents/${id}/review?status=to_review`);
+async function reviewView(id, part = null) {  // part: only the cards of this part of the document
+  const data = await get(`/documents/${id}/review?status=to_review${part == null ? "" : `&part=${part}`}`);
   const queue = data.drafts.map((d) => d.id);
   const total = Object.values(data.counts).reduce((a, b) => a + b, 0);
   const history = [];
@@ -1408,7 +1462,8 @@ async function reviewView(id) {
   clear(main, el("div", { class: "review" },
     el("div", { class: "review-head" },
       el("a", { class: "back", href: `#/doc/${id}`, "aria-label": "Retour au document" }, icon(PATHS.back, 20, 2)),
-      el("div", {}, el("div", { class: "display strong" }, data.document.title), counter),
+      el("div", {}, el("div", { class: "display strong" }, data.document.title),
+        data.part ? el("div", { class: "review-part" }, `Partie : ${data.part}`) : null, counter),
       el("span", { class: "spacer" }), el("a", { class: "review-view", href: `#/doc/${id}/document` }, "Vue document")),
     el("div", { class: "review-progress", "aria-hidden": "true" }, bar),
     root));
@@ -1420,7 +1475,7 @@ async function reviewView(id) {
     if (index >= queue.length) {
       counter.textContent = "Relecture terminée";
       clear(root, fiche("stage-anki", el("h1", {}, "Relecture terminée"),
-        el("p", {}, "Toutes les cartes de ce document ont été relues."),
+        el("p", {}, part == null ? "Toutes les cartes de ce document ont été relues." : "Toutes les cartes de cette partie ont été relues."),
         el("div", { class: "row" },
           el("button", { type: "button", class: "primary", onclick: () => { location.hash = `#/doc/${id}`; } }, "Retour au document"),
           history.length ? el("button", { type: "button", class: "link", onclick: undo }, "Annuler la dernière décision") : null)));

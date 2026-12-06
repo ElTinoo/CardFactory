@@ -1010,3 +1010,48 @@ def test_parts_of_a_document(page, live, tmp_path):
     expect(labels).to_have_count(2, timeout=20000)
     expect(labels.nth(1)).to_contain_text("Partie 2 : Radio, suite")
     assert page.errors == []
+
+
+def test_reviewing_and_generating_a_part_again(page, live, tmp_path):
+    login(page)
+    p1 = PageSpec().heading("1. Engines", 18).paragraph(10, tag="ENG")
+    p2 = PageSpec().heading("2. Radio", 18).paragraph(10, tag="RAD")
+    path = tmp_path / "two.pdf"
+    path.write_bytes(to_bytes(build([p1, p2])))
+    page.set_input_files("#file-input", str(path))
+    page.wait_for_url(re.compile(r"#/doc/\d+$"))
+    page.click("button:has-text('Générer les cartes')", timeout=30000)
+    page.click("button:has-text('Lancer la génération')")
+    worker_answers(live, cards_answer())
+    expect(page.locator("text=Génération terminée.")).to_be_visible(timeout=15000)
+    page.click(".section-nav a:has-text('Cartes')")
+
+    panel = page.locator("#parts-panel")
+    rows = panel.locator(".part-row")
+    expect(rows).to_have_count(2)
+    expect(rows.nth(1)).to_contain_text("2. Radio")
+    expect(rows.nth(1)).to_contain_text("0 / 4 cartes relues")
+    page.select_option("#card-part", label="2. Radio")
+    expect(page.locator("button.chip[aria-pressed=true]")).to_have_text("À relire 4")
+
+    rows.nth(1).locator("button:has-text('Relire 4')").click()
+    expect(page.locator(".review-head")).to_contain_text("Partie : 2. Radio")
+    expect(counter(page)).to_have_text("Relecture · carte 1 sur 4")
+    page.keyboard.press("g")  # keep
+    expect(counter(page)).to_have_text("Relecture · carte 2 sur 4")
+    page.locator(".review-head a.back").click()
+    page.click(".section-nav a:has-text('Cartes')")
+
+    rows.nth(1).locator("button:has-text('Régénérer')").click()
+    expect(rows.nth(1)).to_contain_text("3 cartes pas encore relues seront supprimées. 1 carte déjà relue reste")
+    if shots := os.environ.get("UI_SHOTS"):
+        panel.scroll_into_view_if_needed()
+        page.screenshot(path=f"{shots}/parts-regenerate.png")
+    rows.nth(1).locator("button:has-text('Régénérer et remplacer 3 cartes')").click()
+    expect(page.locator(".doc-side")).to_contain_text("Génération", timeout=10000)
+    worker_answers(live, cards_answer())
+    expect(page.locator("text=Génération terminée.")).to_be_visible(timeout=15000)
+    page.click(".section-nav a:has-text('Cartes')")
+    expect(rows.nth(0)).to_contain_text("0 / 4 cartes relues")  # the other part did not move
+    expect(rows.nth(1)).to_contain_text("1 / 5 cartes relues")
+    assert page.errors == []

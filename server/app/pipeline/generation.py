@@ -646,6 +646,63 @@ def changes(conn: sqlite3.Connection, doc_id: int) -> dict[str, int] | None:
     return {"chunks": chunks, "replaced": replaced, "kept": kept} if chunks or replaced else None
 
 
+def parts(conn: sqlite3.Connection, doc_id: int) -> list[dict[str, Any]]:
+    """The parts of the document's current text: pages, chunks, cards by status, and the work going on."""
+    out: dict[int, dict[str, Any]] = {}
+    for r in conn.execute(
+        "SELECT c.id, c.part_no, c.part, c.page_start, c.page_end, (SELECT status FROM jobs j WHERE j.chunk_id = c.id"
+        " ORDER BY j.id DESC LIMIT 1) AS job FROM chunks c WHERE c.document_id = ? AND c.state = 'current' ORDER BY c.idx",
+        (doc_id,)):
+        p = out.setdefault(r["part_no"], {"no": r["part_no"], "name": r["part"], "pages": [r["page_start"], r["page_end"]],
+                                          "chunks": 0, "cards": {}, "replace": 0, "busy": 0, "failed": 0, "not_started": 0})
+        p["pages"] = [min(p["pages"][0], r["page_start"]), max(p["pages"][1], r["page_end"])]
+        p["chunks"] += 1
+        p["busy"] += r["job"] in ("pending", "leased")
+        p["failed"] += r["job"] == "failed"
+        p["not_started"] += r["job"] is None
+    for r in conn.execute(
+        "SELECT c.part_no, d.status, COUNT(*) AS n, COUNT(*) FILTER (WHERE d.status = 'to_review' AND d.anki_state = 'none')"
+        " AS replace FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id WHERE c.document_id = ? AND c.state = 'current'"
+        " GROUP BY c.part_no, d.status", (doc_id,)):
+        if r["part_no"] in out:
+            out[r["part_no"]]["cards"][r["status"]] = r["n"]
+            out[r["part_no"]]["replace"] += r["replace"]
+    return list(out.values())
+
+
+def regenerate_part(conn, doc_id: int, part_no: int, replace: int, profile_id: int | None,
+                    available: Callable[[], list[NoteType]], settings: Settings, now: int) -> tuple[int, int]:
+    """(jobs, cards deleted): the part's chunks are generated again; its cards not reviewed (`replace`, the number the user
+    agreed to lose) are deleted, those reviewed stay. `profile_id`: another profile for this time, else the document's."""
+    doc, spec = _generated(conn, doc_id)
+    if profile_id is not None and profile_id != doc["profile_id"]:
+        found = profiles.get(conn, profile_id)
+        if found is None:
+            raise GenerationError("profil introuvable")
+        spec = found[1]
+    if conn.execute("SELECT 1 FROM jobs WHERE document_id = ? AND kind = 'ocr' AND status IN ('pending', 'leased')",
+                    (doc_id,)).fetchone():
+        raise GenerationError("des pages sont en cours de lecture : attendez la fin ou annulez la lecture")
+    ctx = _base_context(conn, doc, profile_id or doc["profile_id"], spec, available(), GenParams.from_settings(settings))
+    with queue.immediate(conn):
+        _generated(conn, doc_id)  # still at rest
+        part = next((p for p in parts(conn, doc_id) if p["no"] == part_no), None)
+        if part is None:
+            raise GenerationError("partie introuvable : rechargez la page")
+        if part["replace"] != replace:
+            raise GenerationError("les cartes ont changé entre-temps : rechargez la page")
+        documents.remember_draft_ids(conn)
+        deleted = conn.execute(
+            "DELETE FROM card_drafts WHERE status = 'to_review' AND anki_state = 'none' AND chunk_id IN"
+            " (SELECT id FROM chunks WHERE document_id = ? AND state = 'current' AND part_no = ?)", (doc_id, part_no)).rowcount
+        rows = conn.execute("SELECT id FROM chunks WHERE document_id = ? AND state = 'current' AND part_no = ? ORDER BY idx",
+                            (doc_id, part_no)).fetchall()
+        for r in rows:
+            _enqueue_stage(conn, ctx, _first_stage(spec), chunk_input(conn, r["id"]), now)
+        conn.execute("UPDATE documents SET status = ? WHERE id = ?", (documents.GENERATING, doc_id))
+    return len(rows), deleted
+
+
 def generate_changes(conn, doc_id: int, replace: int, available: Callable[[], list[NoteType]], settings: Settings,
                      now: int) -> tuple[int, int]:
     """(jobs, cards deleted). `replace`: the number of cards not reviewed that the user agreed to lose."""

@@ -135,7 +135,7 @@ def delete_replaced_drafts(conn: sqlite3.Connection, doc_id: int) -> int:
     """The cards not reviewed whose chunk is gone; those kept, edited or rejected stay. Inside a transaction."""
     gone = ("SELECT d.id FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id"
             " WHERE c.document_id = ? AND c.state != 'current' AND d.status = 'to_review' AND d.anki_state = 'none'")
-    _remember_draft_ids(conn)
+    remember_draft_ids(conn)
     conn.execute(f"UPDATE chunks SET state = 'replaced' WHERE id IN (SELECT chunk_id FROM card_drafts WHERE id IN ({gone}))",
                  (doc_id,))
     return conn.execute(f"DELETE FROM card_drafts WHERE id IN ({gone})", (doc_id,)).rowcount
@@ -179,7 +179,7 @@ def next_draft_id(conn: sqlite3.Connection) -> int:
         "  JOIN app_meta m ON m.key = 'instance_id' AND n.guid LIKE 'cf-' || m.value || '-%'), 0))").fetchone()[0]
 
 
-def _remember_draft_ids(conn: sqlite3.Connection) -> None:
+def remember_draft_ids(conn: sqlite3.Connection) -> None:
     """Before deleting cards (`next_draft_id`)."""
     conn.execute("INSERT OR REPLACE INTO app_meta (key, value) VALUES ('last_draft_id', ?)", (str(next_draft_id(conn) - 1),))
 
@@ -188,7 +188,7 @@ def delete(conn: sqlite3.Connection, doc_id: int) -> None:
     """The document, its pages and chunks, its card drafts and its jobs (pending ones included: a late
     worker answer then gets a 404). Notes already in Anki stay there: the app never deletes notes."""
     with immediate(conn):
-        _remember_draft_ids(conn)
+        remember_draft_ids(conn)
         chunks = "SELECT id FROM chunks WHERE document_id = ?"
         conn.execute(f"DELETE FROM card_drafts WHERE chunk_id IN ({chunks})", (doc_id,))
         conn.execute(f"DELETE FROM jobs WHERE chunk_id IN ({chunks})", (doc_id,))

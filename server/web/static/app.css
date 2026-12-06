@@ -388,3 +388,8 @@ a.prep-zone { text-decoration: none; }
 .part-cut.merged .part-label { background: #F3F4F6; color: #374151; border-color: #D1D5DB; }
 .part-action { min-height: 0; height: 22px; padding: 0 7px; font-size: 12px; border-radius: 5px; }
 body.prep-parts .prep-overlay { cursor: row-resize; }
+.part-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 0; border-top: 1px solid var(--line); }
+.part-row:first-of-type { border-top: 0; }
+.part-name { min-width: 0; flex: 1 1 220px; overflow-wrap: anywhere; }
+.part-row .grow { flex: 1 1 100%; }
+.review-part { font-size: 14px; }
