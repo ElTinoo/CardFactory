@@ -4,6 +4,17 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+## [0.5.2] — 2026-12-06
+
+One worker for several servers. **Upgrading from 0.5.1**: set `CARDFACTORY_IMAGE_TAG=0.5.2` in `.env` and rebuild; no
+database change. Update the worker to serve more than one server.
+
+### Added
+- **One worker, several servers**: `CARDFACTORY_URL_2` and `WORKER_TOKEN_2` (up to `_9`) in `worker.env`. Work is asked
+  of the servers in that order: the next one gets the GPU when those before have nothing to do; a job under way always
+  finishes. The others show the worker "en attente : au travail pour un autre serveur" meanwhile, and one server out of
+  reach does not stop the others.
+
 ## [0.5.1] — 2026-12-06
 
 **Upgrading from 0.5.0**: set `CARDFACTORY_IMAGE_TAG=0.5.1` in `.env` and rebuild. No database change; the worker of
