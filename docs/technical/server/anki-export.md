@@ -41,12 +41,20 @@ Every resulting field must exist in the note type. Values go
 through `to_html(text)`: consecutive `- ` lines → `<ul><li>…</li></ul>`, other lines joined with `<br>`, everything
 HTML-escaped (`quote=False`), Cloze markers `{{c1::…}}` left intact. Tags = `draft.tags.split()`.
 
+**A card's figure** (`card_drafts.zone_id`, [Generation](generation.md#figures-on-cards-appfigurespy)): `write_figure`
+puts the image in the collection's media folder (`cf-<instance>-z<zone>.jpg`, one file per figure, whatever the number
+of cards; the name Anki returns is used), then `with_image` adds `<br><img src="…">` to the **answer field**
+(`answer_field`: the second field of the note type, Back or Back Extra, whatever their names). The tag is built by the
+server; the model never writes HTML. An image that cannot be drawn (PDF gone) → `ExportError` for that card, which
+says to remove the figure to send it without.
+
 ## Sync hooks — `install_hooks(bridge, settings, clock)`
 Each hook opens its own database connection:
 - **`after_sync` → `mark_synced`**: every `added_local` draft whose note is **pushed** becomes `synced`, then the
   document status is refreshed. `pushed(col, guid)` = the note exists and its `usn >= 0` (Anki keeps `-1` until it
   has sent it). Presence alone is not enough: see the same-second pitfall in [Anki bridge](anki-bridge.md).
-- **`after_sync` → `push_images`**: the images of the [figures](occlusion.md) added and not sent yet.
+- **`after_sync` → `push_images`**: the images of the [figures](occlusion.md) and of the cards' figures added and not
+  sent yet (`card_drafts.figure_media_synced`), in one media sync.
 - **`after_full_download` → `readd_missing`**: the downloaded collection replaced the copy; drafts still
   `added_local` (never pushed) are re-added with their GUID (`_add_or_find`), `anki_note_id` updated. Returns the
   number added; the bridge then syncs again. `synced` drafts missing from the collection are **not** re-added: the
@@ -60,5 +68,5 @@ place where the app deletes anything from the collection.
 
 ## Document status — `refresh_status(conn, doc_id, now)`
 `validated` → `in_anki` when the document has at least one kept card (or validated figure) and all of them are `synced`,
-images included;
+images included (the cards' figures too: until then the PDF, hence the image, is kept);
 `purge_after = now + 30 days` (`PURGE_AFTER_DAYS`). See [Operations](operations.md) for the purge.

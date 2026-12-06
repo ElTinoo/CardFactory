@@ -20,7 +20,8 @@ from anki.collection import Collection, DeckIdLimit, ExportAnkiPackageOptions
 from anki.models import NotetypeId
 
 from app import documents, occlusion
-from app.anki_export import ExportError, _generated_for, _write_image, build_occlusion_note, guid_for, instance_id, to_html
+from app.anki_export import (ExportError, _generated_for, _write_image, build_occlusion_note, guid_for, instance_id, to_html,
+                              with_image, write_figure)
 from app.config import Settings
 from app.pipeline.generation import CLOZE_DELETION
 
@@ -81,7 +82,9 @@ def build(conn: sqlite3.Connection, doc_id: int, settings: Settings, now: int) -
         " JOIN documents doc ON doc.id = c.document_id"
         " WHERE c.document_id = ? AND d.status IN ('accepted', 'edited') ORDER BY c.idx, d.id", (doc_id,)).fetchall()
     # Once the PDF is purged there is no image any more; the figures are in Anki (that is why it was purged).
-    figures = [] if documents.get(conn, doc_id)["purged_at"] else occlusion.to_send(conn, doc_id)
+    purged = bool(documents.get(conn, doc_id)["purged_at"])
+    figures = [] if purged else occlusion.to_send(conn, doc_id)
+    with_images = bool(figures)
     if not rows and not figures:
         raise NothingToExport("aucune carte gardée à exporter")
     instance = instance_id(conn)
@@ -95,6 +98,13 @@ def build(conn: sqlite3.Connection, doc_id: int, settings: Settings, now: int) -
                 fields = json.loads(draft["fields_json"])
                 note = col.new_note(col.models.get(NotetypeId(NOTE_TYPES[_kind(conn, draft, fields)][0])))
                 note.fields[0], note.fields[1] = two_sides(fields)
+                if draft["zone_id"] and not purged:  # once purged, the cards are in Anki with their image
+                    try:
+                        image = write_figure(col, conn, settings, draft["zone_id"], instance)
+                    except ExportError as exc:
+                        raise NothingToExport(f"carte « {next(iter(fields.values()), '')[:60]} » : {exc}") from None
+                    note.fields[1] = with_image(note.fields[1], image)
+                    with_images = True
                 note.tags = draft["tags"].split()
                 note.guid = draft["anki_guid"] or guid_for(instance, draft["id"])
                 col.add_note(note, col.decks.id(draft["deck"] or DEFAULT_DECK))  # its part's sub-deck, maybe
@@ -111,15 +121,15 @@ def build(conn: sqlite3.Connection, doc_id: int, settings: Settings, now: int) -
                 col.db.execute("UPDATE notes SET mod = ? WHERE id = ?", row["updated_at"], note.id)
             col.export_anki_package(
                 out_path=str(out), limit=DeckIdLimit(deck),  # with its sub-decks
-                options=ExportAnkiPackageOptions(with_scheduling=False, with_deck_configs=False, with_media=bool(figures),
+                options=ExportAnkiPackageOptions(with_scheduling=False, with_deck_configs=False, with_media=with_images,
                                                  legacy=False))
         finally:
             col.close()
         data = out.read_bytes()
     conn.executemany(  # unless the card changed meanwhile
-        "UPDATE card_drafts SET exported_at = ? WHERE id = ? AND fields_json = ? AND tags = ?"
+        "UPDATE card_drafts SET exported_at = ? WHERE id = ? AND fields_json = ? AND tags = ? AND zone_id IS ?"
         " AND status IN ('accepted', 'edited')",
-        [(now, d["id"], d["fields_json"], d["tags"]) for d in rows])
+        [(now, d["id"], d["fields_json"], d["tags"], d["zone_id"]) for d in rows])
     conn.executemany("UPDATE occlusions SET exported_at = ? WHERE id = ? AND updated_at = ? AND validated = 1",
                      [(now, f["id"], f["updated_at"]) for f in figures])
     count = len(rows) + sum(len(json.loads(f["masks_json"])) for f in figures)

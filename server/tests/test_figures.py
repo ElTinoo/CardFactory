@@ -124,3 +124,84 @@ def test_the_user_adds_changes_and_removes_the_figure(app_client, db):
     db.execute("UPDATE card_drafts SET anki_state = 'synced' WHERE id = ?", (d["id"],))
     assert put(zones[0]).status_code == 409
     assert app_client.put("/api/drafts/9999/figure", json={"zone_id": None}).status_code == 404
+
+
+# --- in Anki -------------------------------------------------------------------------------------
+
+from app import anki_export, documents  # noqa: E402
+from app.pipeline.extractor import file_path  # noqa: E402
+from tests.test_anki_export import NOW, anki_settings, bridge, desktop, server  # noqa: E402, F401
+from tests.test_anki_package import export, import_, notes, user  # noqa: E402, F401
+from tests.test_occlusion import sync_media  # noqa: E402
+
+
+@pytest.fixture
+def card_with_figure(db, anki_settings):  # noqa: F811
+    """A validated document (its PDF on disk) with a kept Basic card showing a described figure."""
+    pdf = to_bytes(build([PageSpec().heading("Holding", 16).paragraph(3)]))
+    sha = "f" * 64
+    doc = documents.create(db, filename="Hold.pdf", sha256=sha, size_bytes=len(pdf), now=NOW)
+    path = file_path(anki_settings, sha)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(pdf)
+    db.execute("UPDATE documents SET status = 'validated', pages = 1, deck = 'Holds' WHERE id = ?", (doc,))
+    zone = db.execute("INSERT INTO page_zones (document_id, page_no, x0, y0, x1, y1, text, validated, updated_at)"
+                      " VALUES (?, 1, 50, 50, 300, 200, 'A racetrack.', 1, 0)", (doc,)).lastrowid
+    chunk = db.execute("INSERT INTO chunks (document_id, idx, text) VALUES (?, 0, 'text')", (doc,)).lastrowid
+    draft = db.execute("INSERT INTO card_drafts (chunk_id, note_type, fields_json, tags, status, zone_id)"
+                       " VALUES (?, 'Basic', ?, 'src::hold', 'accepted', ?)",
+                       (chunk, json.dumps({"Front": "Which way <in> the hold?", "Back": "Left"}), zone)).lastrowid
+    return doc, draft, zone
+
+
+def test_the_figure_reaches_anki_under_the_answer(db, bridge, desktop, card_with_figure):  # noqa: F811
+    doc, draft, zone = card_with_figure
+    result = anki_export.send_document(db, bridge, doc, NOW)
+    assert (result.added, result.errors, result.second_sync_error) == (1, [], None)
+    row = db.execute("SELECT anki_state, figure_media_synced FROM card_drafts WHERE id = ?", (draft,)).fetchone()
+    assert tuple(row) == ("synced", 1) and documents.get(db, doc)["status"] == "in_anki"
+    desktop.sync()
+    sync_media(desktop)
+    note = desktop.col.get_note(desktop.col.find_notes("tag:src::hold")[0])
+    name = f"cf-{anki_export.instance_id(db)}-z{zone}.jpg"
+    assert note["Front"] == "Which way &lt;in&gt; the hold?"  # the question has no image
+    assert note["Back"] == f'Left<br><img src="{name}">'
+    assert desktop.col.media.have(name)
+
+
+def test_a_figure_waits_for_the_media_sync(db, bridge, desktop, card_with_figure, monkeypatch):  # noqa: F811
+    from app.anki_bridge.bridge import AnkiError
+    doc, draft, zone = card_with_figure
+
+    def down(col):
+        raise AnkiError("synchro des images impossible : test")
+    monkeypatch.setattr(bridge, "sync_media", down)
+    result = anki_export.send_document(db, bridge, doc, NOW)
+    assert result.added == 1 and "images" in result.second_sync_error
+    assert documents.get(db, doc)["status"] == "validated"  # so the PDF, hence the image, is not purged
+    monkeypatch.undo()
+    bridge.reset()
+    assert db.execute("SELECT figure_media_synced FROM card_drafts WHERE id = ?", (draft,)).fetchone()[0] == 1
+    assert documents.get(db, doc)["status"] == "in_anki"
+
+
+def test_a_figure_that_cannot_be_drawn_stops_its_card(db, bridge, desktop, card_with_figure, anki_settings):  # noqa: F811
+    doc, draft, zone = card_with_figure
+    file_path(anki_settings, "f" * 64).unlink()
+    result = anki_export.send_document(db, bridge, doc, NOW)
+    assert result.added == 0 and "retirez le schéma" in result.errors[0]["reason"]
+
+
+def test_the_figure_in_the_apkg_file(app_client, user, tmp_path):  # noqa: F811
+    doc, zones = with_figures(app_client, 1)
+    generate(app_client, doc)
+    for job in jobs(app_client):
+        answer(app_client, job, {"cards": [{"note_type": "Basic", **card("Q?", 1)}]})
+    shown = next(d for d in drafts(app_client, doc) if d["zone_id"])
+    app_client.patch(f"/api/drafts/{shown['id']}", json={"action": "accept"})
+    path, n = export(app_client, doc, tmp_path)
+    assert n == 1 and import_(user, path) == (1, 0)
+    note = notes(user)[0]
+    assert note["Front"] == "Q?" and note["Back"].startswith("answer<br><img src=\"cf-") and f"-z{zones[0]}.jpg" in note["Back"]
+    name = note["Back"].split('src="')[1].split('"')[0]
+    assert user.media.have(name)

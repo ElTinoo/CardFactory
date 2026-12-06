@@ -26,6 +26,7 @@ user's copy is never opened, so neither the bridge nor its lock is involved.
 | note types dated `TYPES_MTIME` (old) | a style changed by the user in Anki is kept |
 | note dated `reviewed_at` | with "update if newer" (Anki's default), the latest edit wins |
 | type "CardFactory Image Occlusion" (`originalStockKind` 6), media included | [figures with hidden labels](occlusion.md); Anki offers its own mask editor; left out once the PDF is purged |
+| a card's figure under its answer (`with_image`), media included | as with the sync ([Anki export](anki-export.md)); a card changing figure is to export again (`exported_at` cleared); left out once the PDF is purged |
 
 **Never change the ids, the fields or the templates** of these types: already imported files would no longer match.
 A card generated for another note type goes to one of the two by its kind; `two_sides` puts its first field in front
