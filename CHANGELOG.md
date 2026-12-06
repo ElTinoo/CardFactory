@@ -32,7 +32,7 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ### Changed
 - A scanned PDF is no longer shown as "ready" with every page excluded: its stage is "Texte à lire", a note explains
-  that the vision model must read its pages, and a range of pages can be read first to judge the result.
+  that the vision model must read its pages, and its first pages can be read first to judge the result ("Lire N pages des M restantes").
 - Database schema v22 (migrated at the first start; going back needs the backup).
 
 ## [0.4.0] — 2026-12-03

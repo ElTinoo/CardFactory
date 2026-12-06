@@ -596,8 +596,8 @@ def test_a_scanned_pdf(page, live, tmp_path):
         page.set_viewport_size({"width": 390, "height": 844})
         page.screenshot(path=f"{shots}/scanned-phone.png")
         page.set_viewport_size({"width": 1280, "height": 720})
-    page.fill("#read-from", "2")
-    page.fill("#read-to", "4")
+    expect(page.locator("#reading-panel")).to_contain_text("pages des 12 restantes")
+    page.fill("#read-count", "3")
     page.click("#reading-panel button:text-is('Lire')")
     expect(page.locator(".tag", has_text="lecture en attente")).to_have_count(3)
     expect(page.locator("#reading-panel")).to_contain_text("9 pages sans texte à lire")
@@ -614,7 +614,7 @@ def test_a_scanned_pdf(page, live, tmp_path):
     call("/api/worker/activity", {"worker_id": "ui-test", "job_id": job["id"], "phase": "loading"})
     pill = page.locator(".pill").first
     expect(pill).to_contain_text("chargement du modèle", timeout=10000)
-    expect(pill).to_have_attribute("aria-label", re.compile(r"chargement du modèle en mémoire, pour la lecture de la page 2 de « scan »"))
+    expect(pill).to_have_attribute("aria-label", re.compile(r"chargement du modèle en mémoire, pour la lecture de la page 1 de « scan »"))
     if shots := os.environ.get("UI_SHOTS"):
         pill.click()
         page.screenshot(path=f"{shots}/worker-loading.png", clip={"x": 600, "y": 0, "width": 680, "height": 260})

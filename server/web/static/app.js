@@ -1435,14 +1435,14 @@ async function prepareSection(c) {
       && !["waiting", "running"].includes(reading.pages[p.page]?.job)).map((p) => p.page);
     readingPanel.hidden = (!!locked && !reading.active) || !(unread.length || reading.active || reading.to_validate);
     const scanned = unread.length && unread.length === data.pages.length;
-    const from = el("input", { type: "number", id: "read-from", min: 1, max: data.pages.length, value: unread[0], "aria-label": "Lire à partir de la page" });
-    const to = el("input", { type: "number", id: "read-to", min: 1, max: data.pages.length, value: unread[Math.min(9, unread.length - 1)], "aria-label": "Jusqu'à la page" });
-    const range = !locked && unread.length > 10 ? el("span", { class: "row small" }, "Lire les pages", from, "à", to,
+    // A big document is read a few pages at a time: the first ones still without text, in order.
+    const count = el("input", { type: "number", id: "read-count", class: "page-input", min: 1, max: unread.length, value: Math.min(10, unread.length),
+      "aria-label": "Nombre de pages à lire" });
+    const range = !locked && unread.length > 10 ? el("span", { class: "row small" }, "Lire", count, `${unread.length > 1 ? "pages" : "page"} des ${unread.length} restantes`,
       el("button", { type: "button", class: "small", onclick: () => {
-        const a = Number(from.value), b = Number(to.value);
-        const pages = unread.filter((n) => n >= a && n <= b);
-        if (!pages.length) return toast("Aucune page sans texte dans cet intervalle.", "error");
-        startReading(pages);
+        const n = Math.floor(Number(count.value));
+        if (!(n >= 1)) return toast("Indiquez un nombre de pages.", "error");
+        startReading(unread.slice(0, n));
       } }, "Lire")) : null;
     clear(readingPanel,
       scanned ? el("p", { class: "small reading-note" }, "Ce document est scanné : aucune page n'a de texte. Le modèle de vision doit lire chaque page, une à une, puis vous vérifiez le texte lu. Pour un gros document, lisez d'abord quelques pages pour juger du résultat.") : null,
