@@ -638,6 +638,20 @@ def test_a_scanned_pdf(page, live, tmp_path):
     expect(page.locator(".tag", has_text="lecture en attente")).to_have_count(0)
     expect(pill).not_to_contain_text("au travail", timeout=10000)
 
+    # a long queue scrolls, and stays where it was scrolled to when the panel is redrawn
+    doc_id = int(re.search(r"#/doc/(\d+)", page.url).group(1))
+    page.evaluate("""async (id) => { for (let n = 1; n <= 12; n++) await fetch(`/api/documents/${id}/reading`,
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pages: [n] }) }); }""", doc_id)
+    items = page.locator(".status-panel .queue-item")  # the panel is still open: it follows
+    expect(items).to_have_count(12, timeout=10000)
+    box = page.locator(".status-panel .queue-list")
+    assert box.evaluate("e => e.scrollHeight > e.clientHeight")
+    box.evaluate("e => { e.scrollTop = e.scrollHeight; }")
+    top = box.evaluate("e => e.scrollTop")
+    page.wait_for_timeout(5000)  # a redraw or two
+    assert page.locator(".status-panel .queue-list").evaluate("e => e.scrollTop") == top > 0
+    expect(items.last).to_be_in_viewport()
+
 
 def test_read_scanned_pages(page, live, tmp_path):
     from tests.test_reading import BLOCKS, image

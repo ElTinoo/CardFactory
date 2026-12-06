@@ -57,7 +57,7 @@ what it works on (page, document, for how long), with a small bar (the first lau
 whole queue. Clicking one opens a panel: worker state and GPU reason, jobs, the **queue** (each launch in the worker's
 order: "Cartes de « … »", "Lecture de « … »", "Essai « … »"…, its bar, "3 / 12 tâches", the time left, rounded:
 "environ 15 min", by 5 min past 20 min; "Estimation du temps après quelques tâches mesurées." until then, and "Arrêter" after a confirmation that says what
-becomes of the work), Anki state
+becomes of the work; the panel and the queue scroll, and keep their scroll when redrawn), Anki state
 and "Synchroniser maintenant", logout. It replaces the former status page (`#/status` opens the panel). The banner
 still shows what needs attention (jobs waiting for an absent worker, Anki sync error).
 

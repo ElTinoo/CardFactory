@@ -155,7 +155,10 @@ function renderPills(o) {
     el("span", { class: `dot ${state.cls}`, "aria-hidden": "true" }), el("span", { class: "pill-label" }, label),
     state.short ? el("span", { class: "pill-label pill-state" }, state.short) : null,
     state.bar ? el("progress", { class: "pill-bar", max: state.bar.max, value: state.bar.value, "aria-hidden": "true" }) : null);
+  // redrawn every few seconds: the panel and its queue keep where they were scrolled to
+  const scrolled = [".status-panel", ".queue-list"].map((sel) => pills.querySelector(sel)?.scrollTop || 0);
   clear(pills, pill("Worker", w), pill("Anki", a), statusOpen ? statusPanel(o, w, a) : null);
+  [".status-panel", ".queue-list"].forEach((sel, i) => { const node = pills.querySelector(sel); if (node) node.scrollTop = scrolled[i]; });
 }
 
 function statusPanel(o, w, a) {
