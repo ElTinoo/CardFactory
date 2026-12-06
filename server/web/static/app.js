@@ -1137,7 +1137,30 @@ async function prepareSection(c) {
 
   // Large format: the pages across the screen, read at first sight and marked with the same tools (kept between visits).
   const wide = () => document.body.classList.contains("prep-wide");
-  const pageSrc = (n) => `/api/documents/${c.id}/pages/${n}/image?w=${wide() ? 1440 : 960}`;
+  // The zoom (50 to 300 %): the width of the pages, sharper images past what the screen needs.
+  let zoom = 100;
+  try { zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Number(localStorage.getItem("prep-zoom")) || 100)); } catch { /* private mode */ }
+  document.body.style.setProperty("--prep-zoom", String(zoom / 100));
+  const pageSrc = (n) => {
+    const need = (wide() ? 1100 : 700) * zoom / 100 * (window.devicePixelRatio || 1);
+    return `/api/documents/${c.id}/pages/${n}/image?w=${need > 1440 ? 2400 : need > 960 ? 1440 : 960}`;
+  };
+  function setZoom(z, { load = true } = {}) {
+    zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(z / ZOOM_STEP) * ZOOM_STEP));
+    document.body.style.setProperty("--prep-zoom", String(zoom / 100));
+    slider.value = String(zoom);
+    zoomLabel.textContent = `${zoom} %`;
+    try { localStorage.setItem("prep-zoom", String(zoom)); } catch { /* private mode */ }
+    if (load) for (const img of list.querySelectorAll("img.prep-img")) img.src = pageSrc(Number(img.dataset.page));
+  }
+  const slider = el("input", { type: "range", id: "prep-zoom", min: ZOOM_MIN, max: ZOOM_MAX, step: ZOOM_STEP, value: zoom,
+    "aria-label": "Zoom des pages", oninput: () => setZoom(Number(slider.value), { load: false }), onchange: () => setZoom(Number(slider.value)) });
+  const zoomLabel = el("button", { type: "button", class: "small quiet zoom-value", title: "Revenir à 100 %", onclick: () => setZoom(100) }, `${zoom} %`);
+  const zoomBox = el("div", { class: "row zoom-box", role: "group", "aria-label": "Zoom" },
+    el("button", { type: "button", class: "small", "aria-label": "Dézoomer", onclick: () => setZoom(zoom - 25) }, "−"),
+    slider,
+    el("button", { type: "button", class: "small", "aria-label": "Zoomer", onclick: () => setZoom(zoom + 25) }, "+"),
+    zoomLabel);
   function setWide(on, page) {
     document.body.classList.toggle("prep-wide", on);
     try { localStorage.setItem("prep-wide", on ? "1" : ""); } catch { /* private mode */ }
@@ -1152,11 +1175,11 @@ async function prepareSection(c) {
   const drawModes = () => clear(modeChips, PREP_MODES.map(([key, label]) => el("button", { type: "button", class: "chip",
     "aria-pressed": String(mode === key), disabled: key === "occlude" ? data.purged : !!locked && key !== "view",
     onclick: () => { mode = key; drawModes(); document.body.classList.toggle("prep-drawing", mode !== "view"); document.body.classList.toggle("prep-parts", mode === "parts"); } }, label)),
-    el("span", { class: "spacer" }),
-    el("button", { type: "button", class: "chip", id: "prep-wide", "aria-pressed": String(wide()), onclick: () => {
-      const visible = [...pageNodes.entries()].find(([, node]) => node.getBoundingClientRect().bottom > 140);
-      setWide(!wide(), visible && visible[0]);
-    } }, wide() ? "Quitter le grand format" : "Grand format"));
+    el("div", { class: "row prep-view-tools" }, zoomBox,
+      el("button", { type: "button", class: "chip", id: "prep-wide", "aria-pressed": String(wide()), onclick: () => {
+        const visible = [...pageNodes.entries()].find(([, node]) => node.getBoundingClientRect().bottom > 140);
+        setWide(!wide(), visible && visible[0]);
+      } }, wide() ? "Quitter le grand format" : "Grand format")));
   drawModes();
 
   const from = el("input", { type: "number", min: 1, max: data.pages.length, id: "keep-from", class: "page-input", placeholder: "1" });
@@ -1232,7 +1255,7 @@ async function prepareSection(c) {
           onclick: () => setWide(true, n) }, "Agrandir"), readButton(n, read, rule), toggle),
       read?.error ? el("p", { class: "small warn" }, `La lecture a échoué : ${read.error}`) : null,
       el("div", { class: hasText ? "prep-read" : "" },
-        el("div", { class: `prep-sheet${state.out && !hasText && !state.unread ? " out" : ""}` }, img, overlay),
+        el("div", { class: "prep-view" }, el("div", { class: `prep-sheet${state.out && !hasText && !state.unread ? " out" : ""}` }, img, overlay)),
         hasText ? pageEditor(n, read) : null),
       ...figures.map(figurePanel), ...hidden.map(occlusionPanel));
   }
@@ -2178,6 +2201,8 @@ async function profileEditor(id, draftId = null) {
     id && !draft ? await lessonsPanel(id) : null);
 }
 
+
+const ZOOM_MIN = 50, ZOOM_MAX = 300, ZOOM_STEP = 5;
 
 // "Agrandir": the page full screen, then the others from there (viewer.js).
 function enlarge(c, pages, n) {

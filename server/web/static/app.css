@@ -451,3 +451,11 @@ body.prep-wide .prep-read { grid-template-columns: minmax(0, 3fr) minmax(320px, 
 @media (max-width: 900px) { body.prep-wide .prep-read { grid-template-columns: minmax(0, 1fr); } }
 #prep-tools { flex-wrap: wrap; }
 .prep-page { scroll-margin-top: 150px; }
+/* zoom of the preparation's pages (--prep-zoom, set from the slider) */
+.prep-view { overflow-x: auto; }
+.prep-view .prep-sheet { width: calc(var(--prep-zoom, 1) * 100%); margin: 0 auto; }
+.zoom-box { gap: 6px; flex-wrap: nowrap; }
+.zoom-box input[type=range] { width: 120px; accent-color: var(--ink); }
+.zoom-box button.small { min-width: 36px; padding: 2px 8px; }
+.zoom-value { font-variant-numeric: tabular-nums; min-width: 4.5em; }
+.prep-view-tools { margin-left: auto; gap: 10px; flex-wrap: nowrap; }

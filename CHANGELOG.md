@@ -6,7 +6,7 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ### Added
 - **The preparation in large format**: "Agrandir" on a page (or "Grand format") spreads the pages across the screen with
-  the same tools, to read a document and mark what to keep at first sight. In the Document view, "Agrandir" shows a page
+  the same tools, to read a document and mark what to keep at first sight; a zoom (−, slider, +) from 50 to 300 %. In the Document view, "Agrandir" shows a page
   full screen, the other pages with the arrows, three sizes (whole page, width, zoom ×2).
 - **The cards on the page they come from**: "Cartes" has a "Document" view, where each passage that gave cards is coloured by their state;
   hover it, or tap it, to see them, keep them, edit them or reject them. A passage without colour gave no card.

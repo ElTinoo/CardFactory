@@ -458,6 +458,22 @@ def test_preparation(page, live, tmp_path):
     assert page.locator(".prep-page").first.bounding_box()["width"] > 1000
     if shots := os.environ.get("UI_SHOTS"):
         page.locator(".prep-page").nth(2).screenshot(path=f"{shots}/prep-wide.png")
+    # zoom: − and + by 25 %, the slider, back to 100 % on its value
+    sheet3 = page.locator(".prep-page").nth(2).locator(".prep-sheet")
+    width = sheet3.bounding_box()["width"]
+    page.click("button[aria-label='Zoomer']")
+    expect(page.locator(".zoom-value")).to_have_text("125 %")
+    if shots := os.environ.get("UI_SHOTS"):
+        page.screenshot(path=f"{shots}/zoom.png")
+    assert abs(sheet3.bounding_box()["width"] - width * 1.25) < 3
+    assert page.locator(".prep-page").nth(2).locator(".prep-view").evaluate("e => e.scrollWidth > e.clientWidth")
+    page.locator("#prep-zoom").evaluate("e => { e.value = '50'; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change')); }")
+    expect(page.locator(".zoom-value")).to_have_text("50 %")
+    assert abs(sheet3.bounding_box()["width"] - width / 2) < 3
+    page.click("button[aria-label='Dézoomer']")
+    expect(page.locator(".zoom-value")).to_have_text("50 %")  # the minimum
+    page.click(".zoom-value")
+    expect(page.locator(".zoom-value")).to_have_text("100 %")
     before = page.evaluate("scrollY")
     page.mouse.move(640, 500)
     page.mouse.wheel(0, 500)
