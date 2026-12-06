@@ -17,6 +17,8 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
   (`Deck::Part`); cards already sent or exported stay where they are.
 
 - The home page shows the version, and the commit the image was built from.
+- The Worker indicator follows the work: "chargement du modèle", then "au travail", with the page or document and for how
+  long; it no longer looks absent during a long job (the worker signals every 5 s while it waits for the engine).
 
 ### Changed
 - A scanned PDF is no longer shown as "ready" with every page excluded: its stage is "Texte à lire", a note explains

@@ -55,7 +55,9 @@ function showError(e) {
   clear(main, el("div", { class: "panel" }, el("p", { class: "warn" }, e.message || String(e))));
 }
 
+let pollingAt = 0;  // the view follows something running: the status pills too
 function poll(fn, ms = 4000) {
+  pollingAt = Date.now();
   clearTimeout(pollTimer);
   pollTimer = setTimeout(() => fn().catch(showError), ms);
 }
@@ -67,11 +69,24 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 let overviewCache = null;
 let statusOpen = false;
 
+function duration(s) {
+  return s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")}` : `${Math.floor(s / 3600)} h ${String(Math.floor(s / 60) % 60).padStart(2, "0")}`;
+}
+
 function workerState(o) {
   const w = o.worker;
   const waiting = o.jobs.pending + o.jobs.leased;
   if (!w) return { cls: waiting ? "down" : "", text: "Aucun worker ne s'est encore présenté." };
   if (w.seconds_ago > 120) return { cls: waiting ? "down" : "", text: `Worker « ${w.id} » absent, dernier passage ${ago(w.seconds_ago)}.` };
+  const act = w.activity;
+  if (act) {
+    const what = act.kind === "ocr" ? `lecture ${act.page ? `de la page ${act.page}` : "d'une image"}` : act.kind === "generate" ? "génération de cartes" : "comparaison de cartes";
+    const on = act.document ? ` de « ${act.document} »` : "";
+    const since = act.seconds >= 5 ? `, depuis ${duration(act.seconds)}` : "";
+    return act.phase === "loading"
+      ? { cls: "busy loading", short: "chargement du modèle", text: `Worker « ${w.id} » : chargement du modèle en mémoire${since}, pour la ${what}${on}.` }
+      : { cls: "busy", short: "au travail", text: `Worker « ${w.id} » au travail : ${what}${on}${since}.` };
+  }
   if (w.gpu_free === false) return { cls: "waiting", text: `Worker « ${w.id} » en attente : ${w.gpu_reason || "GPU occupé"}.` };
   return { cls: "ok", text: `Worker « ${w.id} » disponible, passage ${ago(w.seconds_ago)}.` };
 }
@@ -88,7 +103,8 @@ function renderPills(o) {
   const w = workerState(o), a = ankiState(o);
   const pill = (label, state) => el("button", { type: "button", class: "pill", "aria-expanded": String(statusOpen),
     "aria-label": `${label} : ${state.text}`, onclick: toggleStatus },
-    el("span", { class: `dot ${state.cls}`, "aria-hidden": "true" }), el("span", { class: "pill-label" }, label));
+    el("span", { class: `dot ${state.cls}`, "aria-hidden": "true" }), el("span", { class: "pill-label" }, label),
+    state.short ? el("span", { class: "pill-label pill-state" }, state.short) : null);
   clear(pills, pill("Worker", w), pill("Anki", a), statusOpen ? statusPanel(o, w, a) : null);
 }
 
@@ -128,7 +144,9 @@ document.addEventListener("keydown", (e) => {
   if (statusOpen && e.key === "Escape") { statusOpen = false; if (overviewCache) renderPills(overviewCache); }
 });
 
+let statusAt = 0;
 async function refreshStatus() {
+  statusAt = Date.now();
   try {
     const o = await get("/overview");
     overviewCache = o;
@@ -1647,7 +1665,12 @@ function highlight(marked, excerpt = "") {
 
 window.addEventListener("hashchange", route);
 route();
-setInterval(() => { if (!document.hidden) refreshStatus(); }, 20000);
+// Every 20 s; every 4 s while the worker works, jobs wait or the view follows something running.
+setInterval(() => {
+  if (document.hidden) return;
+  const o = overviewCache, busy = Date.now() - pollingAt < 10000 || (o && (o.worker?.activity || o.jobs.pending + o.jobs.leased));
+  if (busy || Date.now() - statusAt > 20000) refreshStatus();
+}, 4000);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 
 // --- settings ------------------------------------------------------------------------------

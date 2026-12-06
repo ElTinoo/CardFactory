@@ -50,8 +50,10 @@ Hash routing; `route()` clears the polling timer and the keyboard handler of the
 | `#/lab[/trials|/sets|/drafts]`, `#/lab/trials/<id>`, `#/lab/sets/<new|id>`, `#/lab/drafts/<id>` | `labView`, `trialView`, `testSetEditor`, `testSetView`, `profileEditor(null, draftId)` | the [Laboratory](laboratory.md) |
 | `#/settings[/<section>]` | `settingsView` | the [settings page](settings.md) |
 
-**Status pills** (header, every page): Worker and Anki, colored dot (`ok`, `waiting`, `down`), refreshed every 20 s
-and on each view from `GET /api/overview`. Clicking one opens a panel: worker state and GPU reason, jobs, Anki state
+**Status pills** (header, every page): Worker and Anki, colored dot (`ok`, `waiting`, `down`, `busy` pulsing; orange
+while the model loads), refreshed every 20 s, every 4 s while the worker works, jobs wait or the view polls, and on each
+view from `GET /api/overview`. While a job runs, the Worker pill says "chargement du modèle" or "au travail", and its panel
+what it works on (page, document, for how long). Clicking one opens a panel: worker state and GPU reason, jobs, Anki state
 and "Synchroniser maintenant", logout. It replaces the former status page (`#/status` opens the panel). The banner
 still shows what needs attention (jobs waiting for an absent worker, Anki sync error).
 

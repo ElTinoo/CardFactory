@@ -40,6 +40,13 @@ class Engine:
             return 0
         return sum(int(m.get("size_vram") or 0) for m in resp.body.get("models", []))
 
+    def loaded_models(self) -> set[str]:
+        """Models in memory (`ollama ps`); one being loaded is not listed yet."""
+        resp = request_json("GET", f"{self._url}/api/ps", timeout=self._probe_timeout)
+        if not resp.ok:
+            raise EngineError(resp.error_text())
+        return {name for m in resp.body.get("models", []) for name in (m.get("name"), m.get("model")) if name}
+
     def relay(self, request: dict[str, Any]) -> Response:
         method = str(request.get("method", "")).upper()
         path = request.get("path")

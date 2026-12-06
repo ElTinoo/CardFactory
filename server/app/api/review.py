@@ -92,6 +92,22 @@ def document_review(doc_id: int, conn: Conn, status: str | None = None, part: in
             "part": name[0] if name else None, "counts": counts, "drafts": drafts}
 
 
+ACTIVITY_STALE = 30  # seconds without news: the worker no longer says what it does
+
+
+def _activity(conn: sqlite3.Connection, act: dict | None, now: int) -> dict | None:
+    """What the worker is on: {phase, kind, document, page, seconds}, while its job is still leased."""
+    if not act or now - act["at"] > ACTIVITY_STALE:
+        return None
+    job = conn.execute(
+        "SELECT j.kind, j.status, j.page_no, d.title FROM jobs j LEFT JOIN chunks c ON c.id = j.chunk_id"
+        " LEFT JOIN documents d ON d.id = COALESCE(j.document_id, c.document_id) WHERE j.id = ?", (act["job_id"],)).fetchone()
+    if job is None or job["status"] != "leased":
+        return None
+    return {"phase": act["phase"], "kind": job["kind"], "document": job["title"], "page": job["page_no"],
+            "seconds": now - act["started"]}
+
+
 @protected.get("/overview", tags=["review"])
 def overview(request: Request, conn: Conn, clock: Now) -> dict:
     from app.main import APP_VERSION  # not at import time: app.main imports the routers
@@ -104,6 +120,7 @@ def overview(request: Request, conn: Conn, clock: Now) -> dict:
                              " WHERE kind != 'embed' OR status = 'failed' GROUP BY status"  # comparing cards is background work
                              ).fetchall())
     docs = dict(conn.execute("SELECT status, COUNT(*) FROM documents GROUP BY status").fetchall())
+    activity = _activity(conn, request.app.state.worker_activity.get(worker["worker_id"]) if worker else None, now)
     to_review = conn.execute("SELECT COUNT(*) FROM card_drafts WHERE status = 'to_review'").fetchone()[0]
     return {
         "now": now,
@@ -119,6 +136,7 @@ def overview(request: Request, conn: Conn, clock: Now) -> dict:
             "gpu_reason": worker["gpu_reason"],
             "version": worker["version"],
             "models": json.loads(worker["models_json"]),
+            "activity": activity,
         },
         "jobs": {"pending": jobs.get("pending", 0), "leased": jobs.get("leased", 0), "failed": jobs.get("failed", 0)},
         "documents": docs,

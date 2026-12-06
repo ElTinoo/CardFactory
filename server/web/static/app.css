@@ -89,6 +89,9 @@ header.top nav a.active { background: var(--ink); color: var(--ink-text); font-w
 }
 .dot { width: 9px; height: 9px; border-radius: 99px; background: var(--stage-neutral); flex: none; }
 .dot.ok { background: var(--ok); } .dot.waiting { background: var(--waiting); } .dot.down { background: var(--down); }
+.dot.busy { background: var(--ok); animation: pulse 1.6s ease-in-out infinite; } .dot.busy.loading { background: var(--waiting); }
+@keyframes pulse { 50% { opacity: .35; } }
+.pill-state { color: var(--muted); font-weight: 400; }
 .status-panel {
   position: absolute; right: 0; top: calc(100% + 8px); width: min(360px, calc(100vw - 32px)); z-index: 20;
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow);
@@ -232,7 +235,7 @@ body.is-offline header.top { border-bottom-color: var(--down); }
   .pill .pill-label { display: none; }
   .review-card .card-face .q { font-size: 21px; }
 }
-@media (prefers-reduced-motion: reduce) { .review-card, .review-progress > div { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .review-card, .review-progress > div { transition: none; } .dot.busy { animation: none; } }
 
 /* login */
 main.login { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }

@@ -4,9 +4,9 @@ import json
 import logging
 import secrets
 import sqlite3
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from app import llm, occlusion, queue, reading, runtime_settings, similar
@@ -58,6 +58,12 @@ class Heartbeat(BaseModel):
     config: dict[str, Any] | None = None
 
 
+class Activity(BaseModel):
+    worker_id: WorkerId
+    job_id: int
+    phase: Literal["loading", "running"]  # the model is loading into memory, or answering
+
+
 class LeaseBody(BaseModel):
     worker_id: WorkerId
     # Models available on the worker; None means "any model".
@@ -92,9 +98,10 @@ MAX_CONFIG_JSON = 4096
 
 
 @router.post("/heartbeat")
-def heartbeat(body: Heartbeat, conn: Conn, settings: AppSettings, now: Now) -> dict[str, Any]:
+def heartbeat(body: Heartbeat, request: Request, conn: Conn, settings: AppSettings, now: Now) -> dict[str, Any]:
     """Answers the worker settings set on the server (settings page or environment); the worker applies
     those its own worker.env does not pin."""
+    request.app.state.worker_activity.pop(body.worker_id, None)  # between two jobs
     config_json = json.dumps(body.config) if body.config is not None else None
     if config_json is not None and len(config_json) > MAX_CONFIG_JSON:
         raise HTTPException(422, "config too large")
@@ -118,6 +125,17 @@ def heartbeat(body: Heartbeat, conn: Conn, settings: AppSettings, now: Now) -> d
         ),
     )
     return {"ok": True, "config": runtime_settings.worker_config(settings)}
+
+
+@router.post("/activity")
+def activity(body: Activity, request: Request, conn: Conn, now: Now) -> dict[str, bool]:
+    """Sent every few seconds while the worker waits for the engine: it is alive, and loading the model or answering."""
+    t = now()
+    conn.execute("UPDATE worker_status SET last_seen = ? WHERE worker_id = ?", (t, body.worker_id))
+    known = request.app.state.worker_activity.get(body.worker_id)
+    started = known["started"] if known and known["job_id"] == body.job_id else t
+    request.app.state.worker_activity[body.worker_id] = {"job_id": body.job_id, "phase": body.phase, "started": started, "at": t}
+    return {"ok": True}
 
 
 @router.post("/lease")

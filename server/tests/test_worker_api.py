@@ -186,3 +186,29 @@ def test_heartbeat_answers_the_worker_settings_and_stores_its_pins(client):
 def test_heartbeat_config_is_bounded(client):
     big = {"pinned": [], "effective": {"x": "y" * 5000}}
     assert client.post("/api/worker/heartbeat", json={"worker_id": "w", "config": big}, headers=AUTH).status_code == 422
+
+
+def test_activity_while_a_job_runs(client, db, clock):
+    from tests.conftest import PASSWORD
+    client.post("/api/auth/login", json={"password": PASSWORD})
+    client.post("/api/worker/heartbeat", json={"worker_id": "gpu-box", "gpu_free": True}, headers=AUTH)
+    job = add_job(db, clock, kind="ocr")
+    db.execute("UPDATE jobs SET page_no = 12 WHERE id = ?", (job,))
+    post_lease(client)
+    activity = lambda phase: client.post("/api/worker/activity", headers=AUTH,  # noqa: E731
+                                         json={"worker_id": "gpu-box", "job_id": job, "phase": phase})
+    assert activity("loading").json() == {"ok": True}
+    clock.advance(200)  # a long load: the worker is still there
+    activity("loading")
+    w = client.get("/api/overview").json()["worker"]
+    assert w["seconds_ago"] == 0
+    assert w["activity"] == {"phase": "loading", "kind": "ocr", "document": None, "page": 12, "seconds": 200}
+    clock.advance(5)
+    activity("running")
+    assert client.get("/api/overview").json()["worker"]["activity"]["phase"] == "running"
+    clock.advance(31)
+    assert client.get("/api/overview").json()["worker"]["activity"] is None  # no news: no longer said
+    activity("running")
+    client.post("/api/worker/heartbeat", json={"worker_id": "gpu-box", "gpu_free": True}, headers=AUTH)
+    assert client.get("/api/overview").json()["worker"]["activity"] is None  # back between two jobs
+    assert activity("thinking").status_code == 422

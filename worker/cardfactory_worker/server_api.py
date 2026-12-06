@@ -58,5 +58,9 @@ class ServerAPI:
     def result(self, job_id: int, raw: Any) -> dict[str, Any]:
         return self._post(f"/jobs/{job_id}/result", raw)
 
+    def activity(self, job_id: int, phase: str) -> Any:
+        """While a job runs: alive, and the model loading ("loading") or answering ("running")."""
+        return self._post("/activity", {"worker_id": self._config.worker_id, "job_id": job_id, "phase": phase})
+
     def fail(self, job_id: int, error: str, *, retryable: bool) -> dict[str, Any]:
         return self._post(f"/jobs/{job_id}/fail", {"error": error, "retryable": retryable})

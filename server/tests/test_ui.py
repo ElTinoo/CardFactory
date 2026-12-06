@@ -602,6 +602,26 @@ def test_a_scanned_pdf(page, live, tmp_path):
     expect(page.locator(".tag", has_text="lecture en attente")).to_have_count(3)
     expect(page.locator("#reading-panel")).to_contain_text("9 pages sans texte à lire")
 
+    # the worker takes a page: the pill follows it, the model loading first
+    def call(path, body):
+        req = urllib.request.Request(live + path, data=json.dumps(body).encode(), method="POST",
+                                     headers={**AUTH, "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.loads(r.read())
+
+    call("/api/worker/heartbeat", {"worker_id": "ui-test", "gpu_free": True})
+    job = call("/api/worker/lease?max=1&kinds=ocr", {"worker_id": "ui-test"})["jobs"][0]
+    call("/api/worker/activity", {"worker_id": "ui-test", "job_id": job["id"], "phase": "loading"})
+    pill = page.locator(".pill").first
+    expect(pill).to_contain_text("chargement du modèle", timeout=10000)
+    expect(pill).to_have_attribute("aria-label", re.compile(r"chargement du modèle en mémoire, pour la lecture de la page 2 de « scan »"))
+    if shots := os.environ.get("UI_SHOTS"):
+        pill.click()
+        page.screenshot(path=f"{shots}/worker-loading.png", clip={"x": 600, "y": 0, "width": 680, "height": 260})
+        pill.click()
+    call("/api/worker/activity", {"worker_id": "ui-test", "job_id": job["id"], "phase": "running"})
+    expect(pill).to_contain_text("au travail", timeout=10000)
+
 
 def test_read_scanned_pages(page, live, tmp_path):
     from tests.test_reading import BLOCKS, image

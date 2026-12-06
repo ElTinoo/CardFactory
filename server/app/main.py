@@ -97,6 +97,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     app.state.clock = unix_now
     app.state.login_throttle = LoginThrottle()
+    app.state.worker_activity = {}  # worker id → the job it is on (POST /api/worker/activity); not kept on restart
     app.state.extractor = Extractor(settings)
     app.state.maintenance = Maintenance(settings, lambda: app.state.clock())
     app.state.anki = AnkiBridge(settings, clock=lambda: app.state.clock())

@@ -23,6 +23,7 @@ log = logging.getLogger("cardfactory_worker")
 MAX_BACKOFF = 300.0
 # Delays between attempts to hand a finished result to the server.
 REPORT_DELAYS = (5, 15, 30, 60, 120)
+PULSE_INTERVAL = 5.0  # seconds between two activity signals while a job runs
 # Right after a job the engine itself keeps the GPU busy for a few seconds: re-check soon
 # rather than waiting a whole poll interval (at most this many quick checks, this far apart).
 QUICK_CHECKS, QUICK_CHECK_DELAY = 6, 5.0
@@ -111,6 +112,9 @@ class Worker:
         job_id = job["id"]
         log.info("job %d: %s on %s (attempt %d)", job_id, job["kind"], job["model"], job["attempt"])
         started = time.monotonic()
+        done = threading.Event()
+        pulse = threading.Thread(target=self._pulse, args=(job, done), name=f"pulse-{job_id}", daemon=True)
+        pulse.start()
         try:
             resp = self.engine.relay(job["request"])
         except RequestRejected as exc:
@@ -119,6 +123,8 @@ class Worker:
         except TransportError as exc:
             self._report(job_id, "fail", f"moteur : {exc}", retryable=True)
             return
+        finally:
+            done.set()
         elapsed = time.monotonic() - started
 
         if resp.ok and isinstance(resp.body, dict):
@@ -128,6 +134,17 @@ class Worker:
             self._report(job_id, "fail", f"moteur : {resp.error_text()}", retryable=False)
         else:
             self._report(job_id, "fail", f"moteur : {resp.error_text()}", retryable=True)
+
+    def _pulse(self, job: dict[str, Any], done: threading.Event) -> None:
+        """Tell the server, every few seconds, that the job runs and whether its model is still loading."""
+        while not done.is_set():
+            try:
+                phase = "running" if job["model"] in self.engine.loaded_models() else "loading"
+                if not done.is_set():
+                    self.server.activity(job["id"], phase)
+            except Exception as exc:  # noqa: BLE001 - a status signal never stops a job
+                log.debug("job %d: activity not sent (%s)", job["id"], exc)
+            done.wait(PULSE_INTERVAL)
 
     def _report(self, job_id: int, kind: str, payload: Any, *, retryable: bool = True) -> None:
         """Hand the outcome to the server, retrying a few times: a result may cost minutes of GPU."""

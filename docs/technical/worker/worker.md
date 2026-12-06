@@ -2,7 +2,7 @@
 title: Worker
 tags: [worker]
 sources: [worker/cardfactory_worker/main.py, worker/cardfactory_worker/config.py, worker/cardfactory_worker/server_api.py, worker/cardfactory_worker/engine.py, worker/cardfactory_worker/http.py, worker/systemd/cardfactory-worker.service]
-updated: 2026-12-02
+updated: 2026-12-06
 ---
 
 # Worker
@@ -17,7 +17,7 @@ Install: [`worker/README.md`](../../../worker/README.md).
 | `config.py` | `Config.from_env()`; `ConfigError` on missing or invalid values |
 | `http.py` | `request_json(method, url, body, headers, timeout, ssl_context)` over `urllib` → `Response(status, body)`; `TransportError` on network failures |
 | `server_api.py` | `ServerAPI`: `heartbeat`, `lease`, `result`, `fail` with `Authorization: Bearer`; `ServerError` on HTTP errors |
-| `engine.py` | `Engine`: `models()` (`GET /api/tags`), `loaded_vram_bytes()` (`GET /api/ps`), `relay(request)` restricted to `ALLOWED` |
+| `engine.py` | `Engine`: `models()` (`GET /api/tags`), `loaded_vram_bytes()` and `loaded_models()` (`GET /api/ps`; a model being loaded is not listed yet), `relay(request)` restricted to `ALLOWED` |
 | `gpu.py` | [GPU check](gpu-check.md) |
 | `main.py` | `Worker` loop, `build(config)`, `main()` (signals) |
 
@@ -34,6 +34,10 @@ Install: [`worker/README.md`](../../../worker/README.md).
 `MAX_BACKOFF` (300 s). SIGTERM/SIGINT set a stop event: the current job finishes, remaining leases expire.
 
 ## One job — `process(job)`
+While the engine works, a thread (`_pulse`) posts `/activity` every `PULSE_INTERVAL` (5 s): `loading` while the job's
+model is not in `loaded_models()`, then `running`. The server knows the worker is alive during a long job, and the UI
+shows "chargement du modèle" (a 27B model takes about a minute to load). An error there is only logged at debug level.
+
 | Engine outcome | Report |
 |---|---|
 | endpoint not in `ALLOWED` (`RequestRejected`) | `fail`, not retryable |

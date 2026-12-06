@@ -1,3 +1,4 @@
+import time
 """Worker loop against fake server and engine objects."""
 
 import threading
@@ -26,6 +27,7 @@ class FakeServer:
         self.down = down
         self.result_errors = list(result_errors)
         self.heartbeats, self.leases, self.results, self.fails = [], [], [], []
+        self.activities = []
 
     def _check(self):
         if self.down:
@@ -50,6 +52,10 @@ class FakeServer:
         self.results.append((job_id, raw))
         return {"accepted": True, "status": "done"}
 
+    def activity(self, job_id, phase):
+        self.activities.append((job_id, phase))
+        return {"ok": True}
+
     def fail(self, job_id, error, *, retryable):
         self.fails.append((job_id, error, retryable))
         return {"accepted": True, "status": "pending"}
@@ -62,6 +68,7 @@ class FakeEngine:
         self.error = error
         self.down = down
         self.relayed = []
+        self.loaded = set()
 
     def models(self):
         if self.down:
@@ -70,6 +77,9 @@ class FakeEngine:
 
     def loaded_vram_bytes(self):
         return 0
+
+    def loaded_models(self):
+        return self.loaded
 
     def relay(self, request):
         self.relayed.append(request)
@@ -246,3 +256,29 @@ def test_invalid_server_values_are_ignored():
     base = CONFIG
     assert base.with_remote({"gpu_check": "intel", "poll_interval": 1, "max_gpu_use": -5}) == base
     assert base.with_remote("nonsense") == base
+
+
+def test_the_server_hears_from_a_long_job(monkeypatch):
+    """While the engine works, the worker says so: first the model loads, then it answers."""
+    import cardfactory_worker.main as main_mod
+
+    monkeypatch.setattr(main_mod, "PULSE_INTERVAL", 0.01)
+    server, engine = FakeServer(jobs=[job()]), FakeEngine()
+    relay = engine.relay
+
+    def slow_relay(request):
+        deadline = time.monotonic() + 5
+        while not server.activities and time.monotonic() < deadline:
+            time.sleep(0.005)
+        engine.loaded = {"m:1"}  # loaded now
+        while ("1", "running") not in {(str(j), p) for j, p in server.activities} and time.monotonic() < deadline:
+            time.sleep(0.005)
+        return relay(request)
+
+    engine.relay = slow_relay
+    worker(server, engine).run_once()
+    assert server.activities[0] == (1, "loading") and server.activities[-1] == (1, "running")
+    assert len(server.results) == 1
+    n = len(server.activities)
+    time.sleep(0.05)
+    assert len(server.activities) == n  # no more signal once the job is done

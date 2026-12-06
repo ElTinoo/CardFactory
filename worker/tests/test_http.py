@@ -70,6 +70,7 @@ def test_engine_probes(server):
     engine = Engine(url(server), timeout=5)
     assert engine.models() == ["a:1", "qwen3.8:latest"]
     assert engine.loaded_vram_bytes() == 17_000_000_000
+    assert engine.loaded_models() == {"qwen3.8:latest"}
 
 
 def test_engine_relays_body_unchanged(server):
