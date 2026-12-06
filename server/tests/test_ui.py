@@ -590,6 +590,14 @@ def test_a_scanned_pdf(page, live, tmp_path):
     expect(page.locator(".doc-side .eyebrow")).to_have_text("Texte à lire")  # not "ready": there is no text yet
     expect(page.locator("#reading-panel")).to_contain_text("Ce document est scanné")
     expect(page.locator(".prep-sheet.out")).to_have_count(0)  # to read, not excluded
+    # already on the preparation: "Préparer le texte" goes back to its top
+    if not page.url.endswith("/prepare"):
+        page.goto(page.url.split("#")[0] + "#/doc/" + re.search(r"#/doc/(\d+)", page.url).group(1) + "/prepare")
+    page.wait_for_selector("#read-count")
+    page.mouse.wheel(0, 4000)
+    expect(page.locator("#prep-title")).not_to_be_in_viewport()
+    page.locator("button:has-text('Préparer le texte')").first.click()
+    expect(page.locator("#prep-title")).to_be_in_viewport()
     expect(page.locator(".tag", has_text="à lire par le modèle")).to_have_count(12)
     if shots := os.environ.get("UI_SHOTS"):
         page.screenshot(path=f"{shots}/scanned.png")

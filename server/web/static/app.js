@@ -453,10 +453,10 @@ function docFiche(c) {
   }));
   const actions = [];
   if (c.status === "chunked" && !c.doc.chunk_count) {
-    actions.push(el("button", { type: "button", class: "primary", onclick: () => { location.hash = `#/doc/${c.id}/prepare`; } }, "Préparer le texte"));
+    actions.push(el("button", { type: "button", class: "primary", onclick: () => toPreparation(c.id) }, "Préparer le texte"));
   } else if (c.status === "chunked") {
     actions.push(el("button", { type: "button", class: "primary", onclick: () => { location.hash = `#/doc/${c.id}/generation`; } }, "Générer les cartes"));
-    actions.push(el("button", { type: "button", onclick: () => { location.hash = `#/doc/${c.id}/prepare`; } }, "Préparer le texte"));
+    actions.push(el("button", { type: "button", onclick: () => toPreparation(c.id) }, "Préparer le texte"));
   }
   if (c.gen.changes && REST.includes(c.status)) actions.push(el("button", { type: "button", onclick: () => { location.hash = `#/doc/${c.id}/generation`; } }, "Texte modifié : mettre à jour"));
   if (c.counts.to_review) actions.push(el("button", { type: "button", class: "primary", onclick: () => { location.hash = `#/review/${c.id}`; } },
@@ -1132,7 +1132,7 @@ async function prepareSection(c) {
     changes.textContent = `${plural(nPages, "règle de page", "règles de page")} · ${plural(nZones, "zone", "zones")}${nCuts ? ` · ${plural(nCuts, "changement de partie", "changements de partie")}` : ""}${d ? " · non enregistré" : ""}`;
   };
 
-  const modeChips = el("div", { class: "row", role: "group", "aria-label": "Outil" });
+  const modeChips = el("div", { class: "row", role: "group", "aria-label": "Outil", id: "prep-tools" });
   const drawModes = () => clear(modeChips, PREP_MODES.map(([key, label]) => el("button", { type: "button", class: "chip",
     "aria-pressed": String(mode === key), disabled: key === "occlude" ? data.purged : !!locked && key !== "view",
     onclick: () => { mode = key; drawModes(); document.body.classList.toggle("prep-drawing", mode !== "view"); document.body.classList.toggle("prep-parts", mode === "parts"); } }, label)));
@@ -1529,7 +1529,7 @@ async function prepareSection(c) {
   drawReading();
   if (reading.active) poll(refreshReading, 3000);
   return [
-    el("h2", {}, "Préparation"),
+    el("h2", { id: "prep-title", tabindex: "-1" }, "Préparation"),
     c.gen.changes && REST.includes(c.status) ? el("div", { class: "panel row small" }, el("span", {}, "Le texte a changé depuis la génération."),
       el("a", { href: `#/doc/${c.id}/generation` }, "Mettre à jour les cartes")) : null,
     readingPanel,
@@ -2156,6 +2156,15 @@ async function profileEditor(id, draftId = null) {
     id && !draft ? await lessonsPanel(id) : null);
 }
 
+
+// "Préparer le texte": opens the preparation, or, already there, goes back to its top (what is left to read, the tools) (the same hash routes nothing).
+function toPreparation(id) {
+  const hash = `#/doc/${id}/prepare`;
+  const top = document.getElementById("prep-title");
+  if (location.hash !== hash || !top) { location.hash = hash; return; }
+  top.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+  top.focus({ preventScroll: true });
+}
 
 // The profile's lessons (app/lessons.py): what the model sees, switched on or off, deleted. Saved at once, apart from the form.
 async function lessonsPanel(profileId) {
