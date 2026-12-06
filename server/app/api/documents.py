@@ -13,11 +13,12 @@ from typing import Annotated, Literal
 
 from fastapi import Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
+from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
 
 from starlette.concurrency import run_in_threadpool
 
-from app import anki_export, documents, figures, occlusion, placement, profiles, queue, reading, review
+from app import anki_export, documents, figures, occlusion, placement, profiles, queue, reading, review, transfer
 from app.anki_bridge import AnkiError
 from app.anki_bridge import Busy as AnkiBusy
 from app.api import protected
@@ -670,3 +671,43 @@ async def delete_document(doc_id: int, request: Request, conn: Conn, settings: A
     file_path(settings, row["sha256"]).unlink(missing_ok=True)
     remove_derived(settings, row["sha256"])
     log.info("document %d deleted", doc_id)
+
+
+# --- export and import (app/transfer.py) -------------------------------------------------------------------------------
+
+
+@protected.get("/documents/{doc_id}/export", tags=["documents"])
+def export_document(doc_id: int, conn: Conn, settings: AppSettings, anki: bool = False) -> FileResponse:
+    """The document and everything done on it, as a `.cardfactory` file. `anki`: keep the link to the Anki notes."""
+    try:
+        name, path = transfer.export_document(conn, settings, doc_id, with_anki=anki)
+    except transfer.TransferError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    return FileResponse(path, media_type="application/zip", filename=name, background=BackgroundTask(path.unlink, missing_ok=True))
+
+
+@protected.post("/documents/import", status_code=201, tags=["documents"])
+def import_document(request: Request, file: Annotated[UploadFile, File()], conn: Conn, settings: AppSettings,
+                    clock: Now) -> dict:
+    """A `.cardfactory` file: a new document with its state (a copy if this PDF is already here)."""
+    limit = 2 * settings.max_upload_mb * 1024 * 1024 + transfer.MAX_DATA_BYTES // 8
+    incoming = settings.files_dir / ".incoming"
+    incoming.mkdir(parents=True, exist_ok=True)
+    tmp = incoming / f"{secrets.token_hex(8)}.import"
+    try:
+        size = 0
+        with tmp.open("wb") as out:
+            while chunk := file.file.read(1024 * 1024):
+                size += len(chunk)
+                if size > limit:
+                    raise HTTPException(413, "fichier trop gros")
+                out.write(chunk)
+        try:
+            result = transfer.import_document(conn, settings, tmp, clock())
+        except transfer.TransferError as exc:
+            raise HTTPException(exc.status, str(exc)) from None
+    finally:
+        tmp.unlink(missing_ok=True)
+    request.app.state.extractor.wake()  # chunked again if the file had no layout
+    log.info("document %s imported (%s)", result["id"], "copy" if result["copy"] else "new")
+    return result

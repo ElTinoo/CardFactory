@@ -5,6 +5,9 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 ## [Unreleased]
 
 ### Added
+- **Export and import**: a document as a `.cardfactory` file with everything done on it (PDF, preparation, texts read,
+  figures, chunks, cards), dropped on the documents page to import it, here or elsewhere; with or without its link to
+  Anki. A profile as a YAML file with its lessons.
 - **The preparation in large format**: "Agrandir" on a page (or "Grand format") spreads the pages across the screen with
   the same tools, to read a document and mark what to keep at first sight; a zoom (−, slider, +) from 50 to 300 %. In the Document view, "Agrandir" shows a page
   full screen, the other pages with the arrows, three sizes (whole page, width, zoom ×2).

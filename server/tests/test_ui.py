@@ -1294,3 +1294,36 @@ def test_lessons_from_the_review(page, live, tmp_path):
     panel.locator(".lesson").nth(1).locator("button:has-text('Supprimer')").click()
     expect(panel.locator(".lesson")).to_have_count(1)
     assert page.errors == []
+
+
+def test_export_and_import(page, live, tmp_path):
+    login(page)
+    upload_and_generate(page, live, tmp_path, "EXP")
+    doc_url = page.url
+    # the document, from "Avancé"
+    page.click(".section-nav a:has-text('Avancé')")
+    with page.expect_download() as info:
+        page.click("button:has-text('Exporter le document')")
+    exported = tmp_path / info.value.suggested_filename
+    info.value.save_as(exported)
+    assert exported.suffix == ".cardfactory"
+    # dropped on the documents page like a PDF: a copy, with its cards
+    page.goto(f"{live}/#/")
+    page.set_input_files("#file-input", str(exported))
+    expect(page.locator(".toast").last).to_contain_text("(copie) » importé, avec le profil")
+    page.wait_for_url(re.compile(r"#/doc/\d+$"))
+    assert page.url != doc_url
+    expect(page.locator(".doc-title")).to_contain_text("(copie)")
+    expect(page.locator(".steps")).to_contain_text("cartes générées")
+
+    # a profile: exported, imported again under another name
+    page.goto(f"{live}/#/profiles")
+    with page.expect_download() as info:
+        page.locator(".doc-grid > *").first.locator("button:has-text('Exporter')").click()
+    profile_file = tmp_path / info.value.suggested_filename
+    info.value.save_as(profile_file)
+    count = page.locator(".doc-grid > *").count()
+    page.set_input_files("#profile-file", str(profile_file))
+    expect(page.locator(".toast").last).to_contain_text("importé")
+    expect(page.locator(".doc-grid > *")).to_have_count(count + 1)
+    assert page.errors == []

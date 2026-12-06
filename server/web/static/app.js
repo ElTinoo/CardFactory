@@ -262,7 +262,7 @@ async function documentsView() {
   const input = fileInput();
   const head = el("div", { class: "page-head" },
     el("div", {}, el("h1", {}, "Vos documents"),
-      el("p", { class: "muted" }, "Déposez un PDF ou des photos de pages : le texte est découpé, transformé en cartes, puis vous relisez avant l'envoi dans Anki.")),
+      el("p", { class: "muted" }, "Déposez un PDF ou des photos de pages : le texte est découpé, transformé en cartes, puis vous relisez avant l'envoi dans Anki. Un document exporté de CardFactory (.cardfactory) se dépose de la même façon.")),
     el("button", { type: "button", class: "primary", onclick: () => input.click() }, "+ Déposer un document"), input);
   const grid = docs.length
     ? el("div", { class: "doc-grid" }, docs.map((d) => docCard(d, progress[d.id])))
@@ -339,7 +339,7 @@ const uploadStatus = el("div", { class: "upload-progress", hidden: true },
   el("progress", { max: 1, value: 0, "aria-label": "Envoi du document" }), el("span", { class: "small nowrap" }, "Envoi…"));
 
 function fileInput() {
-  const input = el("input", { type: "file", accept: "application/pdf,.pdf,image/jpeg,image/png", multiple: true, id: "file-input", hidden: true });
+  const input = el("input", { type: "file", accept: "application/pdf,.pdf,image/jpeg,image/png,.cardfactory", multiple: true, id: "file-input", hidden: true });
   input.addEventListener("change", () => { const files = [...input.files]; input.value = ""; sendFiles(files); });
   return input;
 }
@@ -347,7 +347,7 @@ function fileInput() {
 async function sendFiles(files) {
   const images = files.filter((f) => /^image\/(jpeg|png)$/.test(f.type))
     .sort((a, b) => a.name.localeCompare(b.name, "fr", { numeric: true }));
-  const others = files.filter((f) => !images.includes(f));
+  const others = files.filter((f) => !images.includes(f));  // PDFs, and documents exported from CardFactory
   const docs = [];
   for (const item of [...others, ...(images.length ? [images] : [])]) docs.push(await sendFile(item));
   const sent = docs.filter(Boolean);
@@ -360,6 +360,12 @@ async function sendFile(file) {
   const bar = uploadStatus.querySelector("progress");
   uploadStatus.hidden = false;
   try {
+    if (!Array.isArray(file) && /\.cardfactory$/i.test(file.name)) {
+      const r = await upload(file, (p) => { bar.value = p; }, "/api/documents/import");
+      toast(`« ${r.title} » importé${r.profile ? `, avec le profil « ${r.profile} »` : ""}.${r.anki === "kept" ? " Ses cartes restent liées à leurs notes Anki."
+        : r.anki === "dropped" ? " Ses cartes ne sont plus liées à Anki : ces notes appartiennent déjà à un document ici." : ""}${r.pdf ? "" : " Le fichier ne contenait pas le PDF."}`);
+      return r;
+    }
     const doc = await upload(file, (p) => { bar.value = p; });
     toast(`« ${name} » déposé : extraction en cours.`);
     return doc;
@@ -1635,6 +1641,7 @@ function advancedSection(c) {
           location.hash = `#/doc/${c.id}`;
         } catch (e) { toast(e.message, "error"); }
       } }, "Redécouper"))),
+    exportPanel(c),
     el("div", { class: "panel stack" }, el("h3", {}, "Supprimer le document"),
       el("p", { class: "small muted" }, c.total
         ? `Supprime le PDF, le texte et les ${c.total} cartes de l'outil. Les cartes déjà envoyées restent dans Anki.`
@@ -1654,6 +1661,22 @@ function advancedSection(c) {
         }
         catch (e) { toast(e.message, "error"); }
       } }, "Supprimer")))];
+}
+
+// Export (app/transfer.py): the document and all that was done on it, in one .cardfactory file.
+function exportPanel(c) {
+  const anki = el("input", { type: "checkbox", id: "export-anki" });
+  const go = el("button", { type: "button", onclick: async () => {
+    go.disabled = true;
+    try { await download(`/documents/${c.id}/export${anki.checked ? "?anki=true" : ""}`, { method: "GET", fallback: "document.cardfactory" }); }
+    catch (e) { toast(e.message, "error"); }
+    finally { go.disabled = false; }
+  } }, "Exporter le document");
+  return el("div", { class: "panel stack" }, el("h3", {}, "Exporter"),
+    el("p", { class: "small muted" }, "Un fichier .cardfactory avec tout le document : le PDF, la préparation, les textes lus, les schémas, le texte découpé et les cartes, relues ou non. Déposé sur la page des documents, ici ou sur une autre installation, il redonne le document tel quel, avec son profil."),
+    el("label", { class: "row check small", for: "export-anki" }, anki,
+      el("span", {}, "Garder le lien avec Anki : pour une sauvegarde ou un déménagement vers la même collection Anki. Sans lui, pour partager : les cartes sont comme jamais envoyées.")),
+    el("div", {}, go));
 }
 
 // --- review of one document, one card at a time ----------------------------------------------------
@@ -2030,6 +2053,9 @@ async function profilesView() {
     el("div", { class: "grow" }),
     el("div", { class: "row" },
       action("Modifier", "", () => { location.hash = `#/profiles/${p.id}`; }),
+      action("Exporter", "quiet", async () => {
+        try { await download(`/profiles/${p.id}/export`, { method: "GET", fallback: `${p.name}.yaml` }); } catch (e) { toast(e.message, "error"); }
+      }),
       action("Dupliquer", "quiet", async () => {
         try { const c = await post(`/profiles/${p.id}/duplicate`); toast(`Copie « ${c.name} » créée.`); location.hash = `#/profiles/${c.id}`; }
         catch (e) { toast(e.message, "error"); }
@@ -2042,8 +2068,25 @@ async function profilesView() {
     el("div", { class: "page-head" },
       el("div", {}, el("h1", {}, "Profils"),
         el("p", { class: "muted" }, "Un profil dit pour qui et pourquoi générer des cartes : paquet, langue, objectif, types de carte et consignes.")),
-      el("button", { type: "button", class: "primary", onclick: () => { location.hash = "#/profiles/new"; } }, "+ Nouveau profil")),
+      el("div", { class: "row" }, importProfile(),
+        el("button", { type: "button", class: "primary", onclick: () => { location.hash = "#/profiles/new"; } }, "+ Nouveau profil"))),
     el("div", { class: "doc-grid" }, cards));
+}
+
+// A profile file (an export, with its lessons, or a profiles/*.yaml file): a new profile.
+function importProfile() {
+  const input = el("input", { type: "file", accept: ".yaml,.yml,application/yaml,text/yaml", id: "profile-file", hidden: true });
+  input.addEventListener("change", async () => {
+    const file = input.files[0];
+    input.value = "";
+    if (!file) return;
+    try {
+      const r = await upload(file, () => {}, "/api/profiles/import");
+      toast(`Profil « ${r.name} » importé${r.lessons ? ` avec ${plural(r.lessons, "leçon", "leçons")}` : ""}${r.renamed ? " (nom déjà pris : numéroté)" : ""}.`);
+      route();
+    } catch (e) { toast(e.message, "error"); }
+  });
+  return el("span", {}, input, el("button", { type: "button", onclick: () => input.click() }, "Importer un profil"));
 }
 
 const EMPTY_PROFILE = { name: "", description: "", deck: "CardFactory", language: "fr", goal: "", strategy: "two_pass",

@@ -50,9 +50,9 @@ export const put = (path, body) => api("PUT", path, body);
 export const del = (path) => api("DELETE", path);
 
 /** POST answering a file: saved by the browser under the name the server gives. Returns the response headers. */
-export async function download(path) {
+export async function download(path, { method = "POST", fallback = "cartes.apkg" } = {}) {
   let response;
-  try { response = await fetch(`/api${path}`, { method: "POST", credentials: "same-origin" }); }
+  try { response = await fetch(`/api${path}`, { method, credentials: "same-origin" }); }
   catch (e) { setOffline(true); throw new ApiError(0, "Serveur injoignable"); }
   if (response.status === 401) { location.href = "/login"; throw new ApiError(401, "Session expirée"); }
   if (!response.ok) {
@@ -61,7 +61,9 @@ export async function download(path) {
   }
   const link = document.createElement("a");
   link.href = URL.createObjectURL(await response.blob());
-  link.download = (/filename="([^"]+)"/.exec(response.headers.get("Content-Disposition") || "") || [])[1] || "cartes.apkg";
+  const disposition = response.headers.get("Content-Disposition") || "";
+  const encoded = /filename\*=utf-8''([^;]+)/i.exec(disposition);
+  link.download = (encoded ? decodeURIComponent(encoded[1]) : (/filename="([^"]+)"/.exec(disposition) || [])[1]) || fallback;
   document.body.append(link);
   link.click();
   link.remove();
@@ -70,10 +72,10 @@ export async function download(path) {
 }
 
 /** Upload with progress (fetch cannot report upload progress): a PDF, or an array of images (one document). */
-export function upload(file, onProgress) {
+export function upload(file, onProgress, url = null) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", Array.isArray(file) ? "/api/documents/images" : "/api/documents");
+    xhr.open("POST", url || (Array.isArray(file) ? "/api/documents/images" : "/api/documents"));
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     xhr.onload = () => {
       let data = null;

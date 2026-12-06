@@ -99,6 +99,10 @@ chunk_count, ocr_pages, drafts_total, drafts_to_review, purge_after, purged_at`.
 | GET | `/api/anki/status` | `{configured, ready, busy, last_sync_at, last_result, last_error, server_message}` |
 | POST | `/api/anki/sync` | `{"result": synced|full_download, "server_message"}`; 503 not configured, 409 busy, 502 sync error |
 | GET | `/api/anki/decks`, `/api/anki/notetypes` | snapshot of the last sync |
+| GET | `/api/documents/{id}/export?anki=` | the document as a `.cardfactory` file; `anki=true` keeps the link to the Anki notes; 409 while being processed ([Export and import](transfer.md)) |
+| POST | `/api/documents/import` | multipart `file`: a `.cardfactory` file → `{id, title, profile, anki, copy, pdf}`; 413, 422 refused, nothing written |
+| GET | `/api/profiles/{id}/export` | the profile and its lessons, YAML |
+| POST | `/api/profiles/import` | multipart `file`: a profile export or a `profiles/*.yaml` file → `{id, name, renamed, lessons}` |
 | POST | `/api/documents/{id}/apkg` | the kept cards as a file (`X-Card-Count` header), marked as exported; 409 no kept card ([Anki package](anki-package.md)) |
 | POST | `/api/documents/{id}/send-to-anki` | `{added, already_present, errors[], second_sync_error, status}`; 503/404/409/502 |
 

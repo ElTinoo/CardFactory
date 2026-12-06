@@ -4,10 +4,11 @@ import json
 import sqlite3
 from typing import Annotated
 
-from fastapi import Body, Depends, HTTPException, Request
+from fastapi import Body, Depends, File, HTTPException, Request, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel, Field, ValidationError
 
-from app import documents, profiles, review
+from app import documents, profiles, review, transfer
 from app.api import protected
 from app.config import Settings
 from app.deps import Clock, db_conn, get_app_settings, get_clock
@@ -220,3 +221,24 @@ def drafts(doc_id: int, conn: Conn) -> list[dict]:
         }
         for r in rows
     ]
+
+
+@protected.get("/profiles/{profile_id}/export", tags=["generation"])
+def export_profile(profile_id: int, conn: Conn) -> Response:
+    """The profile and its lessons, as YAML (app/transfer.py)."""
+    try:
+        name, text = transfer.export_profile(conn, profile_id)
+    except transfer.TransferError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    return Response(text, media_type="application/yaml; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@protected.post("/profiles/import", status_code=201, tags=["generation"])
+def import_profile(file: Annotated[UploadFile, File()], conn: Conn, clock: Now) -> dict:
+    """A profile export, or a profile file like profiles/*.yaml: a new profile (a number added to a name taken)."""
+    content = file.file.read(transfer.MAX_PROFILE_BYTES + 1)
+    try:
+        return transfer.import_profile(conn, content, clock())
+    except transfer.TransferError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
