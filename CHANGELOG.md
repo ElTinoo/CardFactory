@@ -20,6 +20,8 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
   teaches; it appears under the answer, in the review and the card list. You can remove it, change it, or add one
   of the document's described figures to any card. In Anki, the image is under the answer, sent by the media sync or
   in the `.apkg` file.
+- **Lessons**: when you edit or reject a card, you can make it a lesson for its profile ("Apprendre de cette
+  correction", or why it was rejected, in one tap). Nothing is learned without your choice.
 - The home page shows the version, and the commit the image was built from.
 - The Worker indicator follows the work: "chargement du modèle", then "au travail", with the page or document and for how
   long; it no longer looks absent during a long job (the worker signals every 5 s while it waits for the engine).
@@ -27,7 +29,7 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 ### Changed
 - A scanned PDF is no longer shown as "ready" with every page excluded: its stage is "Texte à lire", a note explains
   that the vision model must read its pages, and a range of pages can be read first to judge the result.
-- Database schema v20 (migrated at the first start; going back needs the backup).
+- Database schema v21 (migrated at the first start; going back needs the backup).
 
 ## [0.4.0] — 2026-12-03
 

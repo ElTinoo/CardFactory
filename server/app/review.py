@@ -9,7 +9,7 @@ import json
 import sqlite3
 from typing import Any, Literal
 
-from app import anki_export, documents
+from app import anki_export, documents, lessons
 from app.anki_bridge.bridge import NoteType
 from app.pipeline import generation
 
@@ -29,8 +29,8 @@ class ReviewError(ValueError):
 def get(conn: sqlite3.Connection, draft_id: int) -> sqlite3.Row | None:
     return conn.execute(
         "SELECT d.*, c.document_id, c.idx AS chunk_idx, c.page_start, c.page_end, c.heading_path, c.text AS chunk_text,"
-        " c.state AS chunk_state, c.part_no, c.part"
-        " FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id WHERE d.id = ?",
+        " c.state AS chunk_state, c.part_no, c.part, l.id AS lesson_id, l.reason AS lesson_reason"
+        " FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id LEFT JOIN lessons l ON l.draft_id = d.id WHERE d.id = ?",
         (draft_id,),
     ).fetchone()
 
@@ -54,6 +54,8 @@ def to_dict(row: sqlite3.Row, *, with_chunk: bool = False) -> dict[str, Any]:
         "source_excerpt": row["source_excerpt"],
         "excerpt_found": None if row["excerpt_found"] is None else bool(row["excerpt_found"]),
         "zone_id": row["zone_id"],  # the figure under its answer
+        # the lesson made of it, shown to the model by its profile (app/lessons.py)
+        "lesson": None if row["lesson_id"] is None else {"id": row["lesson_id"], "reason": row["lesson_reason"]},
         "status": row["status"],
         "anki_state": row["anki_state"],
         "reviewed_at": row["reviewed_at"],
@@ -68,8 +70,8 @@ def list_for_document(conn: sqlite3.Connection, doc_id: int, status: str | None 
                       part: int | None = None) -> list[dict[str, Any]]:
     sql = (
         "SELECT d.*, c.document_id, c.idx AS chunk_idx, c.page_start, c.page_end, c.heading_path, c.text AS chunk_text,"
-        " c.state AS chunk_state, c.part_no, c.part"
-        " FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id WHERE c.document_id = ?"
+        " c.state AS chunk_state, c.part_no, c.part, l.id AS lesson_id, l.reason AS lesson_reason"
+        " FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id LEFT JOIN lessons l ON l.draft_id = d.id WHERE c.document_id = ?"
     )
     params: list[Any] = [doc_id]
     if status:
@@ -167,6 +169,7 @@ def apply(
             draft_id,
         ),
     )
+    lessons.follow_draft(conn, draft_id, now)
     refresh_status(conn, draft["document_id"], now, purge_days)
     return to_dict(get(conn, draft_id))
 

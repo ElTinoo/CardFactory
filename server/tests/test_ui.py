@@ -1156,3 +1156,34 @@ def test_a_figure_under_the_answer(page, live, tmp_path):
     page.goto(f"{live}/#/doc/1/cards")
     expect(page.locator(".mini .mini-figure img")).to_be_visible()
     assert page.errors == []
+
+
+def test_lessons_from_the_review(page, live, tmp_path):
+    """An edit and a rejection become lessons of the profile, by the user's choice only."""
+    login(page)
+    upload_and_generate(page, live, tmp_path, "LS")
+    page.click("button:has-text('Relire 4 cartes')")
+    page.wait_for_selector(".review-card")
+
+    page.keyboard.press("m")  # edit, and learn from it
+    page.fill("textarea[name='Front']", "Which two calls report fuel? (2)")
+    page.check(".lesson-field input[type=checkbox]")
+    page.fill(".lesson-field .lesson-reason", "trop longue")
+    page.click("button:has-text('Enregistrer et garder')")
+    expect(question(page)).to_have_text(re.compile(r"^Trap"))
+    page.keyboard.press("r")  # reject: why, in one tap
+    offer = page.locator(".lesson-offer")
+    expect(offer).to_contain_text("Carte rejetée")
+    offer.locator("button", has_text="hors sujet").click()
+    expect(offer).to_contain_text("Leçon retenue : « hors sujet »")
+    page.keyboard.press("r")  # rejected without a lesson: the offer moves on to this card
+    expect(offer).to_contain_text("Carte rejetée")
+    page.keyboard.press("g")
+    expect(offer).to_have_count(0)
+
+    lessons = json.loads(page.evaluate("""async () => {
+        const profiles = await (await fetch('/api/profiles')).json();
+        return JSON.stringify(await (await fetch(`/api/profiles/${profiles[0].id}/lessons`)).json()); }"""))["lessons"]
+    assert [(x["kind"], x["reason"]) for x in lessons] == [("reject", "hors sujet"), ("edit", "trop longue")]
+    assert lessons[1]["after"]["Front"] == "Which two calls report fuel? (2)"
+    assert page.errors == []

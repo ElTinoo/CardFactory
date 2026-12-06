@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from fastapi import Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from app import documents, figures, review, similar
+from app import documents, figures, lessons, review, similar
 from app.api import protected
 from app.config import Settings
 from app.deps import Clock, db_conn, get_app_settings, get_clock
@@ -82,6 +82,57 @@ def document_figures(doc_id: int, conn: Conn) -> list[dict]:
     if documents.get(conn, doc_id) is None:
         raise HTTPException(404, "document not found")
     return figures.for_document(conn, doc_id)
+
+
+class LessonBody(BaseModel):
+    reason: str = Field(default="", max_length=lessons.MAX_REASON)
+
+
+class LessonPatch(BaseModel):
+    active: bool | None = None
+    reason: str | None = Field(default=None, max_length=lessons.MAX_REASON)
+
+
+def _lesson_error(exc: lessons.LessonError):
+    raise HTTPException(exc.status, str(exc)) from None
+
+
+@protected.post("/drafts/{draft_id}/lesson", tags=["lessons"])
+def make_lesson(draft_id: int, body: LessonBody, conn: Conn, clock: Now) -> dict:
+    """Show this edited or rejected card to the model, with its profile's next generations (app/lessons.py)."""
+    try:
+        return lessons.from_draft(conn, draft_id, body.reason, clock())
+    except lessons.LessonError as exc:
+        _lesson_error(exc)
+
+
+@protected.delete("/drafts/{draft_id}/lesson", status_code=204, tags=["lessons"])
+def forget_lesson(draft_id: int, conn: Conn) -> None:
+    lessons.forget_draft(conn, draft_id)
+
+
+@protected.get("/profiles/{profile_id}/lessons", tags=["lessons"])
+def profile_lessons(profile_id: int, conn: Conn) -> dict:
+    """{lessons: most recent first, reasons: those offered, max: how many the model sees}."""
+    if conn.execute("SELECT 1 FROM profiles WHERE id = ?", (profile_id,)).fetchone() is None:
+        raise HTTPException(404, "profil introuvable")
+    return {"lessons": lessons.for_profile(conn, profile_id), "reasons": list(lessons.REASONS), "max": lessons.MAX_SHOWN}
+
+
+@protected.patch("/lessons/{lesson_id}", tags=["lessons"])
+def change_lesson(lesson_id: int, body: LessonPatch, conn: Conn) -> dict:
+    try:
+        return lessons.update(conn, lesson_id, active=body.active, reason=body.reason)
+    except lessons.LessonError as exc:
+        _lesson_error(exc)
+
+
+@protected.delete("/lessons/{lesson_id}", status_code=204, tags=["lessons"])
+def delete_lesson(lesson_id: int, conn: Conn) -> None:
+    try:
+        lessons.delete(conn, lesson_id)
+    except lessons.LessonError as exc:
+        _lesson_error(exc)
 
 
 @protected.post("/drafts/bulk", tags=["review"])

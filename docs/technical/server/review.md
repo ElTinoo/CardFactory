@@ -28,7 +28,7 @@ when every kept card is already there); see [Life cycles](../overview/lifecycles
 ## Listing
 `list_for_document(conn, doc_id, status=None, part=None)` → drafts in chunk order (`part`: only those of this part of the
 document), as `to_dict`: `id, document_id, chunk_id, chunk_idx, pages, heading_path, passage_gone, part_no, part, note_type, fields, original_fields, tags, importance, source_excerpt, excerpt_found,
-zone_id (the figure under the answer), status, anki_state, reviewed_at` (+ `chunk_text` and [`similar`](similar.md) for a single draft).
+zone_id (the figure under the answer), lesson ([Lessons](lessons.md)), status, anki_state, reviewed_at` (+ `chunk_text` and [`similar`](similar.md) for a single draft).
 
 ## Overview
 `GET /api/overview` feeds the UI banner: the most recent worker (`seconds_ago`, `gpu_free`), job counts, document

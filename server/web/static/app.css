@@ -409,3 +409,7 @@ body.prep-parts .prep-overlay { cursor: row-resize; }
 .figure-choice.away { opacity: .75; }
 .figure-choice .card-figure { max-height: 90px; margin: 0; object-fit: contain; width: 100%; }
 .mini-figure .card-figure { max-height: 80px; margin: 4px 0 0; }
+.lesson-field { margin-top: 6px; }
+.lesson-reason { max-width: 28em; }
+.lesson-chips { flex-wrap: wrap; gap: 6px; }
+.lesson-offer { border-left: 4px solid var(--waiting); }

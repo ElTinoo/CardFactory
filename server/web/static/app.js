@@ -691,6 +691,45 @@ function figureControls(d, figs, onchange) {
   return wrap;
 }
 
+// Lessons (app/lessons.py): an edited or rejected card shown to the model by its profile's next generations.
+const LESSON_REASONS = ["trop évidente", "hors sujet", "fausse", "mal formulée", "trop longue"];
+
+/** In an edit form: "Apprendre de cette correction", with an optional reason. value(): null (no lesson) or the reason. */
+function lessonField(d) {
+  const reason = el("input", { id: `lesson-reason-${d.id}`, class: "lesson-reason", maxlength: 300, list: "lesson-reasons",
+    placeholder: "Pourquoi ? (facultatif)", value: d.lesson?.reason || "", hidden: !d.lesson, "aria-label": "Raison de la correction" });
+  const box = el("input", { type: "checkbox", id: `lesson-${d.id}`, checked: !!d.lesson, onchange: () => { reason.hidden = !box.checked; } });
+  const node = el("div", { class: "lesson-field stack-tight" },
+    el("label", { class: "row small check", for: `lesson-${d.id}` }, box, "Apprendre de cette correction (montrée au modèle par ce profil)"),
+    reason, el("datalist", { id: "lesson-reasons" }, LESSON_REASONS.map((r) => el("option", { value: r }))));
+  return { node, value: () => (box.checked ? reason.value.trim() : null) };
+}
+
+/** After the decision: make, keep or drop the card's lesson. `lesson`: undefined (untouched), null (none) or the reason. */
+async function saveLesson(d, lesson) {
+  try {
+    if (lesson != null) await post(`/drafts/${d.id}/lesson`, { reason: lesson });
+    else if (lesson === null && d.lesson) await del(`/drafts/${d.id}/lesson`);
+  } catch (e) { toast(`Leçon non enregistrée : ${e.message}`, "error"); }
+}
+
+/** A rejected card: why, in one tap; it becomes a lesson. `done(reason)` once saved. */
+function lessonChips(d, done) {
+  const wrap = el("div", { class: "lesson-chips row" });
+  const make = async (reason) => {
+    try { await post(`/drafts/${d.id}/lesson`, { reason }); done(reason); } catch (e) { toast(e.message, "error"); }
+  };
+  const other = () => {
+    const input = el("input", { class: "lesson-reason", maxlength: 300, placeholder: "Pourquoi ?", "aria-label": "Raison du rejet" });
+    clear(wrap, input, el("button", { type: "button", class: "small primary", onclick: () => make(input.value.trim()) }, "Enregistrer"));
+    input.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") make(input.value.trim()); });
+    input.focus();
+  };
+  clear(wrap, LESSON_REASONS.map((r) => el("button", { type: "button", class: "chip small", onclick: () => make(r) }, r)),
+    el("button", { type: "button", class: "chip small", onclick: other }, "autre…"));
+  return wrap;
+}
+
 const SIMILAR_STATE = { to_review: "à relire", kept: "déjà gardée", rejected: "déjà rejetée", anki: "déjà dans Anki" };
 
 // The cards and Anki notes close to this one (app/similar.py): informs, decides nothing.
@@ -882,12 +921,20 @@ async function documentSection(c) {
         drawFilters();
         pop.refresh();
         await c.refreshFiche(reading.occlusions);
-      } catch (e) { toast(e.message, "error"); }
+        return true;
+      } catch (e) { toast(e.message, "error"); return false; }
     };
     const button = (label, action, cls = "") => el("button", { type: "button", class: `small ${cls}`, onclick: () => act(action) }, label);
     const edit = () => {
-      const save = () => act("edit", f.values());
+      const lesson = lessonField(d);
+      const save = async () => {
+        if (!(await act("edit", f.values()))) return;
+        await saveLesson(d, lesson.value());
+        Object.assign(d, await get(`/drafts/${d.id}`));
+        pop.refresh();
+      };
       const f = cardForm(d, { save, cancel: show });
+      f.form.append(lesson.node);
       clear(box, f.form, el("div", { class: "row" }, el("button", { type: "button", class: "small primary", onclick: save }, "Enregistrer et garder"),
         el("button", { type: "button", class: "small quiet", onclick: show }, "Annuler")));
       f.focus();
@@ -902,7 +949,11 @@ async function documentSection(c) {
         ["accepted", "edited"].includes(d.status) ? null : button("Garder", "accept", "primary"),
         el("button", { type: "button", class: "small", onclick: edit }, "Modifier"),
         d.status === "rejected" ? null : button("Rejeter", "reject", "quiet danger"),
-        d.status === "to_review" ? null : button("Remettre à relire", "reset", "quiet")));
+        d.status === "to_review" ? null : button("Remettre à relire", "reset", "quiet")),
+      d.status === "rejected" && d.anki_state === "none" ? (d.lesson
+        ? el("p", { class: "tiny muted" }, `Leçon retenue${d.lesson.reason ? ` : « ${d.lesson.reason} »` : ""}.`)
+        : el("details", { class: "small" }, el("summary", {}, "En faire une leçon"),
+          lessonChips(d, async () => { Object.assign(d, await get(`/drafts/${d.id}`)); pop.refresh(); }))) : null);
     show();
     return box;
   }
@@ -1528,6 +1579,7 @@ async function reviewView(id, part = null) {  // part: only the cards of this pa
   let index = 0;
   let editing = false;
   let busy = false;  // a decision is being saved: ignore further key presses, taps and swipes
+  let rejected = null;  // the card just rejected: it may become a lesson
 
   const counter = el("div", { class: "small muted" });
   const bar = el("div");
@@ -1577,10 +1629,23 @@ async function reviewView(id, part = null) {  // part: only the cards of this pa
       el("button", { type: "button", class: "round edit", "aria-label": "Modifier (M)", onclick: () => edit(draft, card, actions) }, icon(PATHS.edit, 22, 2)),
       el("button", { type: "button", class: "round keep", "aria-label": "Garder (G ou →)", onclick: () => decide(draft, "accept") }, icon(PATHS.keep, 30)));
     swipe(card, draft);
-    clear(root, card, actions,
+    clear(root, rejectedOffer(), card, actions,
       el("p", { class: "keys" }, el("span", { class: "keys-touch" }, "Glissez la fiche : → garder · ← rejeter."),
         el("span", { class: "keys-kbd" }, " Clavier : G ou → garder · M modifier · R ou ← rejeter · U annuler")),
       history.length ? el("div", { class: "center" }, el("button", { type: "button", class: "link", onclick: undo }, "Annuler la dernière décision")) : null);
+  }
+
+  // Above the next card: why the last one was rejected, in one tap (it becomes a lesson of the profile).
+  function rejectedOffer() {
+    if (!rejected) return null;
+    const d = rejected;
+    const box = el("div", { class: "panel lesson-offer stack-tight", role: "status" });
+    clear(box, el("p", { class: "small" }, "Carte rejetée. Pour que le modèle évite ce genre de carte, dites pourquoi :"),
+      lessonChips(d, (reason) => clear(box, el("p", { class: "small" }, `Leçon retenue${reason ? ` : « ${reason} »` : ""}. `,
+        el("button", { type: "button", class: "link", onclick: async () => {
+          try { await del(`/drafts/${d.id}/lesson`); box.remove(); } catch (e) { toast(e.message, "error"); }
+        } }, "Annuler")))));
+    return box;
   }
 
   function swipe(card, draft) {
@@ -1616,13 +1681,15 @@ async function reviewView(id, part = null) {  // part: only the cards of this pa
     card.addEventListener("pointercancel", end);
   }
 
-  async function decide(draft, action, extra = {}, swiped = false) {
+  async function decide(draft, action, extra = {}, swiped = false, lesson = undefined) {
     if (busy) return;
     busy = true;
     try {
       await patch(`/drafts/${draft.id}`, { action, ...extra });
+      await saveLesson(draft, lesson);
       history.push(draft.id);
       index += 1;
+      rejected = action === "reject" ? draft : null;
       await show();
     } catch (e) { toast(e.message, "error"); if (swiped) await show(); }  // a refused edit keeps its form
     finally { busy = false; }
@@ -1635,6 +1702,7 @@ async function reviewView(id, part = null) {  // part: only the cards of this pa
     try {
       await patch(`/drafts/${last}`, { action: "reset" });
       index = queue.indexOf(last);
+      rejected = null;
       await show();
     } catch (e) { toast(e.message, "error"); history.push(last); }
     finally { busy = false; }
@@ -1642,8 +1710,10 @@ async function reviewView(id, part = null) {  // part: only the cards of this pa
 
   function edit(draft, card, actions) {
     editing = true;
-    const save = () => decide(draft, "edit", f.values());
+    const lesson = lessonField(draft);
+    const save = () => decide(draft, "edit", f.values(), false, lesson.value());
     const f = cardForm(draft, { save, cancel: () => show() });
+    f.form.append(lesson.node);
     clear(card.querySelector(".body"), card.querySelector(".body").firstChild, f.form);
     clear(actions,
       el("button", { type: "button", class: "primary", onclick: save }, "Enregistrer et garder"),

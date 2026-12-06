@@ -1,7 +1,7 @@
 ---
 title: CardFactory technical documentation
 tags: [index]
-updated: 2026-12-03
+updated: 2026-12-06
 ---
 
 # CardFactory technical documentation
@@ -29,6 +29,7 @@ and points to the source files. Keep it up to date with the code: see [Maintaini
 | [LLM requests](server/llm-requests.md) | neutral `LLMRequest`, Ollama adapter |
 | [Extraction and chunking](server/extraction.md) | upload, child process, PDF rules |
 | [Highlighted passages](server/highlights.md) | what the learner highlighted is never dropped by the selection |
+| [Lessons](server/lessons.md) | the corrections and rejections the user chose to show to the model, per profile |
 | [Figures with hidden labels](server/occlusion.md) | Image Occlusion: masks proposed by the model, corrected, sent to Anki |
 | [Changing the text after the generation](server/changes.md) | which cards stay, which chunks are generated |
 | [Cards on the page](server/placement.md) | each card shown on the passage it comes from |
