@@ -13,7 +13,8 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 - **Parts**: a document is divided into parts, from its main headings; in the preparation, "Parties" cuts a part where
   you click, merges two parts or renames one. Each part can be reviewed on its own, and generated again, with another
-  profile if you like: its cards already reviewed stay, the other parts do not move.
+  profile if you like: its cards already reviewed stay, the other parts do not move. Each part can also be a sub-deck in Anki
+  (`Deck::Part`); cards already sent or exported stay where they are.
 
 ### Changed
 - Database schema v19 (migrated at the first start; going back needs the backup).

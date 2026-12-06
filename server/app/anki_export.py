@@ -234,7 +234,7 @@ def push_images(conn: sqlite3.Connection, bridge: AnkiBridge, col: Collection, n
 def _drafts_to_send(conn: sqlite3.Connection, doc_id: int) -> list[sqlite3.Row]:
     """Kept cards not in Anki yet, and those added locally but never pushed (they may be missing from the copy)."""
     return conn.execute(
-        "SELECT d.*, doc.deck FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id"
+        f"SELECT d.*, {documents.CARD_DECK} FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id"
         " JOIN documents doc ON doc.id = c.document_id"
         " WHERE c.document_id = ? AND d.status IN ('accepted', 'edited') AND d.anki_state IN ('none', 'added_local')"
         " ORDER BY d.id",
@@ -379,7 +379,7 @@ def mark_synced(conn: sqlite3.Connection, col: Collection, now: int, purge_days:
 def readd_missing(conn: sqlite3.Connection, col: Collection, settings: Settings) -> int:
     """After a full download: re-add the notes that existed only in the discarded local copy."""
     rows = conn.execute(
-        "SELECT d.*, doc.deck FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id"
+        f"SELECT d.*, {documents.CARD_DECK} FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id"
         " JOIN documents doc ON doc.id = c.document_id WHERE d.anki_state = 'added_local'"
     ).fetchall()
     added = 0

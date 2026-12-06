@@ -551,8 +551,15 @@ function partsPanel(c) {
     show();
     return box;
   };
+  const inAnki = c.review.drafts.some((d) => d.anki_state !== "none" || d.exported_at);
+  const subdecks = c.doc.deck ? el("label", { class: "row small check" },
+    el("input", { type: "checkbox", id: "subdecks", checked: c.doc.subdecks, onchange: async (e) => {
+      try { await patch(`/documents/${c.id}`, { subdecks: e.target.checked }); route(); }
+      catch (err) { toast(err.message, "error"); e.target.checked = !e.target.checked; }
+    } }), `Un sous-paquet Anki par partie (${c.doc.deck}::${c.parts[0].name}…)`,
+    inAnki ? el("span", { class: "muted" }, " — les cartes déjà envoyées ou exportées ne bougent pas") : null) : null;
   return el("div", { class: "panel stack-tight", id: "parts-panel" }, el("h3", {}, c.parts.length > 1 ? `${c.parts.length} parties` : "Partie"),
-    ...c.parts.map(row),
+    ...c.parts.map(row), subdecks,
     el("p", { class: "tiny muted" }, "Les parties suivent les grands titres ; corrigez-les dans la préparation, outil « Parties »."));
 }
 

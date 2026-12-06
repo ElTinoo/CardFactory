@@ -144,3 +144,14 @@ def test_other_note_types_fit_on_two_sides():
     assert anki_package.two_sides({"Mot": "chat", "Sens": "cat", "Note": "- a", "Vide": " "}) == (
         "chat", "cat<br><br>Note : <ul><li>a</li></ul>")
     assert anki_package.two_sides({"Text": "a"}) == ("a", "")
+
+
+def test_one_sub_deck_per_part(app_client, doc, user, tmp_path, db):
+    db.execute("UPDATE chunks SET part = 'Engines'")
+    for d in drafts(app_client, doc):
+        review(app_client, d)
+    assert app_client.patch(f"/api/documents/{doc}", json={"subdecks": True}).json()["subdecks"] is True
+    path, n = export(app_client, doc, tmp_path)
+    import_(user, path)
+    deck = db.execute("SELECT deck FROM documents").fetchone()[0]
+    assert {user.decks.name(note.cards()[0].did) for note in notes(user)} == {f"{deck}::Engines"}

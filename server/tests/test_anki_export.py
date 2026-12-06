@@ -393,3 +393,18 @@ def test_new_ids_also_go_past_the_notes_seen_in_anki(db):
     for n, guid in enumerate([f"cf-{instance}-41", "cf-00000000-900", "someone-else"]):
         db.execute("INSERT INTO anki_notes VALUES (?, ?, 0, '', '', '')", (n, guid))
     assert documents.next_draft_id(db) == 42
+
+
+def test_one_sub_deck_per_part(db, bridge, desktop):
+    doc, (first, second) = add_document(db, [BASIC, ("to_review", "Basic", {"Front": "Later?", "Back": "yes"})])
+    other = db.execute("INSERT INTO chunks (document_id, idx, text, part_no, part) VALUES (?, 1, 'more', 1, 'Radio')",
+                       (doc,)).lastrowid
+    db.execute("UPDATE chunks SET part = 'Engines' WHERE idx = 0 AND document_id = ?", (doc,))
+    db.execute("UPDATE documents SET subdecks = 1 WHERE id = ?", (doc,))
+    db.execute("UPDATE card_drafts SET chunk_id = ? WHERE id = ?", (other, second))
+    anki_export.send_document(db, bridge, doc, NOW)
+    db.execute("UPDATE documents SET subdecks = 0 WHERE id = ?", (doc,))
+    db.execute("UPDATE card_drafts SET status = 'accepted' WHERE id = ?", (second,))
+    anki_export.send_document(db, bridge, doc, NOW)
+    decks = {n["Front"]: desktop.col.decks.name(n.cards()[0].did) for n in desktop_notes(desktop).values()}
+    assert decks == {"Which calls? (2)": "Test::Deck::Engines", "Later?": "Test::Deck"}  # never moved once there

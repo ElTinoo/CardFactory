@@ -1022,6 +1022,7 @@ def test_reviewing_and_generating_a_part_again(page, live, tmp_path):
     page.wait_for_url(re.compile(r"#/doc/\d+$"))
     page.click("button:has-text('Générer les cartes')", timeout=30000)
     page.click("button:has-text('Lancer la génération')")
+    expect(page.locator("text=/En attente : \\d+ morceau/")).to_be_visible()  # queued before the worker answers
     worker_answers(live, cards_answer())
     expect(page.locator("text=Génération terminée.")).to_be_visible(timeout=15000)
     page.click(".section-nav a:has-text('Cartes')")
@@ -1048,10 +1049,14 @@ def test_reviewing_and_generating_a_part_again(page, live, tmp_path):
         panel.scroll_into_view_if_needed()
         page.screenshot(path=f"{shots}/parts-regenerate.png")
     rows.nth(1).locator("button:has-text('Régénérer et remplacer 3 cartes')").click()
-    expect(page.locator(".doc-side")).to_contain_text("Génération", timeout=10000)
+    expect(page.locator("text=En attente : 1 morceau")).to_be_visible(timeout=10000)
     worker_answers(live, cards_answer())
     expect(page.locator("text=Génération terminée.")).to_be_visible(timeout=15000)
     page.click(".section-nav a:has-text('Cartes')")
     expect(rows.nth(0)).to_contain_text("0 / 4 cartes relues")  # the other part did not move
     expect(rows.nth(1)).to_contain_text("1 / 5 cartes relues")
+    page.check("#subdecks")
+    expect(page.locator("#subdecks")).to_be_checked()
+    doc = json.loads(page.evaluate("async () => JSON.stringify(await (await fetch('/api/documents/1')).json())"))
+    assert doc["subdecks"] is True
     assert page.errors == []

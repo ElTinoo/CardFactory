@@ -43,7 +43,7 @@ Error bodies are `{"detail": "…"}`; many messages are in French because the UI
 | GET | `/api/documents/{id}` | `DocumentDetail` (+ `page_info[]`) |
 | GET | `/api/documents/{id}/chunks` | chunks with an estimated `tokens` and `read_pages` (pages read by the model) |
 | POST | `/api/documents/{id}/reextract` | `{"target_tokens"?}`; 409 while extracting or generating, or once purged |
-| PATCH | `/api/documents/{id}` | `{"title"?, "deck"?}`. `title` (1–200 chars, spaces normalized): the displayed name; cards already generated keep their source field and `src::` tag. `deck`: for the cards not in Anki yet; 409 before the first generation, 422 if empty |
+| PATCH | `/api/documents/{id}` | `{"title"?, "deck"?, "subdecks"?}`. `subdecks`: one sub-deck per part, for the cards not in Anki yet. `title` (1–200 chars, spaces normalized): the displayed name; cards already generated keep their source field and `src::` tag. `deck`: for the cards not in Anki yet; 409 before the first generation, 422 if empty |
 | GET | `/api/documents/{id}/layout` | the preparation: `{rules, pages: [{page, width, height, excluded, needs_ocr, chunks, lines: [{x0, y0, x1, y1, text, decision, heading}]}], locked, status}` |
 | GET | `/api/documents/{id}/placement` | where each card comes from on the pages ([Cards on the page](placement.md)) |
 | PUT | `/api/documents/{id}/preparation` | `{pages: {"3": "exclude"|"include"}, zones: [{page, mode: exclude|keep|restore, x0, y0, x1, y1}], cuts: [{page, y, cut, name}]}` (PDF points; cuts: [Extraction](extraction.md#parts)) → saved, document re-chunked; 409 while extracting or generating, or once purged; 422 invalid rules |

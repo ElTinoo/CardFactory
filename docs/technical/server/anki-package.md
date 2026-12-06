@@ -2,7 +2,7 @@
 title: Anki package
 tags: [server, anki]
 sources: [server/app/anki_package.py, server/app/api/anki.py, server/app/db/migrations/0015_apkg.sql]
-updated: 2026-12-03
+updated: 2026-12-06
 ---
 
 # Anki package
@@ -38,5 +38,6 @@ The format is the current one (`legacy=False`): Anki 2.1.50 or later.
 ## Tracking
 `card_drafts.exported_at` is set by the export and cleared when the card changes (`review.apply`). The UI derives
 "Exporté" from it: the document stays `validated`, since nothing proves the import, and its PDF is not purged.
-Changing the document's deck does not move the cards already imported: Anki keeps existing cards where they are.
+With one sub-deck per part (`documents.subdecks`), each card goes to `deck::part`; the exported deck takes its
+sub-decks along. Changing the document's deck does not move the cards already imported: Anki keeps existing cards where they are.
 A card rejected after an export is missing from the next file, but stays in Anki if it was imported.

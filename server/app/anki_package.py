@@ -77,7 +77,7 @@ def two_sides(fields: dict[str, str]) -> tuple[str, str]:
 def build(conn: sqlite3.Connection, doc_id: int, settings: Settings, now: int) -> tuple[bytes, int]:
     """(file, number of cards): every kept card and validated figure of the document; they are then marked as exported."""
     rows = conn.execute(
-        "SELECT d.*, doc.deck FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id"
+        f"SELECT d.*, {documents.CARD_DECK} FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id"
         " JOIN documents doc ON doc.id = c.document_id"
         " WHERE c.document_id = ? AND d.status IN ('accepted', 'edited') ORDER BY c.idx, d.id", (doc_id,)).fetchall()
     # Once the PDF is purged there is no image any more; the figures are in Anki (that is why it was purged).
@@ -97,7 +97,7 @@ def build(conn: sqlite3.Connection, doc_id: int, settings: Settings, now: int) -
                 note.fields[0], note.fields[1] = two_sides(fields)
                 note.tags = draft["tags"].split()
                 note.guid = draft["anki_guid"] or guid_for(instance, draft["id"])
-                col.add_note(note, deck)
+                col.add_note(note, col.decks.id(draft["deck"] or DEFAULT_DECK))  # its part's sub-deck, maybe
                 col.db.execute("UPDATE notes SET mod = ? WHERE id = ?", draft["reviewed_at"] or now, note.id)
             for row in figures:
                 name = occlusion.image_name(instance, row["id"])
@@ -110,7 +110,7 @@ def build(conn: sqlite3.Connection, doc_id: int, settings: Settings, now: int) -
                 col.add_note(note, deck)
                 col.db.execute("UPDATE notes SET mod = ? WHERE id = ?", row["updated_at"], note.id)
             col.export_anki_package(
-                out_path=str(out), limit=DeckIdLimit(deck),
+                out_path=str(out), limit=DeckIdLimit(deck),  # with its sub-decks
                 options=ExportAnkiPackageOptions(with_scheduling=False, with_deck_configs=False, with_media=bool(figures),
                                                  legacy=False))
         finally:

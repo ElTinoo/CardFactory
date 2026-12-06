@@ -52,6 +52,7 @@ class DocumentOut(BaseModel):
     filename: str
     title: str | None
     deck: str | None = None  # where its cards go in Anki; set when the generation starts
+    subdecks: bool = False  # in a sub-deck per part
     status: str
     error: str | None
     pages: int | None
@@ -117,6 +118,7 @@ RENDER_WIDTHS = (480, 960, 1440)
 class DocumentPatch(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     deck: str | None = Field(default=None, max_length=1000)
+    subdecks: bool | None = None  # one sub-deck per part, for the cards not in Anki yet
 
 
 class ReextractBody(BaseModel):
@@ -339,6 +341,8 @@ def change_document(doc_id: int, body: DocumentPatch, conn: Conn) -> DocumentOut
             deck = profiles.deck_path(body.deck, title or row["title"] or row["filename"])
         except profiles.ProfileError as exc:
             raise HTTPException(422, str(exc)) from None
+    if body.subdecks is not None:
+        conn.execute("UPDATE documents SET subdecks = ? WHERE id = ?", (int(body.subdecks), doc_id))
     if title:
         conn.execute("UPDATE documents SET title = ?, title_custom = 1 WHERE id = ?", (title, doc_id))
     if deck:

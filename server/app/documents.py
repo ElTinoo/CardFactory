@@ -9,6 +9,9 @@ from app.queue import immediate
 UPLOADED, EXTRACTING, CHUNKED, ERROR = "uploaded", "extracting", "chunked", "error"
 GENERATING, IN_REVIEW, VALIDATED, IN_ANKI = "generating", "in_review", "validated", "in_anki"
 MAX_ERROR_LENGTH = 1000
+# The deck of a card (`doc`: documents, `c`: chunks): its part's sub-deck if the user wants one per part.
+CARD_DECK = ("CASE WHEN doc.subdecks = 1 AND c.part != '' AND doc.deck IS NOT NULL THEN doc.deck || '::' || c.part"
+             " ELSE doc.deck END AS deck")
 
 
 def create(conn: sqlite3.Connection, *, filename: str, sha256: str, size_bytes: int, now: int) -> int:

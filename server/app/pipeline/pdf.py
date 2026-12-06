@@ -242,6 +242,12 @@ class Cut:
     name: str = ""
 
 
+def part_name(text: str) -> str:
+    """Fit for a sub-deck: one line, no "::" (a deck level), no control character."""
+    name = " ".join(re.sub(r"[\x00-\x1f\x7f]", " ", text.replace("::", " - ")).split())
+    return name[:MAX_PART_NAME].strip() or "Partie"
+
+
 def estimate_tokens(text: str) -> int:
     return max(1, len(text) // CHARS_PER_TOKEN)
 
@@ -608,8 +614,7 @@ def build_sections(
             return False
         flush_paragraph()
         hard[0] += line.cut is True
-        part = Part(line.part_name or line.text[:MAX_PART_NAME], line.page, (line.y0 + line.y1) / 2,
-                    line.cut is None)
+        part = Part(part_name(line.part_name or line.text), line.page, (line.y0 + line.y1) / 2, line.cut is None)
         if not any(s.paragraphs for s in sections if s.part == len(parts) - 1):
             parts[-1], named_by[-1] = part, None if line.part_name or level is None else line  # nothing yet: same part
         else:
@@ -655,8 +660,8 @@ def build_sections(
             ):
                 # A heading wrapped on two lines.
                 merged = f"{current.path[-1]} {line.text}"
-                if named_by[-1] is not None and parts[-1].name == current.path[-1][:MAX_PART_NAME]:
-                    parts[-1].name = merged[:MAX_PART_NAME]
+                if named_by[-1] is not None and parts[-1].name == part_name(current.path[-1]):
+                    parts[-1].name = part_name(merged)
                 current.path[-1] = merged
                 stack[-1] = (stack[-1][0], merged)
                 headings[-1].text = merged
@@ -890,7 +895,7 @@ def extract(doc: pymupdf.Document, *, target_tokens: int, fallback_title: str = 
     title = guess_title(doc, raw.get(1, []), next((b.text for b in kept if b.read), fallback_title))
     if parts[0].auto is None:  # the first part, before any cut
         first = next((s for s in sections if s.part == 0 and s.path), None)
-        parts[0].name = rules.first_part_name() or (first.path[0][:MAX_PART_NAME] if first else title[:MAX_PART_NAME])
+        parts[0].name = part_name(rules.first_part_name() or (first.path[0] if first else title))
     used: list[int] = []
     chunks = build_chunks(sections, target_tokens, parts, used)
     parts = [parts[i] for i in used]

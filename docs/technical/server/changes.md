@@ -38,6 +38,9 @@ chunks, cards by status, `replace` (its cards not reviewed), and its chunks wait
 must be their number) and queues each of its chunks again, with another profile if chosen (the document keeps its own). The
 reviewed cards stay; the other parts do not move. One generation at a time per document.
 
+Each part can be a sub-deck (`documents.subdecks`, [Anki export](anki-export.md)); part names are made fit for it
+(`pdf.part_name`: no `::`, no control character).
+
 The review can be limited to a part: `GET /review?part=no` (and `#/review/<id>/part/<no>` in the UI).
 
 ## Measured
