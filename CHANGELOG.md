@@ -4,6 +4,11 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+## [0.5.1] — 2026-12-06
+
+**Upgrading from 0.5.0**: set `CARDFACTORY_IMAGE_TAG=0.5.1` in `.env` and rebuild. No database change; the worker of
+0.5.0 keeps working.
+
 ### Changed
 - During a generation, the pages without a validated text can still be read; their texts are checked once it is over.
 - Duplicating a profile copies its lessons; a Laboratory draft comes with its profile's lessons, or without them to compare.

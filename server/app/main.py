@@ -34,7 +34,7 @@ from app.worker_api.routes import router as worker_router
 
 log = logging.getLogger("cardfactory")
 
-APP_VERSION = "0.5.0"
+APP_VERSION = "0.5.1"
 WEB_DIR = Path(__file__).resolve().parents[1] / "web"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 DOCS_PATHS = ("/docs", "/redoc")
