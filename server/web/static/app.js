@@ -37,6 +37,7 @@ function route() {
   if (keyHandler) document.removeEventListener("keydown", keyHandler);
   keyHandler = null;
   const hash = location.hash || "#/";
+  document.body.classList.remove("prep-wide");  // the preparation's own layout: it puts it back if kept
   const section = ["#/settings", "#/profiles", "#/lab"].find((h) => hash.startsWith(h)) || "#/";
   if (section !== "#/settings") settingsDraft.clear();
   for (const link of document.querySelectorAll("header.top nav a")) {
@@ -1134,10 +1135,28 @@ async function prepareSection(c) {
     changes.textContent = `${plural(nPages, "règle de page", "règles de page")} · ${plural(nZones, "zone", "zones")}${nCuts ? ` · ${plural(nCuts, "changement de partie", "changements de partie")}` : ""}${d ? " · non enregistré" : ""}`;
   };
 
+  // Large format: the pages across the screen, read at first sight and marked with the same tools (kept between visits).
+  const wide = () => document.body.classList.contains("prep-wide");
+  const pageSrc = (n) => `/api/documents/${c.id}/pages/${n}/image?w=${wide() ? 1440 : 960}`;
+  function setWide(on, page) {
+    document.body.classList.toggle("prep-wide", on);
+    try { localStorage.setItem("prep-wide", on ? "1" : ""); } catch { /* private mode */ }
+    for (const n of pageNodes.keys()) drawPage(n);
+    drawModes();
+    const target = page && pageNodes.get(page);
+    if (target) requestAnimationFrame(() => target.scrollIntoView({ block: "start" }));
+  }
+  try { document.body.classList.toggle("prep-wide", localStorage.getItem("prep-wide") === "1"); } catch { /* private mode */ }
+
   const modeChips = el("div", { class: "row", role: "group", "aria-label": "Outil", id: "prep-tools" });
   const drawModes = () => clear(modeChips, PREP_MODES.map(([key, label]) => el("button", { type: "button", class: "chip",
     "aria-pressed": String(mode === key), disabled: key === "occlude" ? data.purged : !!locked && key !== "view",
-    onclick: () => { mode = key; drawModes(); document.body.classList.toggle("prep-drawing", mode !== "view"); document.body.classList.toggle("prep-parts", mode === "parts"); } }, label)));
+    onclick: () => { mode = key; drawModes(); document.body.classList.toggle("prep-drawing", mode !== "view"); document.body.classList.toggle("prep-parts", mode === "parts"); } }, label)),
+    el("span", { class: "spacer" }),
+    el("button", { type: "button", class: "chip", id: "prep-wide", "aria-pressed": String(wide()), onclick: () => {
+      const visible = [...pageNodes.entries()].find(([, node]) => node.getBoundingClientRect().bottom > 140);
+      setWide(!wide(), visible && visible[0]);
+    } }, wide() ? "Quitter le grand format" : "Grand format"));
   drawModes();
 
   const from = el("input", { type: "number", min: 1, max: data.pages.length, id: "keep-from", class: "page-input", placeholder: "1" });
@@ -1202,14 +1221,15 @@ async function prepareSection(c) {
     const hidden = occlusionsOn(reading, n);
     hidden.forEach((o, i) => overlay.append(box(el("div", { class: "prep-zone occlude" }, el("span", { class: "zone-label" }, `étiquettes cachées ${i + 1}`)), o, p)));
     drawing(overlay, p, n);
-    const img = el("img", { src: `/api/documents/${c.id}/pages/${n}/image?w=960`, alt: `Page ${n}`, loading: "lazy",
+    const img = el("img", { src: pageSrc(n), alt: `Page ${n}`, loading: "lazy", class: "prep-img", "data-page": n,
       width: 960, height: Math.round(960 * p.height / p.width) });
     clear(node,
       el("div", { class: "row prep-head" }, el("strong", {}, `Page ${n}`),
         read?.job ? el("span", { class: `tag${read.job === "failed" ? " warn-tag" : ""}`, title: read.error }, READ_JOB[read.job]) : null,
         state.reason ? el("span", { class: `tag${state.out && !state.unread ? " warn-tag" : ""}` }, state.reason) : null,
         p.chunks.length ? el("span", { class: "small muted" }, `morceau${p.chunks.length > 1 ? "x" : ""} ${p.chunks.map((k) => k + 1).join(", ")}`) : null,
-        el("span", { class: "spacer" }), enlarge(c, data.pages, n), readButton(n, read, rule), toggle),
+        el("span", { class: "spacer" }), wide() ? null : el("button", { type: "button", class: "small quiet", "aria-label": `Agrandir la page ${n}`,
+          onclick: () => setWide(true, n) }, "Agrandir"), readButton(n, read, rule), toggle),
       read?.error ? el("p", { class: "small warn" }, `La lecture a échoué : ${read.error}`) : null,
       el("div", { class: hasText ? "prep-read" : "" },
         el("div", { class: `prep-sheet${state.out && !hasText && !state.unread ? " out" : ""}` }, img, overlay),

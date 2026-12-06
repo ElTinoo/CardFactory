@@ -13,13 +13,13 @@ export function pageViewer({ docId, pages, start, title }) {
   let at = Math.max(0, pages.indexOf(start));
   const src = (n) => `/api/documents/${docId}/pages/${n}/image?w=${SIZES.find((s) => s.key === size).width}&f=jpg`;
   const img = el("img", { class: "viewer-page", alt: "" });
-  const stage = el("div", { class: "viewer-stage", tabindex: "0" }, img);
+  const stage = el("div", { class: "viewer-stage" }, img);
   const label = el("span", { class: "viewer-at" });
   const prev = el("button", { type: "button", class: "small", "aria-label": "Page précédente", onclick: () => go(at - 1) }, "‹");
   const next = el("button", { type: "button", class: "small", "aria-label": "Page suivante", onclick: () => go(at + 1) }, "›");
   const sizes = el("div", { class: "row viewer-sizes", role: "group", "aria-label": "Taille" });
   const close = el("button", { type: "button", class: "small", onclick: () => dialog.close() }, "Fermer");
-  const dialog = el("dialog", { class: "viewer", "aria-label": `Pages de « ${title} »` },
+  const dialog = el("dialog", { class: "viewer", tabindex: "-1", "aria-label": `Pages de « ${title} »` },
     el("div", { class: "viewer-bar row" }, el("strong", { class: "viewer-title" }, title), label, prev, next,
       el("span", { class: "spacer" }), sizes, close),
     stage);
@@ -36,7 +36,7 @@ export function pageViewer({ docId, pages, start, title }) {
     label.textContent = `Page ${n} · ${at + 1} / ${pages.length}`;
     prev.disabled = at === 0;
     next.disabled = at === pages.length - 1;
-    stage.scrollTo(0, 0);
+    dialog.scrollTo(0, 0);
     drawSizes();
     if (at + 1 < pages.length) new Image().src = src(pages[at + 1]);  // the next one is ready when asked
   }
@@ -56,6 +56,6 @@ export function pageViewer({ docId, pages, start, title }) {
   document.body.append(dialog);
   show();
   dialog.showModal();
-  stage.focus();
+  dialog.focus();
   return dialog;
 }

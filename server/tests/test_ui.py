@@ -449,6 +449,20 @@ def test_preparation(page, live, tmp_path):
     assert page.locator(".prep-line.removed").count() >= 3  # the repeated footer, page after page
     assert page.locator(".prep-line.heading").count() >= 3
 
+    # large format: the same pages and tools across the screen, from the page enlarged
+    page.click("button[aria-label='Agrandir la page 3']")
+    expect(page.locator("body")).to_have_class(re.compile("prep-wide"))
+    expect(page.locator(".doc-side")).to_be_hidden()
+    expect(page.locator(".prep-page").nth(2).locator(".prep-head")).to_be_in_viewport()
+    expect(page.locator(".prep-page img").first).to_have_attribute("src", re.compile(r"w=1440"))
+    assert page.locator(".prep-page").first.bounding_box()["width"] > 1000
+    if shots := os.environ.get("UI_SHOTS"):
+        page.locator(".prep-page").nth(2).screenshot(path=f"{shots}/prep-wide.png")
+    before = page.evaluate("scrollY")
+    page.mouse.move(640, 500)
+    page.mouse.wheel(0, 500)
+    page.wait_for_function(f"() => scrollY > {before}")  # the wheel scrolls the pages
+
     # exclude page 2, draw an excluded zone on page 3
     page.locator(".prep-page").nth(1).locator("button:has-text('Exclure la page')").click()
     page.click("button.chip:has-text('Exclure une zone')")
@@ -467,7 +481,13 @@ def test_preparation(page, live, tmp_path):
     expect(page.locator(".prep-page").nth(1).locator(".tag")).to_have_text("exclue par vous", timeout=30000)
     expect(page.locator(".prep-zone.exclude")).to_have_count(1)
     expect(page.locator(".prep-bar")).not_to_contain_text("non enregistré")
-    page.click(".section-nav a:has-text('Texte découpé')")
+    expect(page.locator("body")).to_have_class(re.compile("prep-wide"))  # kept after the re-chunking
+    page.click("#prep-wide")
+    expect(page.locator("body")).not_to_have_class(re.compile("prep-wide"))
+    expect(page.locator(".prep-page img").first).to_have_attribute("src", re.compile(r"w=960"))
+    page.click("#prep-wide")  # on again: left when the preparation is
+    page.goto(re.sub(r"#/doc/(\d+).*", r"#/doc/\1/text", page.url))
+    expect(page.locator("body")).not_to_have_class(re.compile("prep-wide"))
     page.wait_for_selector(".chunk-text", state="attached")
     texts = " ".join(page.locator(".chunk-text").all_text_contents())
     assert "PREP1" not in texts and "PREP0" in texts
@@ -599,25 +619,6 @@ def test_a_scanned_pdf(page, live, tmp_path):
     page.locator("button:has-text('Préparer le texte')").first.click()
     expect(page.locator("#prep-title")).to_be_in_viewport()
 
-    # the page viewer: a page full screen, the next ones with the arrows, three sizes
-    page.click("button[aria-label='Agrandir la page 2']")
-    viewer = page.locator("dialog.viewer")
-    expect(viewer).to_be_visible()
-    expect(viewer.locator(".viewer-at")).to_have_text("Page 2 · 2 / 12")
-    img = viewer.locator("img.viewer-page")
-    page.wait_for_function("() => document.querySelector('dialog.viewer img').naturalWidth > 0")
-    assert img.evaluate("i => i.naturalWidth") == 1440
-    page.keyboard.press("ArrowRight")
-    expect(viewer.locator(".viewer-at")).to_have_text("Page 3 · 3 / 12")
-    viewer.locator("button:has-text('Zoom ×2')").click()
-    page.wait_for_function("() => document.querySelector('dialog.viewer img').naturalWidth === 2400")
-    assert viewer.locator(".viewer-stage").evaluate("e => e.scrollWidth > e.clientWidth")
-    if shots := os.environ.get("UI_SHOTS"):
-        viewer.locator("button:has-text('Largeur')").click()
-        page.wait_for_timeout(500)
-        page.screenshot(path=f"{shots}/viewer.png")
-    page.keyboard.press("Escape")
-    expect(page.locator("dialog.viewer")).to_have_count(0)
     expect(page.locator(".tag", has_text="à lire par le modèle")).to_have_count(12)
     if shots := os.environ.get("UI_SHOTS"):
         page.screenshot(path=f"{shots}/scanned.png")
@@ -966,6 +967,22 @@ def test_the_cards_on_the_page_they_come_from(page, live, tmp_path):
     page.click("button:has-text('Relire 4 cartes')")
     page.click("a:has-text('Vue document')")
     page.wait_for_selector(".prep-page")
+    # a page full screen: the wheel to scroll, three sizes
+    page.click("button[aria-label='Agrandir la page 1']")
+    viewer = page.locator("dialog.viewer")
+    expect(viewer).to_be_visible()
+    expect(viewer.locator(".viewer-at")).to_contain_text("Page 1 · 1 / ")
+    page.wait_for_function("() => document.querySelector('dialog.viewer img').naturalWidth === 1440")
+    page.mouse.move(640, 400)
+    page.mouse.wheel(0, 600)
+    page.wait_for_function("() => document.querySelector('dialog.viewer').scrollTop > 0")
+    expect(viewer.locator("button[aria-label='Page suivante']")).to_be_disabled()  # a one-page document
+    viewer.locator("button:has-text('Zoom ×2')").click()
+    page.wait_for_function("() => document.querySelector('dialog.viewer img').naturalWidth === 2400")
+    assert viewer.evaluate("e => e.scrollWidth > e.clientWidth")
+    viewer.locator("button:has-text('Largeur')").click()
+    page.keyboard.press("Escape")
+    expect(page.locator("dialog.viewer")).to_have_count(0)
     expect(page.locator(".section-nav a.active")).to_contain_text("Cartes")
     expect(page.locator("button.chip[aria-pressed=true]").first).to_have_text("Toutes 4")
     lines, pop = page.locator(".prep-line.card"), page.locator(".card-pop")
