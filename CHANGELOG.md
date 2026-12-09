@@ -4,6 +4,17 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+## [0.5.3] — 2026-12-09
+
+Importing a large document needs much less memory. **Upgrading from 0.5.2**: set `CARDFACTORY_IMAGE_TAG=0.5.3` in
+`.env` and rebuild; no database change, the worker of 0.5.2 keeps working.
+
+### Fixed
+- Importing a `.cardfactory` file no longer reads its PDF into memory, nor copies the received file once more: a
+  356-page manual (95 MB) now imports in a 160 MB container, where it needed more than 200 MB. The file may be at most
+  the PDF limit (`MAX_UPLOAD_MB`) plus 65 MB, instead of twice that limit plus 64 MB; its data and layout at most 32 MB
+  each. An export that would be too large to import is refused.
+
 ## [0.5.2] — 2026-12-06
 
 One worker for several servers. **Upgrading from 0.5.1**: set `CARDFACTORY_IMAGE_TAG=0.5.2` in `.env` and rebuild; no

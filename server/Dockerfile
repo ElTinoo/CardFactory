@@ -6,7 +6,7 @@
 ARG BASE_IMAGE=docker.io/library/python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 FROM ${BASE_IMAGE} AS runtime
-ARG CARDFACTORY_VERSION=0.5.2
+ARG CARDFACTORY_VERSION=0.5.3
 ARG GIT_REVISION=unknown
 # Versions exposed as image environment variables (read by inventory tools from the image).
 ARG ANKI_VERSION=26.09.4
