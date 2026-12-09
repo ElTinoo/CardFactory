@@ -696,24 +696,15 @@ def export_document(doc_id: int, conn: Conn, settings: AppSettings, anki: bool =
 def import_document(request: Request, file: Annotated[UploadFile, File()], conn: Conn, settings: AppSettings,
                     clock: Now) -> dict:
     """A `.cardfactory` file: a new document with its state (a copy if this PDF is already here)."""
-    limit = 2 * settings.max_upload_mb * 1024 * 1024 + transfer.MAX_DATA_BYTES // 8
-    incoming = settings.files_dir / ".incoming"
-    incoming.mkdir(parents=True, exist_ok=True)
-    tmp = incoming / f"{secrets.token_hex(8)}.import"
+    # Read where it was received (on disk past 1 MB, in TMPDIR), without another copy.
+    file.file.seek(0, os.SEEK_END)
+    if file.file.tell() > settings.max_upload_mb * 1024 * 1024 + transfer.MAX_EXTRA_BYTES:
+        raise HTTPException(413, "fichier trop gros")
+    file.file.seek(0)
     try:
-        size = 0
-        with tmp.open("wb") as out:
-            while chunk := file.file.read(1024 * 1024):
-                size += len(chunk)
-                if size > limit:
-                    raise HTTPException(413, "fichier trop gros")
-                out.write(chunk)
-        try:
-            result = transfer.import_document(conn, settings, tmp, clock())
-        except transfer.TransferError as exc:
-            raise HTTPException(exc.status, str(exc)) from None
-    finally:
-        tmp.unlink(missing_ok=True)
+        result = transfer.import_document(conn, settings, file.file, clock())
+    except transfer.TransferError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
     request.app.state.extractor.wake()  # chunked again if the file had no layout
     log.info("document %s imported (%s)", result["id"], "copy" if result["copy"] else "new")
     return result

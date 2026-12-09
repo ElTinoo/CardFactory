@@ -2,7 +2,7 @@
 title: Export and import
 tags: [server, documents, profiles]
 sources: [server/app/transfer.py, server/app/api/documents.py, server/app/api/generation.py, server/web/static/app.js, server/web/static/api.js]
-updated: 2026-12-06
+updated: 2026-12-09
 ---
 
 # Export and import
@@ -31,6 +31,14 @@ one this instance gives them). Without it (to share), they are as if never sent.
 `import_document` reads the zip with limits on every part (no path from the file is used), checks the manifest, the
 format (a newer one is refused), the PDF's hash, then writes in one transaction: a column unknown here, a broken
 reference or a value refused by the schema's checks rolls everything back (422), the files written included.
+
+**Memory.** The route reads the upload where it was received (spooled to `TMPDIR` past 1 MB, no copy); the file may
+be at most `MAX_UPLOAD_MB` + `MAX_EXTRA_BYTES` (data and layout, 32 MB each uncompressed, plus 1 MB). `data.json` and
+`layout.json` are read into memory; **the PDF never is**: `_extract_pdf` copies it by blocks, hashed on the way, into
+`FILES_DIR/.incoming/`, last, and `import_document` moves it into place (`os.replace`) or deletes it. Measured with a
+356-page manual (95 MB file): the app process grows by ~25 MB, and the import passes in a 160 MB container (0.5.2
+needed more than 200 MB). An export whose `data.json` would exceed the limit is refused (413), so an export is always
+importable.
 
 - **Ids** are new; chunks, figures, jobs and cards are linked again; card ids follow `documents.next_draft_id`.
 - **The profile**: the same one if a profile of that name is here unchanged, else a new one (numbered name).

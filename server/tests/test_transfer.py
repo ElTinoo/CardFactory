@@ -140,7 +140,25 @@ def test_broken_or_busy_files_are_refused(app_client, cards, db):
         r = upload(app_client, "/api/documents/import", content, "x.cardfactory")
         assert r.status_code in (413, 422), r.text
     assert db.execute("SELECT COUNT(*) FROM documents").fetchone()[0] == count  # nothing written
+    files = app_client.app.state.settings.files_dir
+    pdfs = sorted(files.glob("*.pdf"))
+    assert list((files / ".incoming").glob("*")) == []  # no temporary file left
+    # a PDF good but other than the one the manifest names: refused once copied, and the copy removed
+    r = upload(app_client, "/api/documents/import",
+               rezip(lambda n, b: b + b"\n%%EOF" if n == "document.pdf" else b), "x.cardfactory")
+    assert r.status_code == 422 and list((files / ".incoming").glob("*")) == [] and sorted(files.glob("*.pdf")) == pdfs
+    # a good one: the PDF moved to its place, nothing left behind
+    assert upload(app_client, "/api/documents/import", good, "x.cardfactory").status_code == 201
+    assert list((files / ".incoming").glob("*")) == []
 
     other = chunked_doc(app_client, sections=1, tag="B")
     app_client.post(f"/api/documents/{other}/generate", json={"profile_id": profile_id(app_client, "one")})
     assert app_client.get(f"/api/documents/{other}/export").status_code == 409  # being generated
+
+
+def test_an_export_is_always_importable(app_client, cards, monkeypatch):
+    from app import transfer
+    doc, _ = cards
+    monkeypatch.setattr(transfer, "MAX_DATA_BYTES", 100)
+    r = app_client.get(f"/api/documents/{doc}/export")
+    assert r.status_code == 413 and "trop gros" in r.text

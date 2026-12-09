@@ -17,7 +17,7 @@ import sqlite3
 import tempfile
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 import yaml
 from pydantic import ValidationError
@@ -30,8 +30,11 @@ from app.pipeline.extractor import file_path, layout_path
 FORMAT = 1
 DOCUMENT_SUFFIX = ".cardfactory"
 MAX_PROFILE_BYTES = 2 * 1024 * 1024
-MAX_DATA_BYTES = 512 * 1024 * 1024  # data.json, uncompressed
-MAX_LAYOUT_BYTES = 256 * 1024 * 1024
+# Uncompressed, read into memory at import: far above real documents (a 356-page manual with its cards: data.json
+# 0.7 MB, layout.json 0.05 MB), far below the app's 512 MB container. The PDF is never read into memory.
+MAX_DATA_BYTES = 32 * 1024 * 1024
+MAX_LAYOUT_BYTES = 32 * 1024 * 1024
+MAX_EXTRA_BYTES = MAX_DATA_BYTES + MAX_LAYOUT_BYTES + 1024 * 1024  # a file: the PDF (MAX_UPLOAD_MB) and at most this
 
 
 class TransferError(Exception):
@@ -175,12 +178,15 @@ def export_document(conn: sqlite3.Connection, settings: Settings, doc_id: int, *
     data = {"document": dict(doc), "profile": found[1].model_dump() if found else None, "tables": tables}
     if not with_anki:
         data["document"]["purge_after"] = None
+    content = json.dumps(data, ensure_ascii=False).encode()
+    if len(content) > MAX_DATA_BYTES:  # an export is always importable
+        raise TransferError("document trop gros pour l'export", 413)
     fd, tmp = tempfile.mkstemp(suffix=DOCUMENT_SUFFIX, dir=settings.files_dir)
     os.close(fd)
     try:
         with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as z:
             z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=1))
-            z.writestr("data.json", json.dumps(data, ensure_ascii=False))
+            z.writestr("data.json", content)
             if manifest["pdf"]:
                 z.write(pdf, "document.pdf", compress_type=zipfile.ZIP_STORED)  # already compressed
             if manifest["layout"]:
@@ -209,7 +215,39 @@ def _read(z: zipfile.ZipFile, name: str, limit: int) -> bytes | None:
     return out
 
 
-def _load(path: Path, settings: Settings) -> tuple[dict, dict, bytes | None, bytes | None]:
+def _extract_pdf(z: zipfile.ZipFile, settings: Settings) -> tuple[Path, str] | None:
+    """document.pdf copied to a file next to its destination, by blocks, hashed on the way: never whole in memory.
+    Returns (that file, its sha256); the caller moves or deletes it."""
+    try:
+        info = z.getinfo("document.pdf")
+    except KeyError:
+        return None
+    limit = settings.max_upload_mb * 1024 * 1024
+    if info.file_size > limit:
+        raise TransferError("document.pdf trop gros dans le fichier", 413)
+    incoming = settings.files_dir / ".incoming"
+    incoming.mkdir(parents=True, exist_ok=True)
+    tmp = incoming / f"{secrets.token_hex(8)}.pdf"
+    digest, size, head = hashlib.sha256(), 0, b""
+    try:
+        with z.open(info) as src, tmp.open("wb") as out:
+            while block := src.read(1024 * 1024):
+                head = head or block[:5]
+                size += len(block)
+                if size > limit:
+                    raise TransferError("document.pdf trop gros dans le fichier", 413)
+                digest.update(block)
+                out.write(block)
+        if not head.startswith(b"%PDF"):
+            raise TransferError("fichier abîmé : le PDF ne correspond pas")
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return tmp, digest.hexdigest()
+
+
+def _load(path: Path | BinaryIO, settings: Settings) -> tuple[dict, dict, Path | None, bytes | None]:
+    """(manifest, data, the PDF in a temporary file, layout); the caller deletes the PDF file if it does not keep it."""
     try:
         z = zipfile.ZipFile(path)
     except (zipfile.BadZipFile, OSError):
@@ -222,23 +260,29 @@ def _load(path: Path, settings: Settings) -> tuple[dict, dict, bytes | None, byt
             if int(manifest.get("format") or 0) > FORMAT:
                 raise TransferError("document exporté par une version plus récente de CardFactory : mettez-la à jour")
             data = json.loads(_read(z, "data.json", MAX_DATA_BYTES) or b"null")
-            pdf = _read(z, "document.pdf", settings.max_upload_mb * 1024 * 1024) if manifest.get("pdf") else None
             layout = _read(z, "layout.json", MAX_LAYOUT_BYTES) if manifest.get("layout") else None
+            if not isinstance(data, dict) or not isinstance(data.get("document"), dict) \
+                    or not isinstance(data.get("tables"), dict):
+                raise TransferError("fichier abîmé : contenu inattendu")
+            if layout is not None:
+                try:
+                    if not isinstance(json.loads(layout), list):
+                        raise ValueError
+                except ValueError:
+                    raise TransferError("fichier abîmé : la mise en page est illisible") from None
+            # last, once everything else is known to be good: the only part written to disk
+            extracted = _extract_pdf(z, settings) if manifest.get("pdf") else None
         except (ValueError, zipfile.BadZipFile, OSError, EOFError) as exc:
             if isinstance(exc, TransferError):
                 raise
             raise TransferError("fichier abîmé : illisible") from None
-    if not isinstance(data, dict) or not isinstance(data.get("document"), dict) or not isinstance(data.get("tables"), dict):
-        raise TransferError("fichier abîmé : contenu inattendu")
-    if manifest.get("pdf") and (pdf is None or hashlib.sha256(pdf).hexdigest() != manifest.get("sha256")
-                                or not pdf.startswith(b"%PDF")):
-        raise TransferError("fichier abîmé : le PDF ne correspond pas")
-    if layout is not None:
-        try:
-            if not isinstance(json.loads(layout), list):
-                raise ValueError
-        except ValueError:
-            raise TransferError("fichier abîmé : la mise en page est illisible") from None
+    pdf = None
+    if manifest.get("pdf"):
+        if extracted is None or extracted[1] != manifest.get("sha256"):
+            if extracted is not None:
+                extracted[0].unlink(missing_ok=True)
+            raise TransferError("fichier abîmé : le PDF ne correspond pas")
+        pdf = extracted[0]
     return manifest, data, pdf, layout
 
 
@@ -274,10 +318,19 @@ def _guids_taken(conn: sqlite3.Connection, guids: set[str]) -> bool:
     return bool(guids & here)
 
 
-def import_document(conn: sqlite3.Connection, settings: Settings, path: Path, now: int) -> dict:
+def import_document(conn: sqlite3.Connection, settings: Settings, path: Path | BinaryIO, now: int) -> dict:
     """A new document with the state of the exported one; a copy if the same PDF is already here. Returns
     {id, title, profile, anki: kept|dropped|none, copy}."""
     manifest, data, pdf, layout = _load(path, settings)
+    try:
+        return _import(conn, settings, manifest, data, pdf, layout, now)
+    finally:
+        if pdf is not None:
+            pdf.unlink(missing_ok=True)  # moved to its place, unless the import failed or the file was there
+
+
+def _import(conn: sqlite3.Connection, settings: Settings, manifest: dict, data: dict, pdf: Path | None,
+            layout: bytes | None, now: int) -> dict:
     doc_in = dict(data["document"])
     tables = {name: _list(data["tables"], name) for name in DOC_TABLES}
     spec = _spec(data["profile"]) if data.get("profile") else None
@@ -306,7 +359,7 @@ def import_document(conn: sqlite3.Connection, settings: Settings, path: Path, no
                 target = file_path(settings, key)
                 if not target.exists():
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(pdf)
+                    os.replace(pdf, target)  # same file system (FILES_DIR): no copy
                     files_written.append(target)
             if layout is not None:
                 target = layout_path(settings, key)
