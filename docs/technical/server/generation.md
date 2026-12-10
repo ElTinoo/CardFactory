@@ -96,6 +96,11 @@ A figure validated once the cards of its page exist was not in their passage. Tw
   temperature 0, at most `MATCH_MAX_CARDS` (60) cards. `handle_match_result` sets `card_drafts.suggested_zone_id`;
   out-of-range numbers are ignored, a non-list is an `InvalidResult` (retried).
 
+Tried with `qwen3.8` (about 1 s once loaded): a holding pattern went to the 4 cards about its entries, legs, turns and
+sectors, not to holding speed nor fuel; a cockpit panel to the 3 cards about its switches, not to minimum fuel; a group
+photo to none; a Case I pattern (English description, French cards, a cloze among them) to the 4 cards about its
+positions and altitudes, not to the Air Boss nor the LSO's callsign.
+
 The review shows "Schéma proposé" with "Ajouter sous la réponse" (`PUT …/figure`) and "Ignorer" (`DELETE
 /api/drafts/{id}/figure-suggestion`); any decision on the card's figure drops the proposal. Validating the zone again
 with another text closes the pending question (status `done`, never deleted: its id could be given again to the new one) and

@@ -4,11 +4,17 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-10
+
+A figure described after the cards is proposed to them. **Upgrading from 0.5.3**: back up, set
+`CARDFACTORY_IMAGE_TAG=0.6.0` in `.env` and rebuild (`docs/deployment.md`, "Updates"). The database is migrated at the
+first start (schema v23); going back needs the backup. The worker of 0.5.3 keeps working.
+
 ### Added
 - **A figure described after the cards is proposed to them**: when you validate a figure on a page that already has
   cards, the model reads its description and those cards, and proposes it to the ones it illustrates. The review shows
   "Schéma proposé": add it under the answer, or ignore it. Generating the passage again stays possible
-  ("Texte modifié : mettre à jour"). Needs a database migration (schema v23); the worker does not change.
+  ("Texte modifié : mettre à jour").
 
 ## [0.5.3] — 2026-12-09
 
