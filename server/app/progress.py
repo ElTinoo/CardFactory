@@ -18,7 +18,8 @@ def _step(kind: str, context_json: str | None) -> str:
     """The kind of work a job does, as far as its duration goes: a page read, a facts or a cards stage…"""
     if kind != "generate":
         return kind
-    return f"generate:{(json.loads(context_json) if context_json else {}).get('stage', 'single')}"
+    ctx = json.loads(context_json) if context_json else {}
+    return "generate:figure_match" if "figure_match" in ctx else f"generate:{ctx.get('stage', 'single')}"
 
 
 def durations(conn: sqlite3.Connection) -> dict[str, float]:
@@ -85,9 +86,11 @@ def queue(conn: sqlite3.Connection, now: int) -> dict:
 
 
 def _what(job: sqlite3.Row, ctx: dict) -> tuple[str, int | None, int | None]:
-    """(kind of launch, document, trial): reading, figure, occlusion, cards, trial, other."""
+    """(kind of launch, document, trial): reading, figure, occlusion, match, cards, trial, other."""
     if "trial" in ctx:
         return "trial", None, ctx["trial"]["trial_id"]
+    if "figure_match" in ctx:
+        return "match", job["doc"], None
     if job["kind"] == "ocr":
         return ("occlusion" if job["occlusion_id"] else "figure" if job["zone_id"] else "reading"), job["doc"], None
     if job["kind"] == "generate" and job["doc"] is not None:

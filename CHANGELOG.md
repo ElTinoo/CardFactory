@@ -4,6 +4,12 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+### Added
+- **A figure described after the cards is proposed to them**: when you validate a figure on a page that already has
+  cards, the model reads its description and those cards, and proposes it to the ones it illustrates. The review shows
+  "Schéma proposé": add it under the answer, or ignore it. Generating the passage again stays possible
+  ("Texte modifié : mettre à jour"). Needs a database migration (schema v23); the worker does not change.
+
 ## [0.5.3] — 2026-12-09
 
 Importing a large document needs much less memory. **Upgrading from 0.5.2**: set `CARDFACTORY_IMAGE_TAG=0.5.3` in

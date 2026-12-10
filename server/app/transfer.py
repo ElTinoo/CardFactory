@@ -413,7 +413,7 @@ def _import(conn: sqlite3.Connection, settings: Settings, manifest: dict, data: 
                 if r.get("chunk_id") not in chunk_ids:
                     raise TransferError("fichier abîmé : une carte sans son morceau")
                 row = {**r, "id": next_id + i, "chunk_id": chunk_ids[r["chunk_id"]], "job_id": job_ids.get(r.get("job_id")),
-                       "zone_id": zones.get(r.get("zone_id"))}
+                       "zone_id": zones.get(r.get("zone_id")), "suggested_zone_id": zones.get(r.get("suggested_zone_id"))}
                 if anki != "kept":
                     row.update(ANKI_DRAFT)
                 _insert(conn, "card_drafts", row, known["card_drafts"])

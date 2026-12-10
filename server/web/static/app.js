@@ -82,7 +82,7 @@ function approx(s) {
   return m < 60 ? `environ ${m} min` : `environ ${Math.floor(m / 60)} h${m % 60 ? ` ${String(m % 60).padStart(2, "0")}` : ""}`;
 }
 
-const QUEUE_WHAT = { cards: "Cartes", reading: "Lecture", figure: "Description d'un schéma", occlusion: "Étiquettes d'une image", trial: "Essai", other: "Tâches" };
+const QUEUE_WHAT = { cards: "Cartes", reading: "Lecture", figure: "Description d'un schéma", match: "Schéma et cartes déjà faites", occlusion: "Étiquettes d'une image", trial: "Essai", other: "Tâches" };
 
 function batchLabel(b) {
   const what = QUEUE_WHAT[b.what] || QUEUE_WHAT.other;
@@ -723,6 +723,7 @@ function miniCard(d, selected, redraw) {
       d.anki_state === "synced" ? el("span", { class: "tag anki" }, "Dans Anki") : null,
       d.exported_at && d.anki_state === "none" ? el("span", { class: "tag anki" }, "Exportée") : null,
       d.anki_state === "added_local" ? el("span", { class: "tag" }, "Envoi en cours") : null,
+      d.suggested_zone_id ? el("span", { class: "tag" }, "schéma proposé") : null,
       d.passage_gone ? el("span", { class: "tag" }, "ancien texte") : null,
       d.excerpt_found === false ? el("span", { class: "tag warn-tag" }, "extrait non retrouvé") : null),
     maybeDuplicate(d) ? similarBox(d) : null);
@@ -739,8 +740,17 @@ function figureControls(d, figs, onchange) {
   const [from, to] = [d.pages[0] || 0, d.pages[1] || d.pages[0] || 0];
   const away = (f) => f.page < from || f.page > to;
   const sorted = [...figs].sort((x, y) => away(x) - away(y) || x.page - y.page);
-  const buttons = () => clear(wrap, el("div", { class: "row" },
-    figs.some((f) => f.id !== d.zone_id) ? el("button", { type: "button", class: "small", onclick: picker }, d.zone_id ? "Changer le schéma" : "Ajouter un schéma") : null,
+  const proposed = !d.zone_id && figs.find((f) => f.id === d.suggested_zone_id);
+  const buttons = () => clear(wrap, proposed ? el("div", { class: "figure-proposal" },
+    figureImage(d.document_id, proposed.id),
+    el("div", { class: "stack-tight" },
+      el("p", { class: "small" }, el("strong", {}, "Schéma proposé"), ` (p. ${proposed.page}), décrit après la carte : le modèle pense qu'il l'illustre.`),
+      el("div", { class: "row" },
+        el("button", { type: "button", class: "small primary", onclick: () => set(proposed.id) }, "Ajouter sous la réponse"),
+        el("button", { type: "button", class: "small quiet", onclick: async () => {
+          try { await del(`/drafts/${d.id}/figure-suggestion`); d.suggested_zone_id = null; onchange(d); } catch (e) { toast(e.message, "error"); }
+        } }, "Ignorer")))) : null, el("div", { class: "row" },
+    figs.some((f) => f.id !== d.zone_id) ? el("button", { type: "button", class: "small", onclick: picker }, d.zone_id ? "Changer le schéma" : proposed ? "Choisir un autre schéma" : "Ajouter un schéma") : null,
     d.zone_id ? el("button", { type: "button", class: "small quiet", onclick: () => set(null) }, "Retirer le schéma") : null));
   const picker = () => clear(wrap,
     el("p", { class: "small muted" }, "Le schéma s'affiche sous la réponse. Ceux des pages de la carte d'abord :"),
@@ -1337,10 +1347,10 @@ async function prepareSection(c) {
     area.value = edits.get(key) ?? read.text;
     const ok = el("button", { type: "button", class: "small primary", onclick: async () => {
       try {
-        await api("PUT", url, { text: area.value, validated: true });
+        const res = await api("PUT", url, { text: area.value, validated: true });
         edits.delete(key);
         await refreshReading();
-        toast(done);
+        toast(typeof done === "function" ? done(res) : done);
       } catch (e) { toast(e.message, "error"); }
     } }, read.validated ? "Enregistrer la correction" : "Valider ce texte");
     const undo = el("button", { type: "button", class: "small quiet", onclick: () => { edits.delete(key); drawPage(n); } }, "Annuler");
@@ -1393,7 +1403,8 @@ async function prepareSection(c) {
       z.error ? el("p", { class: "small warn" }, `La description a échoué : ${z.error}`) : null,
       z.text != null ? textEditor(`z${z.id}`, z, { url: `${url}/text`, remove: url, label: `Description du ${name.toLowerCase()}, page ${z.page}`,
         hint: "Vérifiez les valeurs et les liens entre les éléments : le modèle peut mal suivre une flèche. Ce texte s'ajoute à celui de la page.",
-        removeLabel: "Retirer ce schéma", removeAsk: "Retirer ce schéma et sa description ?", done: `${name} validé : sa description s'ajoute à la page ${z.page}.` }) : null);
+        removeLabel: "Retirer ce schéma", removeAsk: "Retirer ce schéma et sa description ?", done: (res) => `${name} validé : sa description s'ajoute à la page ${z.page}.`
+          + (res?.proposed_to ? ` Le modèle cherche, parmi ${plural(res.proposed_to, "carte déjà faite", "cartes déjà faites")} de cette page, celles qu'il illustre : il vous sera proposé dans la relecture.` : "") }) : null);
   }
 
   // Figures whose labels are hidden (Image Occlusion): the model proposes the masks, the user corrects and validates them.
@@ -1510,7 +1521,11 @@ async function prepareSection(c) {
       !locked && reading.to_validate > 1 ? el("button", { type: "button", class: "small", onclick: async () => {
         if (edits.size) return toast("Validez ou annulez d'abord vos corrections en cours.", "error");
         if (!confirm(`Valider ${reading.to_validate} textes sans les vérifier un par un ? Une erreur de lecture donnerait une carte fausse.`)) return;
-        try { await post(`/documents/${c.id}/reading/validate`); await refreshReading(); } catch (e) { toast(e.message, "error"); }
+        try {
+          const res = await post(`/documents/${c.id}/reading/validate`);
+          await refreshReading();
+          if (res.proposed_to) toast("Les schémas validés seront proposés aux cartes déjà faites qu'ils illustrent, dans la relecture.");
+        } catch (e) { toast(e.message, "error"); }
       } }, "Tout valider") : null,
       range,
       canRead && unread.length ? el("button", { type: "button", class: `small${range ? "" : " primary"}`, onclick: () => {

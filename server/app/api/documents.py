@@ -476,12 +476,12 @@ def cancel_reading(doc_id: int, conn: Conn) -> dict:
 
 
 @protected.post("/documents/{doc_id}/reading/validate", tags=["documents"])
-def validate_reading(doc_id: int, request: Request, conn: Conn, clock: Now) -> dict:
+def validate_reading(doc_id: int, request: Request, conn: Conn, settings: AppSettings, clock: Now) -> dict:
     """Validate every page read."""
     _readable(conn, doc_id)
-    n = reading.validate_all(conn, doc_id, clock())
+    n, zones = reading.validate_all(conn, doc_id, clock())
     request.app.state.extractor.wake()
-    return {"validated": n}
+    return {"validated": n, "proposed_to": sum(figures.suggest(conn, settings, z, clock()) for z in zones)}
 
 
 @protected.put("/documents/{doc_id}/pages/{page}/text", status_code=204, tags=["documents"])
@@ -533,14 +533,17 @@ def describe_zone(doc_id: int, zone_id: int, conn: Conn, settings: AppSettings, 
         raise HTTPException(409, str(exc)) from None
 
 
-@protected.put("/documents/{doc_id}/zones/{zone_id}/text", status_code=204, tags=["documents"])
-def save_zone_text(doc_id: int, zone_id: int, body: PageTextBody, request: Request, conn: Conn, clock: Now) -> None:
+@protected.put("/documents/{doc_id}/zones/{zone_id}/text", tags=["documents"])
+def save_zone_text(doc_id: int, zone_id: int, body: PageTextBody, request: Request, conn: Conn, settings: AppSettings,
+                   clock: Now) -> dict:
+    """proposed_to: the cards of its page the model is asked about (a figure validated once they exist)."""
     _readable(conn, doc_id)
     try:
-        reading.save_text(conn, doc_id, body.text, body.validated, clock(), zone=zone_id)
+        changed = reading.save_text(conn, doc_id, body.text, body.validated, clock(), zone=zone_id)
     except LookupError:
         raise HTTPException(404, "cette zone n'a pas été décrite") from None
     request.app.state.extractor.wake()
+    return {"proposed_to": figures.suggest(conn, settings, zone_id, clock()) if changed and body.validated else 0}
 
 
 @protected.delete("/documents/{doc_id}/zones/{zone_id}", status_code=204, tags=["documents"])

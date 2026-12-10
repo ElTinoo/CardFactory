@@ -76,6 +76,15 @@ def set_figure(draft_id: int, body: FigureBody, conn: Conn) -> dict:
     return review.to_dict(review.get(conn, draft_id))
 
 
+@protected.delete("/drafts/{draft_id}/figure-suggestion", status_code=204, tags=["review"])
+def dismiss_figure_suggestion(draft_id: int, conn: Conn) -> None:
+    """The figure the model proposed for this card (described after it) is not wanted."""
+    try:
+        figures.dismiss_suggestion(conn, draft_id)
+    except figures.FigureError as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+
+
 @protected.get("/documents/{doc_id}/figures", tags=["review"])
 def document_figures(doc_id: int, conn: Conn) -> list[dict]:
     """[{id, page, text}]: the described figures its cards can show."""

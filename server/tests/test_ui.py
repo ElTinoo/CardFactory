@@ -1264,6 +1264,56 @@ def test_a_figure_under_the_answer(page, live, tmp_path):
     assert page.errors == []
 
 
+def test_a_figure_described_after_the_cards(page, live, tmp_path):
+    """A figure validated once the cards exist: the model proposes it; the user adds it to one card, ignores it on another."""
+    login(page)
+    p = PageSpec()
+    p.heading("1. Holding", 16).paragraph(4, tag="HOLD")
+    (tmp_path / "doc.pdf").write_bytes(to_bytes(build([p])))
+    page.set_input_files("#file-input", str(tmp_path / "doc.pdf"))
+    page.wait_for_url(re.compile(r"#/doc/\d+$"))
+    page.wait_for_selector(".prep-page", timeout=30000)
+
+    def fetch(method, path, body=None):
+        return page.evaluate("""async ([method, path, body]) => {
+            const r = await fetch('/api' + path, {method, headers: {'Content-Type': 'application/json'},
+                                                  body: body === null ? undefined : JSON.stringify(body)});
+            return r.status === 204 ? null : await r.json(); }""", [method, path, body])
+
+    profile = fetch("GET", "/profiles")[0]["id"]
+    assert "error" not in str(fetch("POST", "/documents/1/generate", {"profile_id": profile}))
+    worker_answers(live, raw({"cards": [
+        {"note_type": "Basic", "Front": "Which way do you turn in the hold?", "Back": "Left", "importance": 4, "source_excerpt": "x"},
+        {"note_type": "Basic", "Front": "How long is the inbound leg?", "Back": "1 minute", "importance": 4, "source_excerpt": "x"}]}))
+    zone = fetch("POST", "/documents/1/zones", {"page": 1, "x0": 50, "y0": 300, "x1": 250, "y1": 400})["id"]
+    worker_answers(live, raw(json.dumps({"description": "Holding pattern: a left-hand racetrack."})))
+    got = fetch("PUT", f"/documents/1/zones/{zone}/text", {"text": "Holding pattern: a left-hand racetrack.", "validated": True})
+    assert got == {"proposed_to": 2}
+    worker_answers(live, raw(json.dumps({"cards": [1, 2]})))
+
+    page.goto(f"{live}/#/doc/1/cards")
+    expect(page.locator(".mini .tag:has-text('schéma proposé')")).to_have_count(2)
+    page.goto(f"{live}/#/review/1")
+    proposal = page.locator(".review-card .figure-proposal")
+    expect(proposal).to_be_visible()
+    assert proposal.locator("img.card-figure").evaluate("img => img.complete && img.naturalWidth") > 0
+    if shots := os.environ.get("UI_SHOTS"):
+        page.screenshot(path=f"{shots}/figure-proposed.png", full_page=True)
+    page.click("button:has-text('Ajouter sous la réponse')")
+    expect(proposal).to_have_count(0)
+    expect(page.locator(".review-card img.card-figure")).to_be_visible()
+    page.keyboard.press("g")
+    expect(proposal).to_be_visible()  # the second card
+    page.click("button:has-text('Ignorer')")
+    expect(proposal).to_have_count(0)
+    expect(page.locator(".review-card img.card-figure")).to_have_count(0)
+    page.goto(f"{live}/#/doc/1/cards")
+    page.click(".chip:has-text('Toutes')")
+    expect(page.locator(".mini .mini-figure img")).to_have_count(1)
+    expect(page.locator(".mini .tag:has-text('schéma proposé')")).to_have_count(0)
+    assert page.errors == []
+
+
 def test_lessons_from_the_review(page, live, tmp_path):
     """An edit and a rejection become lessons of the profile, by the user's choice only."""
     login(page)

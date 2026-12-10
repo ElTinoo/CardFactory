@@ -228,6 +228,7 @@ def handle_result(conn: sqlite3.Connection, job: sqlite3.Row, raw: Any, now: int
         old = conn.execute("SELECT validated FROM page_zones WHERE id = ?", (job["zone_id"],)).fetchone()
         conn.execute("UPDATE page_zones SET text = ?, validated = 0, edited = 0, model = ?, prompt_version = ?,"
                      " updated_at = ? WHERE id = ?", (text, job["model"], version or "?", now, job["zone_id"]))
+        conn.execute("UPDATE card_drafts SET suggested_zone_id = NULL WHERE suggested_zone_id = ?", (job["zone_id"],))
         if old is not None and old["validated"]:
             _rechunk(conn, job["document_id"])
         return
@@ -281,7 +282,8 @@ def _target(doc_id: int, page: int | None, zone: int | None) -> tuple[str, tuple
 
 
 def save_text(conn: sqlite3.Connection, doc_id: int, text: str, validated: bool, now: int, *,
-              page: int | None = None, zone: int | None = None) -> None:
+              page: int | None = None, zone: int | None = None) -> bool:
+    """True when what the document uses changed (validated or not, or a validated text)."""
     text = text.replace("\r\n", "\n").strip()
     where, key = _target(doc_id, page, zone)
     table, cond = where.split(" ", 1)
@@ -291,17 +293,24 @@ def save_text(conn: sqlite3.Connection, doc_id: int, text: str, validated: bool,
             raise LookupError(key)
         conn.execute(f"UPDATE {table} SET text = ?, validated = ?, edited = ?, updated_at = ? {cond}",
                      (text, int(validated), int(old["edited"] or text != old["text"]), now, *key))
-        if validated != bool(old["validated"]) or (validated and text != old["text"]):
+        changed = validated != bool(old["validated"]) or (validated and text != old["text"])
+        if changed:
             _rechunk(conn, doc_id)
+        if zone is not None and not validated:  # its proposals to cards no longer stand
+            conn.execute("UPDATE card_drafts SET suggested_zone_id = NULL WHERE suggested_zone_id = ?", (zone,))
+    return changed
 
 
-def validate_all(conn: sqlite3.Connection, doc_id: int, now: int) -> int:
+def validate_all(conn: sqlite3.Connection, doc_id: int, now: int) -> tuple[int, list[int]]:
+    """(texts validated, the zones among them)."""
     with queue.immediate(conn):
+        zones = [r[0] for r in conn.execute("SELECT id FROM page_zones WHERE document_id = ? AND validated = 0"
+                                            " AND text IS NOT NULL ORDER BY id", (doc_id,))]
         n = sum(conn.execute(f"UPDATE {table} SET validated = 1, updated_at = ? WHERE document_id = ? AND validated = 0"
                              " AND text IS NOT NULL", (now, doc_id)).rowcount for table in ("page_texts", "page_zones"))
         if n:
             _rechunk(conn, doc_id)
-    return n
+    return n, zones
 
 
 def delete_text(conn: sqlite3.Connection, doc_id: int, *, page: int | None = None, zone: int | None = None) -> None:

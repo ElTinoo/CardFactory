@@ -1,8 +1,8 @@
 ---
 title: Generation
 tags: [server, generation, llm]
-sources: [server/app/pipeline/generation.py, server/app/api/generation.py, server/app/figures.py, prompts/figure]
-updated: 2026-12-06
+sources: [server/app/pipeline/generation.py, server/app/api/generation.py, server/app/figures.py, prompts/figure, prompts/figure-match, server/app/db/migrations/0023_figure_suggestions.sql]
+updated: 2026-12-10
 ---
 
 # Generation
@@ -83,6 +83,24 @@ the 3 others, and the photo to none. A deleted zone leaves its cards, without fi
 
 The user decides in the review: `set_figure(conn, draft, zone_id)` (`PUT /api/drafts/{id}/figure`) adds, changes or
 removes it, before the card is in Anki, like its text; `for_document` lists the choices.
+
+### A figure described after the cards
+A figure validated once the cards of its page exist was not in their passage. Two ways, both offered:
+- **generate again**: the new text changes the chunk, and "Texte modifié : mettre à jour" ([Changes](changes.md))
+  generates it with the figure; the cards not reviewed are replaced, the reviewed ones stay without it;
+- **propose it** (`figures.suggest`), automatic: when a zone becomes validated or its validated text changes (`PUT
+  …/zones/{zone}/text`, "Tout valider"), a `generate` job (context `figure_match`: zone, document, the drafts asked
+  about; `jobs.document_id` set, `chunk_id` NULL) gives the text model the description and the cards of its page
+  (`candidates`: not rejected, not in Anki, without a figure, and from a passage that did not have this description:
+  otherwise the generation already chose). Answer `{"cards": [n…]}`, latest `prompts/figure-match/`, no thinking,
+  temperature 0, at most `MATCH_MAX_CARDS` (60) cards. `handle_match_result` sets `card_drafts.suggested_zone_id`;
+  out-of-range numbers are ignored, a non-list is an `InvalidResult` (retried).
+
+The review shows "Schéma proposé" with "Ajouter sous la réponse" (`PUT …/figure`) and "Ignorer" (`DELETE
+/api/drafts/{id}/figure-suggestion`); any decision on the card's figure drops the proposal. Validating the zone again
+with another text closes the pending question (status `done`, never deleted: its id could be given again to the new one) and
+drops its proposals; a zone no longer validated, described again or deleted drops them too. Proposals are not exported
+with the cards to Anki; a `.cardfactory` file keeps them.
 
 ## Processing a result — `handle_generate_result` (hook of `generate` jobs)
 1. `parse_content(raw)`: Ollama response → JSON object. No `message.content`, `done_reason == "length"`

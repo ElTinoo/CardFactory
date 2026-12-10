@@ -126,6 +126,111 @@ def test_the_user_adds_changes_and_removes_the_figure(app_client, db):
     assert app_client.put("/api/drafts/9999/figure", json={"zone_id": None}).status_code == 404
 
 
+# --- a figure described after the cards ------------------------------------------------------------
+
+
+def is_match(job):
+    return job["request"]["body"]["messages"][0]["content"].startswith("You link a figure")
+
+
+def cards_then_figure(client, db):
+    """A document generated without figures (3 cards on page 1, 1 on page 2), then a figure drawn on page 1 and described."""
+    doc, _ = with_figures(client, 0)
+    generate(client, doc)
+    for job in jobs(client):
+        user = job["request"]["body"]["messages"][-1]["content"]
+        fronts = ["Holding entry?", "Holding speed?", "Fuel?"] if "TEXTE" in user else ["Page two?"]
+        answer(client, job, {"cards": [{"note_type": "Basic", **card(f)} for f in fronts]})
+    zone = client.post(f"/api/documents/{doc}/zones", json={"page": 1, "x0": 50, "y0": 300, "x1": 250, "y1": 350}).json()["id"]
+    described(client, lease(client)[0], "A holding pattern: the racetrack and its entries.")
+    return doc, zone
+
+
+def ids(client, doc):
+    return {d["fields"]["Front"]: d["id"] for d in drafts(client, doc)}
+
+
+def test_a_figure_described_after_the_cards_is_proposed_to_them(app_client, db):
+    doc, zone = cards_then_figure(app_client, db)
+    by_front = ids(app_client, doc)
+    app_client.patch(f"/api/drafts/{by_front['Fuel?']}", json={"action": "reject"})  # rejected: not asked about
+    r = app_client.put(f"/api/documents/{doc}/zones/{zone}/text",
+                       json={"text": "A holding pattern: the racetrack and its entries.", "validated": True})
+    assert r.status_code == 200 and r.json() == {"proposed_to": 2}
+    match = [j for j in jobs(app_client) if is_match(j)]
+    assert len(match) == 1
+    user = match[0]["request"]["body"]["messages"][-1]["content"]
+    assert "<figure>\nA holding pattern" in user and "1. Holding entry?" in user and "2. Holding speed?" in user
+    assert "Fuel?" not in user and "Page two?" not in user  # rejected; another page
+    assert match[0]["request"]["body"]["options"]["temperature"] == 0
+    answer(app_client, match[0], {"cards": [1, 9]})  # a number out of range is ignored
+    got = {d["fields"]["Front"]: d["suggested_zone_id"] for d in drafts(app_client, doc)}
+    assert got == {"Holding entry?": zone, "Holding speed?": None, "Fuel?": None, "Page two?": None}
+    assert db.execute("SELECT error FROM jobs WHERE id = ?", (match[0]["id"],)).fetchone()[0] == "schéma proposé à 1 carte(s) sur 2"
+    queue = app_client.get("/api/overview").json()
+    assert "match" not in json.dumps(queue.get("queue", {}))  # done: no longer in the queue
+
+    # Ignore it; or add it: either way the proposal is gone
+    entry = by_front["Holding entry?"]
+    assert app_client.delete(f"/api/drafts/{entry}/figure-suggestion").status_code == 204
+    assert app_client.get(f"/api/drafts/{entry}").json()["suggested_zone_id"] is None
+    db.execute("UPDATE card_drafts SET suggested_zone_id = ? WHERE id = ?", (zone, entry))
+    got = app_client.put(f"/api/drafts/{entry}/figure", json={"zone_id": zone}).json()
+    assert got["zone_id"] == zone and got["suggested_zone_id"] is None
+    assert db.execute("SELECT suggested_zone_id FROM card_drafts WHERE id = ?", (entry,)).fetchone()[0] is None
+    assert app_client.delete("/api/drafts/9999/figure-suggestion").status_code == 404
+
+
+def test_a_proposal_follows_its_figure(app_client, db):
+    doc, zone = cards_then_figure(app_client, db)
+    url = f"/api/documents/{doc}/zones/{zone}/text"
+    assert app_client.put(url, json={"text": "A holding pattern.", "validated": True}).json()["proposed_to"] == 3
+    first = next(j for j in jobs(app_client) if is_match(j))
+    # corrected before the answer: the former question is dropped, a new one asked; the late answer is ignored
+    assert app_client.put(url, json={"text": "A holding pattern, right turns.", "validated": True}).json()["proposed_to"] == 3
+    late = app_client.post(f"/api/worker/jobs/{first['id']}/result", json=raw(json.dumps({"cards": [1]})), headers=AUTH)
+    assert late.json()["status"] == "done"  # closed: the answer is ignored
+    assert all(d["suggested_zone_id"] is None for d in drafts(app_client, doc))
+    second = next(j for j in jobs(app_client) if is_match(j))
+    assert "right turns" in second["request"]["body"]["messages"][-1]["content"]
+    answer(app_client, second, {"cards": [1, 2]})
+    assert sum(d["suggested_zone_id"] == zone for d in drafts(app_client, doc)) == 2
+    # saved again without change: nothing asked
+    assert app_client.put(url, json={"text": "A holding pattern, right turns.", "validated": True}).json()["proposed_to"] == 0
+    # no longer validated: the proposals go
+    assert app_client.put(url, json={"text": "A holding pattern, right turns.", "validated": False}).json()["proposed_to"] == 0
+    assert all(d["suggested_zone_id"] is None for d in drafts(app_client, doc))
+
+
+def test_cards_that_saw_the_figure_or_are_in_anki_are_not_asked(app_client, db):
+    doc, zone = cards_then_figure(app_client, db)
+    db.execute("UPDATE card_drafts SET anki_state = 'synced' WHERE id = ?", (ids(app_client, doc)["Holding entry?"],))
+    r = app_client.post(f"/api/documents/{doc}/reading/validate")  # "Tout valider" proposes too
+    assert r.json() == {"validated": 1, "proposed_to": 2}
+    match = next(j for j in jobs(app_client) if is_match(j))
+    answer(app_client, match, {"cards": []})  # none: a normal answer
+    assert all(d["suggested_zone_id"] is None for d in drafts(app_client, doc))
+    # generated again from the new passage, which has the figure: the model already chose, nothing more to ask
+    extract_all(app_client)
+    changes = app_client.get(f"/api/documents/{doc}/generation").json()["changes"]
+    assert app_client.post(f"/api/documents/{doc}/generate-changes", json={"replace": changes["replaced"]}).status_code == 200
+    for job in jobs(app_client):
+        answer(app_client, job, {"cards": [{"note_type": "Basic", **card("New?")}]})
+    db.execute("UPDATE card_drafts SET anki_state = 'synced'")
+    db.execute("UPDATE card_drafts SET anki_state = 'none' WHERE json_extract(fields_json, '$.Front') = 'New?'")
+    url = f"/api/documents/{doc}/zones/{zone}/text"
+    app_client.put(url, json={"text": "A holding pattern: the racetrack and its entries.", "validated": False})
+    assert app_client.put(url, json={"text": "A holding pattern: the racetrack and its entries.", "validated": True}).json() == {"proposed_to": 0}
+
+
+def test_an_unusable_answer_is_retried(app_client, db):
+    doc, zone = cards_then_figure(app_client, db)
+    app_client.put(f"/api/documents/{doc}/zones/{zone}/text", json={"text": "A holding pattern.", "validated": True})
+    match = next(j for j in jobs(app_client) if is_match(j))
+    r = app_client.post(f"/api/worker/jobs/{match['id']}/result", json=raw(json.dumps({"cards": ["one"]})), headers=AUTH)
+    assert r.json()["status"] == "pending"
+
+
 # --- in Anki -------------------------------------------------------------------------------------
 
 from app import anki_export, documents  # noqa: E402

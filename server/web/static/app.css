@@ -404,6 +404,9 @@ body.prep-parts .prep-overlay { cursor: row-resize; }
 .app-version { margin-top: 2rem; text-align: center; }
 .card-figure { display: block; max-width: 100%; max-height: 360px; margin-top: 10px; border-radius: 8px; border: 1px solid var(--line); background: #fff; }
 .figure-controls { margin-top: 8px; display: grid; gap: 8px; }
+.figure-proposal { display: grid; grid-template-columns: minmax(80px, 160px) 1fr; gap: 10px; align-items: start; padding: 8px; border: 1px dashed var(--line-strong); border-radius: 10px; background: var(--surface-2); }
+.figure-proposal .card-figure { margin: 0; max-height: 140px; }
+@media (max-width: 520px) { .figure-proposal { grid-template-columns: 1fr; } }
 .figure-picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
 .figure-choice { display: grid; gap: 4px; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); text-align: left; cursor: pointer; }
 .figure-choice.current { border-color: var(--ink); box-shadow: 0 0 0 2px var(--ink); }

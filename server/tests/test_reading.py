@@ -126,7 +126,7 @@ def test_read_correct_validate_generate(app_client, db):
     assert (detail["title"], detail["ocr_pages"], detail["texts_to_validate"]) == ("Tortilla", 1, 1)
     assert app_client.get(f"/api/documents/{doc}/reading").json()["pages"]["1"]["edited"] is True
 
-    assert app_client.post(f"/api/documents/{doc}/reading/validate").json() == {"validated": 1}
+    assert app_client.post(f"/api/documents/{doc}/reading/validate").json() == {"validated": 1, "proposed_to": 0}
     extract_all(app_client)
     assert "Page deux." in chunks_text(app_client, doc)
     # the texts survive another chunking
@@ -271,7 +271,7 @@ def test_describe_a_figure(app_client, db):
     assert app_client.get("/api/documents").json()[0]["texts_to_validate"] == 1
 
     fixed = {"text": "La zone fait 10 NM.\n\n- hauteur : 2500 FT", "validated": True}
-    assert app_client.put(f"{url}/zones/{zone}/text", json=fixed).status_code == 204
+    assert app_client.put(f"{url}/zones/{zone}/text", json=fixed).json() == {"proposed_to": 0}  # no card yet
     extract_all(app_client)
     got = chunks_text(app_client, doc)
     assert "[Figure] La zone fait 10 NM.\n\n- hauteur : 2500 FT" in got  # added, nothing replaced
@@ -279,7 +279,7 @@ def test_describe_a_figure(app_client, db):
     # next to a page read by the model, too
     app_client.post(f"{url}/reading", json={"pages": [1]})
     answer(app_client, lease(app_client)[0])
-    assert app_client.post(f"{url}/reading/validate").json() == {"validated": 1}
+    assert app_client.post(f"{url}/reading/validate").json() == {"validated": 1, "proposed_to": 0}
     extract_all(app_client)
     got = chunks_text(app_client, doc)
     assert "Tortilla" in got and "[Figure] La zone" in got and "TEXTE" not in got

@@ -2,7 +2,7 @@
 title: HTTP API
 tags: [server, api]
 sources: [server/app/main.py, server/app/api/, server/app/worker_api/routes.py]
-updated: 2026-12-06
+updated: 2026-12-10
 ---
 
 # HTTP API
@@ -51,12 +51,13 @@ Error bodies are `{"detail": "…"}`; many messages are in French because the UI
 | GET | `/api/documents/{id}/reading` | `{pages: {"3": {job: waiting/running/failed/null, error, text, validated, edited, prompt_version}}, zones: [{id, page, x0, y0, x1, y1, + same fields}], occlusions: [{id, page, x0, y0, x1, y1, title, masks, hide_all, validated, anki_state, media_synced, exported_at, job, error}], active, to_validate, status}` ([Reading pages](reading.md)) |
 | POST | `/api/documents/{id}/reading` | `{pages?: [n]}` (none: every page without text) → `{jobs}`; 409 once the generation started |
 | DELETE | `/api/documents/{id}/reading` | drops the readings not finished |
-| POST | `/api/documents/{id}/reading/validate` | validates every page read |
+| POST | `/api/documents/{id}/reading/validate` | validates every page read and figure described → `{validated, proposed_to}` (`proposed_to`: cards the model is asked about, [Generation](generation.md#a-figure-described-after-the-cards)) |
 | PUT, DELETE | `/api/documents/{id}/pages/{n}/text` | `{text, validated}`: correct, validate; or remove the text; re-chunks when a validated text changes |
 | POST | `/api/documents/{id}/zones` | `{page, x0, y0, x1, y1}` (points) → `{id}`: a figure to describe |
 | POST | `/api/documents/{id}/zones/{zone}/reading` | describe again → `{jobs}` |
-| PUT | `/api/documents/{id}/zones/{zone}/text` | `{text, validated}` |
-| PUT | `/api/drafts/{id}/figure` | `{zone_id}` (null: none) → the draft; a validated figure of the same document (422), not once in Anki (409); its review state does not change, `exported_at` is cleared |
+| PUT | `/api/documents/{id}/zones/{zone}/text` | `{text, validated}` → `{proposed_to}`: when it becomes validated or its validated text changes, the cards of its page the model is asked about |
+| DELETE | `/api/drafts/{id}/figure-suggestion` | 204: the figure the model proposed is not wanted |
+| PUT | `/api/drafts/{id}/figure` | `{zone_id}` (null: none) → the draft, its proposal dropped; a validated figure of the same document (422), not once in Anki (409); its review state does not change, `exported_at` is cleared |
 | GET | `/api/documents/{id}/figures` | `[{id, page, text}]`: the described figures its cards can show |
 | GET | `/api/documents/{id}/zones/{zone}/image` | the figure as cards show it (JPEG, longest side 1600 px); 404 unknown, 410 PDF purged |
 | DELETE | `/api/documents/{id}/zones/{zone}` | removes the figure and its description |

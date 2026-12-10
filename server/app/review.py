@@ -54,6 +54,7 @@ def to_dict(row: sqlite3.Row, *, with_chunk: bool = False) -> dict[str, Any]:
         "source_excerpt": row["source_excerpt"],
         "excerpt_found": None if row["excerpt_found"] is None else bool(row["excerpt_found"]),
         "zone_id": row["zone_id"],  # the figure under its answer
+        "suggested_zone_id": row["suggested_zone_id"] if row["zone_id"] is None else None,  # proposed by the model
         # the lesson made of it, shown to the model by its profile (app/lessons.py)
         "lesson": None if row["lesson_id"] is None else {"id": row["lesson_id"], "reason": row["lesson_reason"]},
         "status": row["status"],
