@@ -1439,3 +1439,95 @@ def test_export_and_import(page, live, tmp_path):
     expect(page.locator(".toast").last).to_contain_text("importé")
     expect(page.locator(".doc-grid > *")).to_have_count(count + 1)
     assert page.errors == []
+
+
+def three_documents(page, tmp_path):
+    paths = []
+    for name in ("Alpha", "Bravo", "Charlie"):
+        path = tmp_path / f"{name}.pdf"
+        path.write_bytes(to_bytes(build([PageSpec().heading(name, 16).paragraph(2, tag=name.upper())])))
+        paths.append(str(path))
+    page.set_input_files("#file-input", paths)
+    titles = page.locator(".doc-card .title")
+    expect(titles).to_have_count(3, timeout=20000)
+    return titles
+
+
+def server_order(page):
+    return page.evaluate("async () => (await (await fetch('/api/documents')).json()).map((d) => d.title)")
+
+
+def test_move_a_document_with_the_mouse(page, live, tmp_path):
+    login(page)
+    titles = three_documents(page, tmp_path)
+    expect(titles).to_have_text(["Charlie", "Bravo", "Alpha"], timeout=20000)
+    cards = page.locator(".doc-card")
+    first, last = cards.nth(0).bounding_box(), cards.nth(2).bounding_box()
+    # the last card onto the right half of the first: it lands just after it, following the pointer meanwhile
+    page.mouse.move(last["x"] + 40, last["y"] + 40)
+    page.mouse.down()
+    page.mouse.move(last["x"] + 30, last["y"] + 30, steps=3)
+    page.mouse.move(first["x"] + first["width"] * .75, first["y"] + 40, steps=12)
+    moving = page.locator(".doc-card.dragging")
+    expect(moving).to_have_count(1)
+    expect(page.locator(".doc-placeholder")).to_have_count(1)
+    box = moving.bounding_box()
+    assert abs(box["x"] + 40 - (first["x"] + first["width"] * .75)) < 12  # it follows the pointer
+    if shots := os.environ.get("UI_SHOTS"):
+        page.screenshot(path=f"{shots}/move-document.png")
+    page.mouse.up()
+    expect(titles).to_have_text(["Charlie", "Alpha", "Bravo"])
+    expect(page.locator(".doc-placeholder")).to_have_count(0)
+    page.wait_for_function("async () => (await (await fetch('/api/documents')).json())[1].title === 'Alpha'")
+    assert page.url.endswith("#/")  # the click that ends the move opened nothing
+    page.reload()
+    expect(titles).to_have_text(["Charlie", "Alpha", "Bravo"])
+
+    # Escape: back to its place, nothing saved
+    b = cards.nth(0).bounding_box()
+    page.mouse.move(b["x"] + 40, b["y"] + 40)
+    page.mouse.down()
+    page.mouse.move(cards.nth(2).bounding_box()["x"] + 200, cards.nth(2).bounding_box()["y"] + 40, steps=10)
+    page.keyboard.press("Escape")
+    page.mouse.up()
+    expect(titles).to_have_text(["Charlie", "Alpha", "Bravo"])
+    assert server_order(page) == ["Charlie", "Alpha", "Bravo"]
+
+    # the keyboard: Alt + arrows on a focused card
+    titles.nth(2).focus()
+    page.keyboard.press("Alt+ArrowLeft")
+    expect(titles).to_have_text(["Charlie", "Bravo", "Alpha"])
+    page.wait_for_function("async () => (await (await fetch('/api/documents')).json())[1].title === 'Bravo'")
+
+    # a click is still a click
+    titles.nth(0).click()
+    page.wait_for_url(re.compile(r"#/doc/\d+"))
+    assert page.errors == []
+
+
+def test_move_a_document_on_a_touch_screen(ui_browser, live, tmp_path):
+    context = ui_browser.new_context(base_url=live, viewport={"width": 390, "height": 844}, has_touch=True)
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    login(page)
+    titles = three_documents(page, tmp_path)
+    expect(titles).to_have_text(["Charlie", "Bravo", "Alpha"], timeout=20000)
+    cdp = context.new_cdp_session(page)
+    touch = lambda kind, x, y: cdp.send("Input.dispatchTouchEvent", {  # noqa: E731
+        "type": kind, "touchPoints": [] if kind == "touchEnd" else [{"x": x, "y": y}]})
+    cards = page.locator(".doc-card")
+    cards.nth(0).scroll_into_view_if_needed()
+    a, c = cards.nth(0).bounding_box(), cards.nth(2).bounding_box()
+    # one column on a phone: the first card, held, then dragged below the last one
+    touch("touchStart", a["x"] + 60, a["y"] + 30)
+    page.wait_for_timeout(600)  # the long press
+    expect(page.locator(".doc-card.dragging")).to_have_count(1)
+    for i in range(1, 13):
+        touch("touchMove", a["x"] + 60, a["y"] + 30 + (c["y"] + c["height"] * .8 - a["y"] - 30) * i / 12)
+        page.wait_for_timeout(20)
+    touch("touchEnd", 0, 0)
+    expect(titles).to_have_text(["Bravo", "Alpha", "Charlie"])
+    page.wait_for_function("async () => (await (await fetch('/api/documents')).json())[2].title === 'Charlie'")
+    assert errors == []
+    context.close()

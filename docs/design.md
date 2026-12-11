@@ -69,7 +69,7 @@ Consequences:
 
 ```
 documents      id, filename, sha256 UNIQUE, pages, status, profile_id, deck,
-               created_at, purge_after, purged_at, title, title_custom, size_bytes, error, chunk_target_tokens
+               created_at, purge_after, purged_at, title, title_custom, size_bytes, error, chunk_target_tokens, position
 document_pages document_id, page_no, char_count, image_count, needs_ocr,
                excluded (toc | blank)
 page_texts     document_id, page_no, text, validated, edited, model, prompt_version, updated_at

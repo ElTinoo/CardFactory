@@ -20,10 +20,19 @@ NEW_RULES = '{"pages": {}, "zones": [], "strict_parts": true}'
 
 def create(conn: sqlite3.Connection, *, filename: str, sha256: str, size_bytes: int, now: int) -> int:
     cur = conn.execute(
-        "INSERT INTO documents (filename, sha256, size_bytes, status, created_at, prep_rules_json) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO documents (filename, sha256, size_bytes, status, created_at, prep_rules_json, position)"
+        " VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MIN(position), 0) - 1 FROM documents))",  # first on the home page
         (filename, sha256, size_bytes, UPLOADED, now, NEW_RULES),
     )
     return cur.lastrowid
+
+
+def reorder(conn: sqlite3.Connection, ids: list[int]) -> None:
+    """The home page's order: `ids` first, in this order; the documents not in the list (uploaded meanwhile) keep their
+    place before them."""
+    with immediate(conn):
+        for i, doc_id in enumerate(ids):
+            conn.execute("UPDATE documents SET position = ? WHERE id = ?", (i, doc_id))
 
 
 def get(conn: sqlite3.Connection, doc_id: int) -> sqlite3.Row | None:
@@ -69,7 +78,7 @@ def list_all(conn: sqlite3.Connection) -> list[sqlite3.Row]:
         "  HAVING SUM(k.anki_state = 'synced') > 0"
         "  AND SUM(k.status = 'to_review' OR (k.status IN ('accepted', 'edited') AND k.anki_state != 'synced')) = 0))"
         " AS parts_in_anki"
-        " FROM documents d ORDER BY d.id DESC"
+        " FROM documents d ORDER BY d.position, d.id DESC"
     ).fetchall()
 
 

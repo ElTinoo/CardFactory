@@ -260,6 +260,21 @@ async def upload_images(
     return DocumentOut(**_doc_out(documents.get(conn, doc_id)))
 
 
+class OrderBody(BaseModel):
+    ids: list[int] = Field(max_length=10000)
+
+
+@protected.put("/documents/order", status_code=204, tags=["documents"])
+def order_documents(body: OrderBody, conn: Conn) -> None:
+    """The order of the home page (drag and drop): these documents first, in this order."""
+    if len(set(body.ids)) != len(body.ids):
+        raise HTTPException(422, "document en double")
+    known = {r[0] for r in conn.execute("SELECT id FROM documents")}
+    if not set(body.ids) <= known:
+        raise HTTPException(409, "un document n'existe plus : rechargez la page")
+    documents.reorder(conn, body.ids)
+
+
 @protected.get("/documents", tags=["documents"])
 def list_documents(conn: Conn) -> list[DocumentOut]:
     return [

@@ -257,7 +257,9 @@ function fiche(band, ...children) {
 // --- documents ----------------------------------------------------------------------------------
 
 async function documentsView() {
+  if (docDrag) return poll(documentsView);  // a card is being moved: the page is rebuilt after
   const [docs] = await Promise.all([get("/documents"), refreshStatus()]);
+  if (docDrag) return poll(documentsView);
   const running = docs.filter((d) => d.status === "generating");
   const progress = Object.fromEntries(await Promise.all(running.map(async (d) => [d.id, await get(`/documents/${d.id}/generation`)])));
   const input = fileInput();
@@ -266,13 +268,14 @@ async function documentsView() {
       el("p", { class: "muted" }, "Déposez un PDF ou des photos de pages : le texte est découpé, transformé en cartes, puis vous relisez avant l'envoi dans Anki. Un document exporté de CardFactory (.cardfactory) se dépose de la même façon.")),
     el("button", { type: "button", class: "primary", onclick: () => input.click() }, "+ Déposer un document"), input);
   const grid = docs.length
-    ? el("div", { class: "doc-grid" }, docs.map((d) => docCard(d, progress[d.id])))
+    ? el("div", { class: "doc-grid", id: "doc-grid" }, docs.map((d) => docCard(d, progress[d.id])))
     : el("div", { class: "empty" }, el("p", {}, "Aucun document pour l'instant."),
         el("p", { class: "small" }, "Déposez un PDF ou des photos avec le bouton ci-dessus, ou faites-les glisser sur la page. Plusieurs photos déposées ensemble forment un seul document, dans l'ordre de leurs noms."));
   const o = overviewCache;
   const version = o?.version ? el("p", { class: "small muted app-version" },
     `CardFactory ${o.version}${o.revision ? ` · révision ${o.revision}` : ""}`) : null;
   clear(main, head, uploadStatus, grid, version);
+  if (docs.length > 1) sortable(grid);
   if (docs.some((d) => ["uploaded", "extracting", "generating"].includes(d.status))) poll(documentsView);
 }
 
@@ -327,13 +330,150 @@ function docCard(d, gen) {
     default:
       big = ["…", "extraction en cours"];
   }
-  return el("div", { class: "doc-card" }, fiche(stage.band,
+  return el("div", { class: "doc-card", "data-id": d.id, "aria-roledescription": "document déplaçable" }, fiche(stage.band,
     el("span", { class: "eyebrow" }, stage.label),
     el("a", { class: "title", href: `#/doc/${d.id}` }, d.title || d.filename),
     meta ? el("span", { class: "small muted" }, meta) : null,
     el("div", { class: "grow" }),
     el("div", { class: "big" }, el("strong", {}, String(big[0])), el("span", { class: "small muted" }, big[1])),
     bar, action));
+}
+
+// The order of the documents, chosen by the user: a card is moved with the pointer (it follows it, a placeholder shows
+// where it will land, the other cards slide), by a long press on a touch screen, or with Alt + arrows on the keyboard.
+let docDrag = null;  // the move going on: the documents view waits for its end before rebuilding the page
+const DRAG_START = 6;  // px before a press becomes a move (a click stays a click)
+const LONG_PRESS = 400;  // ms, touch screens: shorter, the page scrolls
+
+function saveOrder(grid) {
+  const ids = [...grid.querySelectorAll(".doc-card[data-id]")].map((n) => Number(n.dataset.id));
+  return api("PUT", "/documents/order", { ids }).catch((e) => { toast(e.message, "error"); route(); });
+}
+
+// Moves the other cards smoothly from where they were (FLIP) after the DOM changed in `change`.
+function slide(grid, change) {
+  const cards = [...grid.querySelectorAll(".doc-card:not(.dragging)")];
+  const before = new Map(cards.map((n) => [n, n.getBoundingClientRect()]));
+  change();
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  for (const n of cards) {
+    const a = before.get(n), b = n.getBoundingClientRect();
+    const dx = a.left - b.left, dy = a.top - b.top;
+    if (dx || dy) n.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 180, easing: "ease-out" });
+  }
+}
+
+function sortable(grid) {
+  grid.addEventListener("keydown", (e) => {
+    if (!e.altKey || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
+    const card = e.target.closest(".doc-card");
+    if (!card) return;
+    e.preventDefault();
+    const back = e.key === "ArrowUp" || e.key === "ArrowLeft";
+    const other = back ? card.previousElementSibling : card.nextElementSibling;
+    if (!other) return;
+    const focus = document.activeElement;
+    slide(grid, () => (back ? other.before(card) : other.after(card)));
+    focus.focus();
+    saveOrder(grid);
+  });
+
+  grid.addEventListener("pointerdown", (e) => {
+    const card = e.target.closest(".doc-card");
+    if (!card || docDrag || (e.pointerType === "mouse" && e.button !== 0) || e.target.closest("input, textarea, select")) return;
+    const start = { x: e.clientX, y: e.clientY };
+    const touch = e.pointerType !== "mouse";
+    let timer = null, moved = false;
+    const state = { card, id: e.pointerId, grab: null, holder: null, x: e.clientX, y: e.clientY, index: [...grid.children].indexOf(card), scroll: 0 };
+
+    const begin = () => {
+      const r = card.getBoundingClientRect();
+      state.grab = { dx: start.x - r.left, dy: start.y - r.top };
+      state.holder = el("div", { class: "doc-placeholder", "aria-hidden": "true" });
+      state.holder.style.height = `${r.height}px`;  // CSSOM: the CSP refuses style attributes
+      card.after(state.holder);
+      Object.assign(card.style, { width: `${r.width}px`, height: `${r.height}px`, left: `${r.left}px`, top: `${r.top}px` });
+      card.classList.add("dragging");
+      document.body.classList.add("doc-dragging");
+      docDrag = state;
+      if (touch && navigator.vibrate) navigator.vibrate(15);
+      try { card.setPointerCapture(state.id); } catch { /* already released */ }
+      follow();
+      tick();
+    };
+    // the card under the pointer: the placeholder goes before it (first half of the card) or after it
+    // where a card is in the layout, not where its slide shows it now (the grid is the offset parent)
+    const at = (n) => {
+      const g = grid.getBoundingClientRect();
+      const left = g.left + grid.clientLeft + n.offsetLeft, top = g.top + grid.clientTop + n.offsetTop;
+      return { left, top, right: left + n.offsetWidth, bottom: top + n.offsetHeight, width: n.offsetWidth, height: n.offsetHeight };
+    };
+    const place = () => {
+      const target = [...grid.querySelectorAll(".doc-card:not(.dragging)")].find((n) => {
+        const r = at(n);
+        return state.x >= r.left && state.x <= r.right && state.y >= r.top && state.y <= r.bottom;
+      });
+      if (!target) return;
+      const r = at(target);
+      const sameRow = Math.abs(r.top - at(state.holder).top) < r.height / 2;
+      const after = sameRow ? state.x > r.left + r.width / 2 : state.y > r.top + r.height / 2;
+      if ((after ? target.nextElementSibling : target.previousElementSibling) === state.holder) return;  // already there
+      slide(grid, () => (after ? target.after(state.holder) : target.before(state.holder)));
+    };
+    const follow = () => {
+      card.style.left = `${state.x - state.grab.dx}px`;
+      card.style.top = `${state.y - state.grab.dy}px`;
+      place();
+    };
+    // near the top or the bottom of the window, the page scrolls under the card
+    const tick = () => {
+      if (docDrag !== state) return;
+      const edge = 60, h = window.innerHeight;
+      const speed = state.y < edge ? -(edge - state.y) / 3 : state.y > h - edge ? (state.y - (h - edge)) / 3 : 0;
+      if (speed) { window.scrollBy(0, speed); place(); }
+      requestAnimationFrame(tick);
+    };
+    const finish = (cancel) => {
+      clearTimeout(timer);
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", up);
+      removeEventListener("pointercancel", up);
+      removeEventListener("keydown", key);
+      card.removeEventListener("touchmove", hold);
+      if (docDrag !== state) return;
+      docDrag = null;
+      document.body.classList.remove("doc-dragging");
+      // the card never left its place in the page: cancelled, only the placeholder goes
+      if (cancel) state.holder.remove(); else state.holder.replaceWith(card);
+      card.classList.remove("dragging");
+      card.removeAttribute("style");
+      if (!cancel && [...grid.children].indexOf(card) !== state.index) saveOrder(grid);
+      // the click that ends a move opens nothing
+      const swallow = (c) => { c.stopPropagation(); c.preventDefault(); };
+      addEventListener("click", swallow, { capture: true, once: true });
+      setTimeout(() => removeEventListener("click", swallow, true), 300);
+    };
+    const move = (m) => {
+      if (m.pointerId !== state.id) return;
+      state.x = m.clientX; state.y = m.clientY;
+      if (docDrag === state) { m.preventDefault(); follow(); return; }
+      if (Math.hypot(m.clientX - start.x, m.clientY - start.y) > (touch ? 8 : DRAG_START)) {
+        moved = true;
+        if (touch) finish(true); else begin();  // a touch that moves before the long press: the page scrolls
+      }
+    };
+    const up = (u) => { if (u.pointerId === state.id) finish(u.type === "pointercancel"); };
+    const key = (k) => { if (k.key === "Escape" && docDrag === state) { k.preventDefault(); finish(true); } };
+    const hold = (t) => { if (docDrag === state) t.preventDefault(); };  // no scrolling while a card is held
+    addEventListener("pointermove", move, { passive: false });
+    addEventListener("pointerup", up);
+    addEventListener("pointercancel", up);
+    addEventListener("keydown", key);
+    card.addEventListener("touchmove", hold, { passive: false });
+    if (touch) timer = setTimeout(() => { if (!moved) begin(); }, LONG_PRESS);
+  });
+  grid.addEventListener("contextmenu", (e) => { if (docDrag) e.preventDefault(); });  // the long press menu
+  grid.addEventListener("dragstart", (e) => e.preventDefault());  // the browser's own drag of links and images
 }
 
 // Upload: the button, and files dropped anywhere on the page. Images sent together make one document.

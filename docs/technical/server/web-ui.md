@@ -2,7 +2,7 @@
 title: Web UI (PWA)
 tags: [server, web, ui]
 sources: [server/web/]
-updated: 2026-12-11
+updated: 2026-12-12
 ---
 
 # Web UI (PWA)
@@ -43,7 +43,7 @@ Hash routing; `route()` clears the polling timer and the keyboard handler of the
 
 | Hash | View | Does |
 |---|---|---|
-| `#/` | `documentsView` | grid of document cards (`docCard`): stage, title, a big number (cards to review, chunks done, cards to send, cards in Anki) and **one** action for the stage (Générer les cartes, Relire, Envoyer vers Anki); upload button and drop anywhere on the page; the version and revision at the bottom (`GET /api/overview`); polls while something runs |
+| `#/` | `documentsView` | grid of document cards (`docCard`): stage, title, a big number (cards to review, chunks done, cards to send, cards in Anki) and **one** action for the stage (Générer les cartes, Relire, Envoyer vers Anki); upload button and drop anywhere on the page; the version and revision at the bottom (`GET /api/overview`); polls while something runs (not while a card is moved). The cards can be put in any order (`sortable`): see below |
 | `#/doc/<id>[/<section>]` | `documentView` | left: the document card (`docFiche`: name editable in place with "Renommer", steps Déposé → Découpé → Généré → Relu → Dans Anki, main and secondary actions) and the section menu; right: the section — `cards` (default: filter chips, mini cards, selection and bulk bar), `generation` (profile choice and "Lancer la génération", or per-chunk progress), `text` (chunks), `advanced` (pages excluded or without text, purge, re-chunking, deletion), and `prepare` (below); without a section in the address, `prepare` until cards exist, then `cards` |
 | `#/doc/<id>/prepare` | `prepareSection` | also the [pages read by the model](reading.md): panel of pages to read and to validate (a scanned document, without any text, gets a note, its stage is "Texte à lire" and its pages are not shown as excluded; past 10 pages, "Lire N pages des M restantes" reads the first N pages still without text, and reading them all asks first), text editor next to the image, tool "Décrire un schéma" and the figures under the page; polled every 3 s while readings run, only changed pages are redrawn; "Préparer le texte" (side card), already there, goes back to the top of the section (`toPreparation`); **large format** ("Agrandir" on a page, or "Grand format" in the tools; `body.prep-wide`, kept in `localStorage`): the side card hidden, the pages across the screen (up to 1800 px, images at 1440 px), the text read beside them, the same tools, to read a document and mark it at first sight; the router drops it outside the preparation; a **zoom** (− / slider / +, 50 to 300 %, the value resets to 100 %; `--prep-zoom` on the body, kept in `localStorage`) widens the pages, which scroll sideways past their column, and loads sharper images (1440 or 2400 px) when the screen needs them |
 | `#/review/<id>` | `reviewView` | review of **one document**, one card at a time |
@@ -79,6 +79,16 @@ in, undo the rule), "Ne garder que les pages a à b". Changes stay local until "
 (`PUT /preparation`), then the view follows the re-chunking. Read-only while cards are generated (with strict parts, only the pages of the parts being generated) and once the PDF is purged. Once cards exist, `changesPanel` (Génération) says what an update will do, then does it
 ([Changing the text after the generation](changes.md)). Overlay positions are set in %
 through the CSSOM.
+
+### Moving a document (`sortable`)
+On the home page, a card is moved with the mouse past 6 px (a click stays a click, and the click ending a move opens
+nothing), with a long press (400 ms) on a touch screen (a touch that moves sooner scrolls the page), or with Alt + arrows
+on a focused card. While it moves, the card is `position: fixed` under the pointer (`.dragging`), a dashed placeholder
+(`.doc-placeholder`) takes the place where it will land, and the other cards slide there (`slide`, FLIP animations, none
+with `prefers-reduced-motion`). The place is read from the layout (`offsetLeft/Top` in the grid), not from the cards
+being animated. Near the top or bottom of the window the page scrolls. Escape cancels. On release, the whole order is
+saved (`PUT /api/documents/order`). The documents view does not rebuild the page during a move (`docDrag`). The parts
+cards are not movable: their order is the document's.
 
 ### Parts view (`partsSection`)
 `#/doc/<id>/parts`, the first section and the landing view of a document of two parts or more (`documentView`; a single

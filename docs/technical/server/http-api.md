@@ -2,7 +2,7 @@
 title: HTTP API
 tags: [server, api]
 sources: [server/app/main.py, server/app/api/, server/app/worker_api/routes.py]
-updated: 2026-12-11
+updated: 2026-12-12
 ---
 
 # HTTP API
@@ -39,7 +39,8 @@ Error bodies are `{"detail": "…"}`; many messages are in French because the UI
 |---|---|---|
 | POST | `/api/documents` | multipart `file`. 413 too large, 415 not a PDF (`%PDF-`), 409 `{"detail","id"}` duplicate (sha256). 201 → `DocumentOut`; wakes the extractor |
 | POST | `/api/documents/images` | multipart `files` (JPEG, PNG, at most 200): one document, a page each, in the order received; 409 same images, 413, 415, 422 unreadable image |
-| GET | `/api/documents` | list, newest first, with `chunk_count`, `ocr_pages`, `texts_to_validate`, `drafts_total`, `drafts_to_review`, `drafts_kept`, `drafts_to_send`, `drafts_to_export` |
+| PUT | `/api/documents/order` | `{"ids": [...]}`: the home page's order (these documents first, in this order) → 204; 422 a document twice, 409 an unknown one |
+| GET | `/api/documents` | list in the user's order (`position`; a new document first), with `chunk_count`, `ocr_pages`, `texts_to_validate`, `drafts_total`, `drafts_to_review`, `drafts_kept`, `drafts_to_send`, `drafts_to_export` |
 | GET | `/api/documents/{id}` | `DocumentDetail` (+ `page_info[]`) |
 | GET | `/api/documents/{id}/chunks` | chunks with an estimated `tokens` and `read_pages` (pages read by the model) |
 | POST | `/api/documents/{id}/reextract` | `{"target_tokens"?}`; 409 while extracting or generating, or once purged |

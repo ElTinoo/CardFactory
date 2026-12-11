@@ -4,6 +4,12 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+### Added
+- **Put your documents in the order you want**: on the home page, drag a document's card with the mouse (it follows the
+  pointer, a placeholder shows where it lands, the others move aside), with a long press on a phone, or with Alt +
+  arrows. The order is saved on the server (migration v25: the documents keep their current order; a new one comes
+  first).
+
 ## [0.7.0] — 2026-12-12
 
 A big document is prepared, generated and reviewed part by part. **Upgrading from 0.6.0**: back up, set

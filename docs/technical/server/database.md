@@ -2,7 +2,7 @@
 title: Database
 tags: [server, database]
 sources: [server/app/db/connection.py, server/app/db/migrate.py, server/app/db/migrations/]
-updated: 2026-12-11
+updated: 2026-12-12
 ---
 
 # Database
@@ -52,6 +52,7 @@ generation start.
 | 22 | `0022_job_batches.sql` | `jobs.batch` (filled with `id` for older jobs, index `jobs_batch`), `jobs.started_at`: [Job queue](job-queue.md#batches-and-the-visible-queue) |
 | 23 | `0023_figure_suggestions.sql` | `card_drafts.suggested_zone_id` (→ `page_zones`, `ON DELETE SET NULL`; index `card_drafts_suggested_zone`): a figure described after the card, proposed by the model ([Generation](generation.md#a-figure-described-after-the-cards)) |
 | 24 | `0024_strict_parts.sql` | no schema change: `strict_parts` in `prep_rules_json` of the documents without card nor generation job, `chunked` ones back to `uploaded` ([Parts](parts.md#strict-parts)) |
+| 25 | `0025_document_order.sql` | `documents.position`: the home page's order (ascending; `-id` for the existing documents, a new one gets the smallest minus 1) |
 | 11 | `0011_profile_origin.sql` | `profiles.origin` (`file` or `ui`), `profiles.updated_at` |
 | 10 | `0010_preparation.sql` | `documents.prep_rules_json`; `document_pages` rebuilt to accept `excluded = 'user'` |
 
