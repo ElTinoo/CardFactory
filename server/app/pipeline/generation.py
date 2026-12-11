@@ -693,11 +693,15 @@ def start_generation(conn, doc_id: int, profile_id: int, available: list[NoteTyp
 
 
 def _generated(conn: sqlite3.Connection, doc_id: int) -> tuple[sqlite3.Row, ProfileSpec]:
-    """A document already generated and at rest, with its profile."""
+    """A document already generated and at rest, with its profile. With strict parts, another part may be being
+    generated (app/parts.py): the callers only take chunks without an active job."""
+    from app import parts
+
     doc = documents.get(conn, doc_id)
     if doc is None or doc["profile_id"] is None:
         raise GenerationError("aucune génération à relancer pour ce document")
-    if doc["status"] not in (documents.IN_REVIEW, documents.VALIDATED, documents.IN_ANKI):
+    at_rest = (documents.IN_REVIEW, documents.VALIDATED, documents.IN_ANKI)
+    if doc["status"] not in at_rest and not (doc["status"] == documents.GENERATING and parts.strict(doc)):
         raise GenerationError("découpage ou génération en cours : attendez la fin")
     _, spec = profiles.get(conn, doc["profile_id"]) or (None, None)
     if spec is None:
@@ -761,6 +765,8 @@ def regenerate_part(conn, doc_id: int, part_no: int, replace: int, profile_id: i
         part = next((p for p in parts(conn, doc_id) if p["no"] == part_no), None)
         if part is None:
             raise GenerationError("partie introuvable : rechargez la page")
+        if part["busy"]:
+            raise GenerationError("cette partie est déjà en cours de génération")
         if part["replace"] != replace:
             raise GenerationError("les cartes ont changé entre-temps : rechargez la page")
         documents.remember_draft_ids(conn)
@@ -774,6 +780,72 @@ def regenerate_part(conn, doc_id: int, part_no: int, replace: int, profile_id: i
             job = _enqueue_stage(conn, ctx, _first_stage(spec), chunk_input(conn, r["id"]), now, batch=batch)
             batch = batch or job
         conn.execute("UPDATE documents SET status = ? WHERE id = ?", (documents.GENERATING, doc_id))
+    return len(rows), deleted
+
+
+def generate_part(conn, doc_id: int, part_no: int, replace: int, profile_id: int | None, deck: str | None,
+                  available: Callable[[], list[NoteType]], settings: Settings, now: int) -> tuple[int, int]:
+    """(jobs, cards deleted): the chunks of this part without any job (never generated, or a text changed) are generated,
+    with this profile (the document's by default; the first generation sets it, and the deck). Its cards not reviewed of
+    passages gone (`replace`, the number the user agreed to lose) are deleted. Another part may be being generated, with
+    strict parts only (app/parts.py)."""
+    from app import parts as doc_parts
+
+    doc = documents.get(conn, doc_id)
+    if doc is None:
+        raise GenerationError("document introuvable")
+    if doc["status"] in (documents.UPLOADED, documents.EXTRACTING, documents.ERROR):
+        raise GenerationError("découpage en cours : attendez la fin")
+    busy = doc_parts.busy(conn, doc_id)
+    if part_no in busy:
+        raise GenerationError("cette partie est déjà en cours de génération")
+    if busy and not doc_parts.strict(doc):
+        raise GenerationError("génération en cours : attendez la fin")
+    part = next((p for p in doc_parts.ranges(conn, settings, doc) if p["no"] == part_no), None)
+    if part is None:
+        raise GenerationError("partie introuvable : rechargez la page")
+    a, b = part["pages"]
+    if conn.execute("SELECT 1 FROM jobs WHERE document_id = ? AND kind = 'ocr' AND status IN ('pending', 'leased')"
+                    " AND page_no BETWEEN ? AND ?", (doc_id, a, b)).fetchone():
+        raise GenerationError("des pages de cette partie sont en cours de lecture : attendez la fin ou annulez la lecture")
+    pid = profile_id or doc["profile_id"]
+    found = profiles.get(conn, pid) if pid is not None else None
+    if found is None:
+        raise GenerationError("profil introuvable")
+    _, spec = found
+    path = doc["deck"]
+    if path is None or doc["profile_id"] is None:  # the document's first generation
+        try:
+            path = profiles.deck_path(deck if deck and deck.strip() else spec.deck, doc["title"] or doc["filename"])
+        except profiles.ProfileError as exc:
+            raise GenerationError(str(exc)) from None
+    ctx = _base_context(conn, doc, pid, spec, available(), GenParams.from_settings(settings))
+    with queue.immediate(conn):
+        if part_no in doc_parts.busy(conn, doc_id):
+            raise GenerationError("cette partie est déjà en cours de génération")
+        gone = conn.execute(
+            "SELECT COUNT(*) FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id WHERE c.document_id = ?"
+            " AND c.state != 'current' AND d.status = 'to_review' AND d.anki_state = 'none'"
+            " AND COALESCE(c.page_start, 0) <= ? AND COALESCE(c.page_end, 0) >= ?", (doc_id, b, a)).fetchone()[0]
+        if gone != replace:
+            raise GenerationError("les cartes ou le texte ont changé entre-temps : rechargez la page")
+        deleted = documents.delete_replaced_drafts(conn, doc_id, (a, b))
+        rows = conn.execute("SELECT c.id FROM chunks c WHERE c.document_id = ? AND c.state = 'current' AND c.part_no = ?"
+                            " AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.chunk_id = c.id) ORDER BY c.idx",
+                            (doc_id, part_no)).fetchall()
+        if not rows and not deleted:
+            raise GenerationError("rien à générer dans cette partie")
+        batch = None
+        for r in rows:
+            job = _enqueue_stage(conn, ctx, _first_stage(spec), chunk_input(conn, r["id"]), now, batch=batch)
+            batch = batch or job
+        conn.execute("UPDATE documents SET profile_id = COALESCE(profile_id, ?), deck = COALESCE(deck, ?) WHERE id = ?",
+                     (pid, path, doc_id))
+        if rows:
+            conn.execute("UPDATE documents SET status = ? WHERE id = ?", (documents.GENERATING, doc_id))
+        else:
+            conn.execute("UPDATE documents SET status = ? WHERE id = ? AND status != ?",
+                         (review_state(conn, doc_id), doc_id, documents.GENERATING))
     return len(rows), deleted
 
 

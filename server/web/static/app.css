@@ -462,3 +462,12 @@ body.prep-wide .prep-read { grid-template-columns: minmax(0, 3fr) minmax(320px, 
 .zoom-box button.small { min-width: 36px; padding: 2px 8px; }
 .zoom-value { font-variant-numeric: tabular-nums; min-width: 4.5em; }
 .prep-view-tools { margin-left: auto; gap: 10px; flex-wrap: nowrap; }
+
+/* Parts: a fiche per part (the documents' grid), its form in place; a part's preparation and its neighbours */
+.parts-grid { margin: 14px 0; }
+.part-card .title { font-size: 18px; }
+.part-card .part-more { gap: 4px 14px; }
+.part-card .part-form { margin: 0; height: 100%; }
+.part-nav { gap: 8px 14px; flex-wrap: wrap; }
+.part-nav a { text-decoration: none; }
+.busy-parts { border-left: 4px solid var(--stage-running); }

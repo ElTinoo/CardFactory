@@ -4,6 +4,28 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+A big document is prepared, generated and reviewed part by part. **Upgrading from 0.6.0**: back up, set
+`CARDFACTORY_IMAGE_TAG=0.7.0` in `.env` and rebuild (`docs/deployment.md`, "Updates"). The database is migrated at the
+first start (schema v24); going back needs the backup. The documents without any card are chunked again once, at the
+first start (a few seconds each). The worker of 0.6.0 keeps working.
+
+### Added
+- **Independent parts**: a document of several parts opens on a "Parties" view, a fiche per part with its state and its
+  next step (prepare, generate, review, send). A part is generated while another one is prepared: only the pages of the
+  part being generated, and the page next to it on each side, are locked. Each part can be prepared on its own, with the
+  way to the parts before and after it, and generated with its own button; the first generation chooses the profile and
+  the deck of the document.
+- **Cut a big document before reading it**: "Couper toutes les N pages" in the preparation, and a cut on a page not read
+  yet (a scan) makes a part, empty until its pages are read.
+- The documents list shows the number of parts and how many are in Anki.
+
+### Changed
+- No chunk crosses the border of a part any more, for the documents uploaded from now on and those without cards. A
+  document with cards keeps its chunks until "Séparer les parties" in its Parties view: the passages across two parts are
+  cut, their cards not reviewed are generated again at the part's update, the reviewed cards stay.
+- Merging or cutting parts after the generation keeps the reviewed cards: only the passages whose text changed are
+  generated again.
+
 ## [0.6.0] — 2026-12-10
 
 A figure described after the cards is proposed to them. **Upgrading from 0.5.3**: back up, set

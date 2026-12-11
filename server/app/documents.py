@@ -14,10 +14,14 @@ CARD_DECK = ("CASE WHEN doc.subdecks = 1 AND c.part != '' AND doc.deck IS NOT NU
              " ELSE doc.deck END AS deck")
 
 
+# A new document's preparation: its parts are strict borders of the chunks (app/parts.py).
+NEW_RULES = '{"pages": {}, "zones": [], "strict_parts": true}'
+
+
 def create(conn: sqlite3.Connection, *, filename: str, sha256: str, size_bytes: int, now: int) -> int:
     cur = conn.execute(
-        "INSERT INTO documents (filename, sha256, size_bytes, status, created_at) VALUES (?, ?, ?, ?, ?)",
-        (filename, sha256, size_bytes, UPLOADED, now),
+        "INSERT INTO documents (filename, sha256, size_bytes, status, created_at, prep_rules_json) VALUES (?, ?, ?, ?, ?, ?)",
+        (filename, sha256, size_bytes, UPLOADED, now, NEW_RULES),
     )
     return cur.lastrowid
 
@@ -57,7 +61,14 @@ def list_all(conn: sqlite3.Connection) -> list[sqlite3.Row]:
         "  WHERE c.document_id = d.id AND k.status IN ('accepted', 'edited') AND k.exported_at IS NULL)"
         "  + (SELECT COALESCE(SUM(json_array_length(o.masks_json)), 0) FROM occlusions o"
         "  WHERE o.document_id = d.id AND o.validated = 1 AND o.exported_at IS NULL)"
-        " AS drafts_to_export"
+        " AS drafts_to_export,"
+        " (SELECT COUNT(DISTINCT c.part_no) FROM chunks c WHERE c.document_id = d.id AND c.state = 'current') AS part_count,"
+        # the parts whose kept cards are all in Anki, with none left to review
+        " (SELECT COUNT(*) FROM (SELECT c.part_no FROM chunks c JOIN card_drafts k ON k.chunk_id = c.id"
+        "  WHERE c.document_id = d.id AND c.state = 'current' GROUP BY c.part_no"
+        "  HAVING SUM(k.anki_state = 'synced') > 0"
+        "  AND SUM(k.status = 'to_review' OR (k.status IN ('accepted', 'edited') AND k.anki_state != 'synced')) = 0))"
+        " AS parts_in_anki"
         " FROM documents d ORDER BY d.id DESC"
     ).fetchall()
 
@@ -103,6 +114,9 @@ def store_extraction(conn: sqlite3.Connection, doc_id: int, result: dict[str, An
             ],
         )
         _replace_chunks(conn, doc_id, result["chunks"])
+        if conn.execute("SELECT 1 FROM jobs j JOIN chunks c ON c.id = j.chunk_id WHERE c.document_id = ?"
+                        " AND j.status IN ('pending', 'leased') LIMIT 1", (doc_id,)).fetchone():
+            status = GENERATING  # another part is being generated (strict parts: app/parts.py)
         conn.execute(
             "UPDATE documents SET status = ?, pages = ?, title = CASE WHEN title_custom = 1 THEN title ELSE ? END,"
             " error = NULL WHERE id = ?",
@@ -129,19 +143,28 @@ def _replace_chunks(conn: sqlite3.Connection, doc_id: int, new: list[dict[str, A
         else:
             conn.execute("INSERT INTO chunks (idx, page_start, page_end, heading_path, part_no, part, document_id, text)"
                          " VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (*place, doc_id, c["text"]))
+    # Never expected (the pages of a part being generated are locked): a chunk gone while being generated has its jobs
+    # closed, not deleted (their ids could be given again), so that a late answer is ignored.
+    conn.execute("UPDATE jobs SET status = 'done', lease_until = NULL, error = 'texte modifié pendant la génération'"
+                 " WHERE status IN ('pending', 'leased') AND chunk_id IN"
+                 " (SELECT id FROM chunks WHERE document_id = ? AND state != 'current')", (doc_id,))
     conn.execute("DELETE FROM chunks WHERE document_id = ? AND state != 'current'"
                  " AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.chunk_id = chunks.id)"
                  " AND NOT EXISTS (SELECT 1 FROM card_drafts d WHERE d.chunk_id = chunks.id)", (doc_id,))
 
 
-def delete_replaced_drafts(conn: sqlite3.Connection, doc_id: int) -> int:
-    """The cards not reviewed whose chunk is gone; those kept, edited or rejected stay. Inside a transaction."""
+def delete_replaced_drafts(conn: sqlite3.Connection, doc_id: int, pages: tuple[int, int] | None = None) -> int:
+    """The cards not reviewed whose chunk is gone (`pages`: a chunk on these pages, a part's); those kept, edited or
+    rejected stay. Inside a transaction."""
+    a, b = pages or (0, 1 << 30)
     gone = ("SELECT d.id FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id"
-            " WHERE c.document_id = ? AND c.state != 'current' AND d.status = 'to_review' AND d.anki_state = 'none'")
+            " WHERE c.document_id = ? AND c.state != 'current' AND d.status = 'to_review' AND d.anki_state = 'none'"
+            " AND COALESCE(c.page_start, 0) <= ? AND COALESCE(c.page_end, 0) >= ?")
+    args = (doc_id, b, a)
     remember_draft_ids(conn)
     conn.execute(f"UPDATE chunks SET state = 'replaced' WHERE id IN (SELECT chunk_id FROM card_drafts WHERE id IN ({gone}))",
-                 (doc_id,))
-    return conn.execute(f"DELETE FROM card_drafts WHERE id IN ({gone})", (doc_id,)).rowcount
+                 args)
+    return conn.execute(f"DELETE FROM card_drafts WHERE id IN ({gone})", args).rowcount
 
 
 def mark_error(conn: sqlite3.Connection, doc_id: int, error: str) -> None:
@@ -155,12 +178,13 @@ def reset_stale(conn: sqlite3.Connection) -> int:
     return conn.execute("UPDATE documents SET status = ? WHERE status = ?", (UPLOADED, EXTRACTING)).rowcount
 
 
-def requeue(conn: sqlite3.Connection, doc_id: int, target_tokens: int | None) -> bool:
-    """Chunk again; refused (False) while cards are being generated from the chunks."""
+def requeue(conn: sqlite3.Connection, doc_id: int, target_tokens: int | None, *, during_generation: bool = False) -> bool:
+    """Chunk again; refused (False) while cards are being generated from the chunks, unless the caller checked that the
+    change does not touch them (`during_generation`: strict parts, app/parts.py)."""
     return conn.execute(
         "UPDATE documents SET status = ?, error = NULL, chunk_target_tokens = COALESCE(?, chunk_target_tokens)"
-        " WHERE id = ? AND status != ?",
-        (UPLOADED, target_tokens, doc_id, GENERATING),
+        " WHERE id = ? AND (status != ? OR ?)",
+        (UPLOADED, target_tokens, doc_id, GENERATING, during_generation),
     ).rowcount == 1
 
 

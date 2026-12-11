@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from starlette.concurrency import run_in_threadpool
 
-from app import anki_export, documents, figures, occlusion, placement, profiles, queue, reading, review, transfer
+from app import anki_export, documents, figures, occlusion, parts, placement, profiles, queue, reading, review, transfer
 from app.anki_bridge import AnkiError
 from app.anki_bridge import Busy as AnkiBusy
 from app.api import protected
@@ -54,6 +54,7 @@ class DocumentOut(BaseModel):
     title: str | None
     deck: str | None = None  # where its cards go in Anki; set when the generation starts
     subdecks: bool = False  # in a sub-deck per part
+    profile_id: int | None = None  # the profile of its generation; set by the first one
     status: str
     error: str | None
     pages: int | None
@@ -68,6 +69,9 @@ class DocumentOut(BaseModel):
     drafts_kept: int | None = None  # accepted or edited
     drafts_to_send: int | None = None  # kept, not in Anki yet
     drafts_to_export: int | None = None  # kept, new or changed since the last .apkg file
+    part_count: int | None = None  # parts with text (app/parts.py)
+    parts_in_anki: int | None = None  # parts whose kept cards are all in Anki, none left to review
+    strict_parts: bool = False  # parts prepared and generated one by one (app/parts.py)
     purge_after: int | None = None
     purged_at: int | None = None
 
@@ -111,6 +115,7 @@ class PrepBody(BaseModel):
     pages: dict[str, str] = {}
     zones: list[Zone] = Field(default=[], max_length=pdf.MAX_ZONES)
     cuts: list[Cut] = Field(default=[], max_length=pdf.MAX_CUTS)
+    strict_parts: bool | None = None  # every part a strict border of the chunks (app/parts.py); None: unchanged
 
 
 RENDER_WIDTHS = (480, 960, 1440, 2400)  # 2400: the page viewer, zoomed in
@@ -129,7 +134,7 @@ class ReextractBody(BaseModel):
 def _doc_out(row: sqlite3.Row, **extra) -> dict:
     fields = DocumentOut.model_fields
     data = {k: row[k] for k in row.keys() if k in fields}
-    return {**data, **extra}
+    return {**data, "strict_parts": parts.strict(row), **extra}
 
 
 def _get_or_404(conn: sqlite3.Connection, doc_id: int) -> sqlite3.Row:
@@ -354,13 +359,15 @@ def change_document(doc_id: int, body: DocumentPatch, conn: Conn) -> DocumentOut
 GENERATING = "la génération des cartes est en cours"
 
 
-def _prep_lock(conn: sqlite3.Connection, row: sqlite3.Row) -> str | None:
-    """Why the preparation can no longer change (None: it can)."""
-    if row["purged_at"]:
-        return "le PDF d'origine a été purgé"
-    if row["status"] == documents.GENERATING:
-        return GENERATING
-    return None
+def _prep_lock(conn: sqlite3.Connection, settings: Settings, row: sqlite3.Row, pages: set[int] | None = None) -> str | None:
+    """Why the preparation of these pages cannot change now (None: it can). With strict parts, only the pages of the parts
+    being generated are locked (app/parts.py); `pages` None: the whole document."""
+    return parts.lock_reason(conn, settings, row, pages)
+
+
+def _doc_lock(conn: sqlite3.Connection, settings: Settings, row: sqlite3.Row) -> str | None:
+    """What locks the whole preparation (with strict parts, only a purge: the pages are locked one by one)."""
+    return _prep_lock(conn, settings, row, set() if parts.strict(row) else None)
 
 
 @protected.get("/documents/{doc_id}/layout", tags=["documents"])
@@ -370,7 +377,11 @@ def get_layout(doc_id: int, conn: Conn, settings: AppSettings) -> dict:
     path = layout_path(settings, row["sha256"])
     pages = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
     return {"rules": json.loads(row["prep_rules_json"]) if row["prep_rules_json"] else {"pages": {}, "zones": []},
-            "pages": pages, "locked": _prep_lock(conn, row), "purged": bool(row["purged_at"]), "status": row["status"]}
+            "pages": pages, "locked": _doc_lock(conn, settings, row), "purged": bool(row["purged_at"]), "status": row["status"],
+            "strict_parts": parts.strict(row),
+            # page → the part being generated that locks it, and the parts with their pages
+            "busy_pages": {str(k): v for k, v in parts.locked_pages(conn, settings, row).items()},
+            "parts": parts.ranges(conn, settings, row)}
 
 
 @protected.get("/documents/{doc_id}/placement", tags=["documents"])
@@ -380,22 +391,27 @@ def get_placement(doc_id: int, conn: Conn, settings: AppSettings) -> dict:
 
 
 @protected.put("/documents/{doc_id}/preparation", tags=["documents"])
-def set_preparation(doc_id: int, body: PrepBody, request: Request, conn: Conn) -> DocumentOut:
-    """Save the rules and chunk the document again with them."""
+def set_preparation(doc_id: int, body: PrepBody, request: Request, conn: Conn, settings: AppSettings) -> DocumentOut:
+    """Save the rules and chunk the document again with them. During a generation, only with strict parts and outside
+    the pages of the parts being generated."""
     row = _get_or_404(conn, doc_id)
     if row["status"] == documents.EXTRACTING:
         raise HTTPException(409, "extraction in progress")
-    locked = _prep_lock(conn, row)
-    if locked:
-        raise HTTPException(409, locked)
     try:
-        rules = pdf.Rules.parse(body.model_dump())
+        old = pdf.Rules.parse(json.loads(row["prep_rules_json"]) if row["prep_rules_json"] else None)
+        data = body.model_dump()
+        if data["strict_parts"] is None:
+            data["strict_parts"] = old.strict_parts
+        rules = pdf.Rules.parse(data)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
+    locked = _prep_lock(conn, settings, row, pdf.Rules.changed_pages(old, rules))
+    if locked:
+        raise HTTPException(409, locked)
     if row["pages"] and (any(n > row["pages"] for n in rules.pages) or any(z.page > row["pages"] for z in rules.zones)):
         raise HTTPException(422, "page hors du document")
     with queue.immediate(conn):  # the extractor must not start between the two
-        if not documents.requeue(conn, doc_id, None):
+        if not documents.requeue(conn, doc_id, None, during_generation=True):  # checked above, page by page
             raise HTTPException(409, GENERATING)
         conn.execute("UPDATE documents SET prep_rules_json = ? WHERE id = ?", (json.dumps(rules.to_dict()), doc_id))
     request.app.state.extractor.wake()
@@ -433,13 +449,21 @@ class PageTextBody(BaseModel):
     validated: bool
 
 
-def _readable(conn: sqlite3.Connection, doc_id: int, page: int | None = None) -> sqlite3.Row:
+def _readable(conn: sqlite3.Connection, settings: Settings, doc_id: int, page: int | None = None, *,
+              zone: int | None = None, pages: set[int] | None = None) -> sqlite3.Row:
+    """The document, if the text of this page (or this zone's, or these pages) can change now."""
     row = _get_or_404(conn, doc_id)
-    locked = _prep_lock(conn, row)
-    if locked:
-        raise HTTPException(409, locked)
     if page is not None and not 1 <= page <= (row["pages"] or 0):
         raise HTTPException(404, "page inconnue")
+    if zone is not None:
+        found = conn.execute("SELECT page_no FROM page_zones WHERE id = ? AND document_id = ?", (zone, doc_id)).fetchone()
+        if found is None:
+            raise HTTPException(404, "zone inconnue")
+        page = found[0]
+    touched = pages if pages is not None else ({page} if page is not None else None)
+    locked = _prep_lock(conn, settings, row, touched)
+    if locked:
+        raise HTTPException(409, locked)
     return row
 
 
@@ -456,13 +480,14 @@ def start_reading(doc_id: int, body: ReadBody, conn: Conn, settings: AppSettings
     """Queue the reading of pages by the vision model; a text already there is replaced when the answer comes. During a
     generation, only pages without a validated text are read: the texts wait, not validated, for its end."""
     row = _get_or_404(conn, doc_id)
-    generating = row["status"] == documents.GENERATING
-    if not generating:
-        _readable(conn, doc_id)
-    elif row["purged_at"]:
+    if row["purged_at"]:
         raise HTTPException(409, "le PDF d'origine a été purgé")
     if body.pages is not None and any(not 1 <= n <= (row["pages"] or 0) for n in body.pages):
         raise HTTPException(422, "page hors du document")
+    generating = row["status"] == documents.GENERATING
+    if generating and parts.strict(row):  # only the pages of the parts being generated wait
+        wanted = set(body.pages) if body.pages is not None else set(range(1, (row["pages"] or 0) + 1))
+        generating = bool(wanted & set(parts.locked_pages(conn, settings, row)))
     try:
         return {"jobs": reading.start(conn, doc_id, body.pages, settings, clock(), keep_validated=generating)}
     except reading.ReadingError as exc:
@@ -476,17 +501,23 @@ def cancel_reading(doc_id: int, conn: Conn) -> dict:
 
 
 @protected.post("/documents/{doc_id}/reading/validate", tags=["documents"])
-def validate_reading(doc_id: int, request: Request, conn: Conn, settings: AppSettings, clock: Now) -> dict:
-    """Validate every page read."""
-    _readable(conn, doc_id)
-    n, zones = reading.validate_all(conn, doc_id, clock())
+def validate_reading(doc_id: int, request: Request, conn: Conn, settings: AppSettings, clock: Now,
+                     first: int | None = None, last: int | None = None) -> dict:
+    """Validate every page read and figure described (`first`, `last`: only those of these pages, a part)."""
+    span = (first or 1, last or 1 << 30)
+    waiting = {r[0] for t in ("page_texts", "page_zones") for r in conn.execute(
+        f"SELECT page_no FROM {t} WHERE document_id = ? AND validated = 0 AND text IS NOT NULL AND page_no BETWEEN ? AND ?",
+        (doc_id, *span))}
+    _readable(conn, settings, doc_id, pages=waiting)
+    n, zones = reading.validate_all(conn, doc_id, clock(), span)
     request.app.state.extractor.wake()
     return {"validated": n, "proposed_to": sum(figures.suggest(conn, settings, z, clock()) for z in zones)}
 
 
 @protected.put("/documents/{doc_id}/pages/{page}/text", status_code=204, tags=["documents"])
-def save_page_text(doc_id: int, page: int, body: PageTextBody, request: Request, conn: Conn, clock: Now) -> None:
-    _readable(conn, doc_id, page)
+def save_page_text(doc_id: int, page: int, body: PageTextBody, request: Request, conn: Conn, settings: AppSettings,
+                   clock: Now) -> None:
+    _readable(conn, settings, doc_id, page)
     try:
         reading.save_text(conn, doc_id, body.text, body.validated, clock(), page=page)
     except LookupError:
@@ -495,8 +526,8 @@ def save_page_text(doc_id: int, page: int, body: PageTextBody, request: Request,
 
 
 @protected.delete("/documents/{doc_id}/pages/{page}/text", status_code=204, tags=["documents"])
-def delete_page_text(doc_id: int, page: int, request: Request, conn: Conn) -> None:
-    _readable(conn, doc_id, page)
+def delete_page_text(doc_id: int, page: int, request: Request, conn: Conn, settings: AppSettings) -> None:
+    _readable(conn, settings, doc_id, page)
     reading.delete_text(conn, doc_id, page=page)
     request.app.state.extractor.wake()
 
@@ -512,7 +543,7 @@ class FigureZone(BaseModel):
 @protected.post("/documents/{doc_id}/zones", status_code=201, tags=["documents"])
 def add_zone(doc_id: int, body: FigureZone, conn: Conn, settings: AppSettings, clock: Now) -> dict:
     """A figure drawn by the user (PDF points): the vision model describes it."""
-    _readable(conn, doc_id, body.page)
+    _readable(conn, settings, doc_id, body.page)
     if body.x1 - body.x0 < 4 or body.y1 - body.y0 < 4:
         raise HTTPException(422, "zone trop petite")
     try:
@@ -524,7 +555,7 @@ def add_zone(doc_id: int, body: FigureZone, conn: Conn, settings: AppSettings, c
 @protected.post("/documents/{doc_id}/zones/{zone_id}/reading", tags=["documents"])
 def describe_zone(doc_id: int, zone_id: int, conn: Conn, settings: AppSettings, clock: Now) -> dict:
     """Describe the zone again; its text is replaced when the answer comes."""
-    _readable(conn, doc_id)
+    _readable(conn, settings, doc_id, zone=zone_id)
     try:
         return {"jobs": reading.describe_zone(conn, doc_id, zone_id, settings, clock())}
     except LookupError:
@@ -537,7 +568,7 @@ def describe_zone(doc_id: int, zone_id: int, conn: Conn, settings: AppSettings, 
 def save_zone_text(doc_id: int, zone_id: int, body: PageTextBody, request: Request, conn: Conn, settings: AppSettings,
                    clock: Now) -> dict:
     """proposed_to: the cards of its page the model is asked about (a figure validated once they exist)."""
-    _readable(conn, doc_id)
+    _readable(conn, settings, doc_id, zone=zone_id)
     try:
         changed = reading.save_text(conn, doc_id, body.text, body.validated, clock(), zone=zone_id)
     except LookupError:
@@ -547,8 +578,8 @@ def save_zone_text(doc_id: int, zone_id: int, body: PageTextBody, request: Reque
 
 
 @protected.delete("/documents/{doc_id}/zones/{zone_id}", status_code=204, tags=["documents"])
-def delete_zone(doc_id: int, zone_id: int, request: Request, conn: Conn) -> None:
-    _readable(conn, doc_id)
+def delete_zone(doc_id: int, zone_id: int, request: Request, conn: Conn, settings: AppSettings) -> None:
+    _readable(conn, settings, doc_id, zone=zone_id)
     reading.delete_text(conn, doc_id, zone=zone_id)
     request.app.state.extractor.wake()
 

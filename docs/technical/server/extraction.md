@@ -1,8 +1,8 @@
 ---
 title: Upload, extraction and chunking
 tags: [server, pipeline, pdf]
-sources: [server/app/api/documents.py, server/app/documents.py, server/app/pipeline/extractor.py, server/app/pipeline/extract_child.py, server/app/pipeline/pdf.py]
-updated: 2026-12-06
+sources: [server/app/api/documents.py, server/app/documents.py, server/app/parts.py, server/app/pipeline/extractor.py, server/app/pipeline/extract_child.py, server/app/pipeline/pdf.py]
+updated: 2026-12-11
 ---
 
 # Upload, extraction and chunking
@@ -89,12 +89,23 @@ sub-deck in Anki.
   starts a part there, false removes the part of a level-1 heading (a merge), None only names it; page 0 names the first
   part, before any cut.
 - `build_sections` gives each section its part (`Section.part`) and the number of the user's cuts before it
-  (`Section.hard`). **Only the user's cuts are strict borders** of the chunks: without any, the chunks are exactly those of
-  earlier versions (a slide deck has a level-1 heading per slide; its tiny chunks are still merged). A chunk belongs to the
-  part holding most of its text, so a tiny part merged into its neighbour disappears from the list.
+  (`Section.hard`). Without `Rules.strict_parts`, **only the user's cuts are strict borders** of the chunks: without any, the
+  chunks are exactly those of earlier versions (a slide deck has a level-1 heading per slide; its tiny chunks are still
+  merged). A chunk belongs to the part holding most of its text, so a tiny part merged into its neighbour disappears from
+  the list.
+- **Strict parts** (`Rules.strict_parts`, saved in `prep_rules_json`; new documents since 0.7.0): the chunks are built as
+  above to know which parts are kept, then again with `Section.hard = (hard, rank of its kept part)` (`_strict_chunks`):
+  no chunk crosses the border of a kept part, and the tiny parts merged away stay merged. `_merge_small` merges a tiny last
+  group back into the previous chunk of the same part instead of into the next part. See [Parts](parts.md).
+- **A cut on a page without a line** (a scan not read yet, or below the last line) belongs to the first line after it, on a
+  later page; the part still starts on the cut's page (`Line.cut_at`). A part of the user's that gets no text is kept,
+  empty (`_with_empty_parts`): it is in `parts` and the layout, and `part_no` stays its index in that list. So is the first
+  part before a cut on unread pages (named after the title).
+- **Pages of a part** (`pdf.part_ranges`): from its page to the next part's page, shared when the next part starts in the
+  middle of it (`Part.top` false), the page before otherwise.
 - Default names: the heading's text, the line's text for a cut in the middle of a section, and for the first part its first
   heading or the document's title. A section split by a cut keeps its heading, for the model.
-- The layout lists, per page, the parts starting there (`parts`: `no`, `name`, `page`, `y`, `auto`).
+- The layout lists, per page, the parts starting there (`parts`: `no`, `name`, `page`, `y`, `auto`, `top`).
 
 ## Calibrating
 `python -m app.cli extract file.pdf --target-tokens N` prints removed lines, excluded pages, headings and chunks

@@ -1,7 +1,7 @@
 ---
 title: CardFactory technical documentation
 tags: [index]
-updated: 2026-12-06
+updated: 2026-12-11
 ---
 
 # CardFactory technical documentation
@@ -33,6 +33,7 @@ and points to the source files. Keep it up to date with the code: see [Maintaini
 | [Export and import](server/transfer.md) | a profile or a document as a file, with everything done on it, to share or keep |
 | [Figures with hidden labels](server/occlusion.md) | Image Occlusion: masks proposed by the model, corrected, sent to Anki |
 | [Changing the text after the generation](server/changes.md) | which cards stay, which chunks are generated |
+| [Independent parts](server/parts.md) | strict parts, the lock per part, generating a part, the state of a part |
 | [Cards on the page](server/placement.md) | each card shown on the passage it comes from |
 | [Similar cards](server/similar.md) | possible duplicates flagged during the review |
 | [Reading pages](server/reading.md) | photos and scans read by the vision model, validated texts |

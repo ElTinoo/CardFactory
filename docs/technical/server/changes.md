@@ -1,14 +1,14 @@
 ---
 title: Changing the text after the generation
 tags: [server, generation, preparation]
-sources: [server/app/reading.py, server/app/documents.py, server/app/pipeline/generation.py, server/app/api/generation.py, server/app/db/migrations/0018_chunk_state.sql]
-updated: 2026-12-06
+sources: [server/app/parts.py, server/app/reading.py, server/app/documents.py, server/app/pipeline/generation.py, server/app/api/generation.py, server/app/db/migrations/0018_chunk_state.sql]
+updated: 2026-12-11
 ---
 
 # Changing the text after the generation
 
 The preparation, the texts read by the model and the chunk size can change at any time, except while cards are being
-generated or once the PDF is purged. Chunking again never deletes a card.
+generated (with strict parts, only the pages of the parts being generated: [Parts](parts.md)) or once the PDF is purged. Chunking again never deletes a card.
 
 ## What happens to the chunks — `documents._replace_chunks`
 A chunk is recognized by its **text**: unchanged, it stays the same row, with its jobs and its cards. `chunks.state`:
@@ -16,7 +16,10 @@ A chunk is recognized by its **text**: unchanged, it stays the same row, with it
 - `retired`: gone from the text, `idx = -id`. It keeps its cards, and is current again if its text comes back (a change undone);
 - `replaced`: gone, and its cards not reviewed were deleted. Never current again: the same text would be generated anew.
 
-A chunk gone from which nothing was made (no job, no card) is deleted. The document goes back to the state its cards give
+A chunk gone from which nothing was made (no job, no card) is deleted. A chunk gone while it is being generated (never
+expected: its pages are locked) has its active jobs closed (`done`, "texte modifié pendant la génération"), never deleted,
+so that their ids are not given again and a late answer is ignored. The document stays `generating` while other jobs are
+active (`store_extraction`). The document goes back to the state its cards give
 it (`review.refresh_status`), not to `chunked`.
 
 ## Updating the cards — `generation.generate_changes`
@@ -31,12 +34,13 @@ list shows "ancien texte" on them (`passage_gone`). A new card close to one of t
 Ids of deleted cards are not given again (`remember_draft_ids`, see [Anki export](anki-export.md)).
 
 ## One part again — `generation.regenerate_part`
-`parts()` (`GET /api/documents/{id}/parts`) lists the parts of the current text ([Extraction](extraction.md#parts)): pages,
-chunks, cards by status, `replace` (its cards not reviewed), and its chunks waiting, running or failed.
+`parts()` lists the parts of the current text ([Extraction](extraction.md#parts)): pages, chunks, cards by status,
+`replace` (its cards not reviewed), and its chunks waiting, running or failed. `GET /api/documents/{id}/parts` completes it
+([Parts](parts.md#the-state-of-a-part)).
 
 `POST /api/documents/{id}/parts/{no}/regenerate {"replace": n, "profile_id"?}` deletes the part's cards not reviewed (`n`
 must be their number) and queues each of its chunks again, with another profile if chosen (the document keeps its own). The
-reviewed cards stay; the other parts do not move. One generation at a time per document.
+reviewed cards stay; the other parts do not move. One generation at a time per part; without strict parts, per document.
 
 Each part can be a sub-deck (`documents.subdecks`, [Anki export](anki-export.md)); part names are made fit for it
 (`pdf.part_name`: no `::`, no control character).

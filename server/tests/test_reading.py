@@ -143,12 +143,12 @@ def test_read_correct_validate_generate(app_client, db):
     # during the generation: the pages without a validated text can be read, not the others; nothing is validated
     assert app_client.post(f"/api/documents/{doc}/reading", json={"pages": [2]}).json() == {"jobs": 0}
     assert app_client.post(f"/api/documents/{doc}/reading", json={"pages": [1, 2]}).json() == {"jobs": 1}
-    assert app_client.post(f"/api/documents/{doc}/reading/validate").status_code == 409
     chunks_before = chunks_text(app_client, doc)
     for job in lease(app_client):
         if job["kind"] == "ocr":
             answer(app_client, job)
     assert app_client.get(f"/api/documents/{doc}/reading").json()["pages"]["1"]["validated"] is False
+    assert app_client.post(f"/api/documents/{doc}/reading/validate").status_code == 409  # its part is being generated
     extract_all(app_client)
     assert chunks_text(app_client, doc) == chunks_before  # the chunks being generated do not move
     assert app_client.put(f"/api/documents/{doc}/pages/1/text", json={"text": "x", "validated": True}).status_code == 409

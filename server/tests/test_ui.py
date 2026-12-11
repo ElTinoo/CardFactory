@@ -741,7 +741,7 @@ def test_read_scanned_pages(page, live, tmp_path):
         return r.status; }""", doc_id)
     assert status == 200
     page.goto(f"{live}/#/doc/{doc_id}/prepare")
-    expect(page.locator(".panel", has_text="Préparation verrouillée")).to_contain_text("peuvent quand même être lues")
+    expect(page.locator(".busy-parts")).to_contain_text("peuvent quand même être lues")  # its part only (strict parts)
     pages = page.locator(".prep-page")
     expect(pages.nth(1).locator("button:has-text('Relire avec le modèle')")).to_be_visible()
     expect(pages.nth(0).locator("button:has-text('Relire avec le modèle')")).to_have_count(0)
@@ -1093,7 +1093,7 @@ def test_changing_the_text_after_the_generation(page, live, tmp_path):
     expect(page.locator(".doc-main")).to_contain_text("Des cartes existent déjà")
     page.click("button.chip:has-text('Exclure une zone')")
     line = page.locator(".prep-sheet").first
-    line.scroll_into_view_if_needed()
+    line.evaluate("el => window.scrollBy(0, el.getBoundingClientRect().top - 250)")  # its top below the sticky tools
     b = line.bounding_box()
     page.mouse.move(b["x"] + b["width"] * .05, b["y"] + b["height"] * .20)
     page.mouse.down()
@@ -1129,7 +1129,9 @@ def test_parts_of_a_document(page, live, tmp_path):
     path.write_bytes(to_bytes(build([p1, p2])))
     page.set_input_files("#file-input", str(path))
     page.wait_for_url(re.compile(r"#/doc/\d+$"))
-    page.wait_for_selector(".prep-page", timeout=30000)
+    expect(page.locator(".part-card")).to_have_count(2, timeout=30000)  # several parts: the document opens on them
+    page.click(".section-nav a:has-text('Préparation')")
+    page.wait_for_selector(".prep-page")
     labels = page.locator(".part-label")
     expect(labels).to_have_count(2)
     expect(labels.nth(1)).to_contain_text("Partie 2 : 2. Radio")
@@ -1168,53 +1170,98 @@ def test_parts_of_a_document(page, live, tmp_path):
     assert page.errors == []
 
 
-def test_reviewing_and_generating_a_part_again(page, live, tmp_path):
+def test_parts_prepared_and_generated_one_by_one(page, live, tmp_path):
     login(page)
-    p1 = PageSpec().heading("1. Engines", 18).paragraph(10, tag="ENG")
-    p2 = PageSpec().heading("2. Radio", 18).paragraph(10, tag="RAD")
-    path = tmp_path / "two.pdf"
-    path.write_bytes(to_bytes(build([p1, p2])))
+    pages = [PageSpec().heading(f"{i}. {name}", 18).paragraph(10, tag=name.upper()[:3])
+             for i, name in ((1, "Engines"), (2, "Radio"), (3, "Fuel"))]
+    path = tmp_path / "three.pdf"
+    path.write_bytes(to_bytes(build(pages)))
     page.set_input_files("#file-input", str(path))
     page.wait_for_url(re.compile(r"#/doc/\d+$"))
-    page.click("button:has-text('Générer les cartes')", timeout=30000)
-    page.click("button:has-text('Lancer la génération')")
-    expect(page.locator("text=/En attente : \\d+ morceau/")).to_be_visible()  # queued before the worker answers
+    cards = page.locator(".part-card")
+    expect(cards).to_have_count(3, timeout=30000)
+    expect(cards.nth(0)).to_contain_text("Prête à générer")
+    expect(cards.nth(2)).to_contain_text("3. Fuel")
+
+    # the first part: the profile and the deck of the document
+    cards.nth(0).locator("button:has-text('Générer')").click()
+    expect(page.locator("#part-deck-0")).to_be_visible()
+    cards.nth(0).locator(".part-form button.primary").click()
+    expect(cards.nth(0)).to_contain_text("Génération en cours")
+
+    # meanwhile: the last part is prepared, the one next to the part being generated is locked
+    cards.nth(2).locator("a:has-text('Préparer')").click()
+    page.wait_for_url(re.compile(r"#/doc/\d+/prepare/part/2$"))
+    expect(page.locator(".prep-page")).to_have_count(1)
+    expect(page.locator(".part-nav")).to_contain_text("partie 3 / 3")
+    expect(page.locator(".busy-parts")).to_contain_text("« 1. Engines »")
+    page.locator(".part-nav a:has-text('2. Radio')").click()
+    expect(page.locator(".prep-page[aria-label='Page 2'] button:has-text('Exclure la page')")).to_have_count(0)
+    page.locator(".part-nav a:has-text('3. Fuel')").click()
+    page.locator(".prep-page[aria-label='Page 3'] button:has-text('Exclure la page')").click()
+    page.click("button:has-text('Enregistrer et redécouper')")
+    page.click(".section-nav a:has-text('Parties')")
+    expect(cards).to_have_count(2, timeout=15000)  # part 3 excluded, part 1 still being generated
+    expect(cards.nth(0)).to_contain_text("Génération en cours")
+    if shots := os.environ.get("UI_SHOTS"):
+        page.screenshot(path=f"{shots}/parts-view.png")
+
     worker_answers(live, cards_answer())
-    expect(page.locator("text=Génération terminée.")).to_be_visible(timeout=15000)
-    page.click(".section-nav a:has-text('Cartes')")
+    expect(cards.nth(0)).to_contain_text("À relire", timeout=15000)
+    expect(cards.nth(0).locator(".big")).to_have_text(re.compile(r"^4\s*cartes à relire$"))
+    cards.nth(1).locator("button:has-text('Générer')").click()
+    expect(cards.nth(1).locator(".part-form")).to_be_visible()
+    expect(page.locator("#part-deck-1")).to_have_count(0)  # the document has its deck
+    cards.nth(1).locator(".part-form button.primary").click()
+    expect(cards.nth(1)).to_contain_text("Génération en cours")
+    worker_answers(live, cards_answer())
+    expect(cards.nth(1).locator(".big")).to_have_text(re.compile(r"^4\s*cartes à relire$"), timeout=15000)
 
-    panel = page.locator("#parts-panel")
-    rows = panel.locator(".part-row")
-    expect(rows).to_have_count(2)
-    expect(rows.nth(1)).to_contain_text("2. Radio")
-    expect(rows.nth(1)).to_contain_text("0 / 4 cartes relues")
-    page.select_option("#card-part", label="2. Radio")
-    expect(page.locator("button.chip[aria-pressed=true]")).to_have_text("À relire 4")
-
-    rows.nth(1).locator("button:has-text('Relire 4')").click()
+    cards.nth(1).locator("button:has-text('Relire')").click()
     expect(page.locator(".review-head")).to_contain_text("Partie : 2. Radio")
     expect(counter(page)).to_have_text("Relecture · carte 1 sur 4")
     page.keyboard.press("g")  # keep
     expect(counter(page)).to_have_text("Relecture · carte 2 sur 4")
     page.locator(".review-head a.back").click()
-    page.click(".section-nav a:has-text('Cartes')")
+    expect(cards).to_have_count(2)
 
-    rows.nth(1).locator("button:has-text('Régénérer')").click()
-    expect(rows.nth(1)).to_contain_text("3 cartes pas encore relues seront supprimées. 1 carte déjà relue reste")
+    cards.nth(1).locator("button:has-text('Régénérer')").click()
+    expect(cards.nth(1)).to_contain_text("3 cartes pas encore relues seront supprimées. 1 carte déjà relue reste")
     if shots := os.environ.get("UI_SHOTS"):
-        panel.scroll_into_view_if_needed()
         page.screenshot(path=f"{shots}/parts-regenerate.png")
-    rows.nth(1).locator("button:has-text('Régénérer et remplacer 3 cartes')").click()
-    expect(page.locator("text=En attente : 1 morceau")).to_be_visible(timeout=10000)
+    cards.nth(1).locator("button:has-text('Régénérer et remplacer 3 cartes')").click()
+    expect(cards.nth(1)).to_contain_text("Génération en cours")
     worker_answers(live, cards_answer())
-    expect(page.locator("text=Génération terminée.")).to_be_visible(timeout=15000)
-    page.click(".section-nav a:has-text('Cartes')")
-    expect(rows.nth(0)).to_contain_text("0 / 4 cartes relues")  # the other part did not move
-    expect(rows.nth(1)).to_contain_text("1 / 5 cartes relues")
+    expect(cards.nth(1).locator(".big")).to_have_text(re.compile(r"^4\s*cartes à relire$"), timeout=15000)
+    expect(cards.nth(1)).to_contain_text("5 cartes")
+    expect(cards.nth(0).locator(".big")).to_have_text(re.compile(r"^4\s*cartes à relire$"))  # the other part did not move
     page.check("#subdecks")
     expect(page.locator("#subdecks")).to_be_checked()
     doc = json.loads(page.evaluate("async () => JSON.stringify(await (await fetch('/api/documents/1')).json())"))
     assert doc["subdecks"] is True
+    page.click("a:has-text('← Vos documents')")
+    expect(page.locator(".doc-card:not(.part-card)")).to_contain_text("2 parties")
+    assert page.errors == []
+
+
+def test_cut_every_n_pages(page, live, tmp_path):
+    login(page)
+    pages = [PageSpec().heading("1. Manual", 18).paragraph(6, tag="P1")] + [PageSpec().paragraph(6, tag=f"P{i}") for i in range(2, 6)]
+    path = tmp_path / "manual.pdf"
+    path.write_bytes(to_bytes(build(pages)))
+    page.set_input_files("#file-input", str(path))
+    page.wait_for_url(re.compile(r"#/doc/\d+$"))
+    page.wait_for_selector(".prep-page", timeout=30000)  # one part: the preparation, as before
+    page.fill("#cut-every", "2")
+    page.click("button:has-text('Ajouter les coupures')")
+    expect(page.locator(".part-cut.pending")).to_have_count(2)
+    page.click("button:has-text('Enregistrer et redécouper')")
+    page.click(".section-nav a:has-text('Parties')", timeout=20000)
+    cards = page.locator(".part-card")
+    expect(cards).to_have_count(3)
+    for i, (name, pages_) in enumerate((("Pages 1–2", "p. 1–2"), ("Pages 3–4", "p. 3–4"), ("Page 5", "p. 5"))):
+        expect(cards.nth(i)).to_contain_text(name)
+        expect(cards.nth(i)).to_contain_text(pages_)
     assert page.errors == []
 
 

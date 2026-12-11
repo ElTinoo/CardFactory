@@ -264,6 +264,57 @@ def test_a_cut_on_a_page_read_by_the_model():
     assert "Suite du chapitre." in ex.chunks[-1].text and "Intro" not in ex.chunks[-1].text
 
 
+def _tail_doc():
+    """Chapter 1 ends with a tiny section: without strict parts, it goes with the start of chapter 2."""
+    p1 = PageSpec().heading("1. Engines", 20).paragraph(8, tag="EA").heading("1.9 Notes", 14).paragraph(1, tag="TAIL")
+    p2 = PageSpec().heading("2. Radio", 20).paragraph(8, tag="RA")
+    return [p1, p2]
+
+
+def _tags(ex):
+    return [(c.part_no, [t for t in ("EA", "TAIL", "RA") if t in c.text]) for c in ex.chunks]
+
+
+def test_strict_parts_never_share_a_chunk():
+    loose = _x(_tail_doc(), target_tokens=400)
+    assert _tags(loose) == [(0, ["EA"]), (1, ["TAIL", "RA"])]  # as before: unchanged without the rule
+    strict = _x(_tail_doc(), target_tokens=400, rules=pdf.Rules.parse({"strict_parts": True}))
+    assert _tags(strict) == [(0, ["EA", "TAIL"]), (1, ["RA"])]  # the tail goes back to its own part
+    assert pdf.Rules.parse({"strict_parts": True}).to_dict()["strict_parts"] is True
+    assert "strict_parts" not in pdf.Rules.parse({}).to_dict()
+
+
+def test_strict_parts_keep_tiny_parts_merged():
+    """A slide deck: a level-1 heading per slide; the tiny parts still vanish into chunks of a useful size."""
+    pages = [PageSpec().heading(f"{i}. Slide {i}", 20).paragraph(1) for i in range(1, 7)]
+    loose = _x(pages, target_tokens=400)
+    strict = _x(pages, target_tokens=400, rules=pdf.Rules.parse({"strict_parts": True}))
+    assert len(strict.chunks) == len(loose.chunks) < 6
+
+
+def test_cuts_on_pages_not_read_yet_make_empty_parts():
+    pages = [PageSpec(image=True) for _ in range(6)]
+    rules = pdf.Rules.parse({"strict_parts": True, "cuts": [{"page": 3, "y": 0, "cut": True, "name": "B"},
+                                                            {"page": 5, "y": 0, "cut": True, "name": "C"}]})
+    ranges = lambda ex: pdf.part_ranges([{"page": p.page, "top": p.top} for p in ex.parts], 6)  # noqa: E731
+    ex = _x(pages, rules=rules)
+    assert [p.name for p in ex.parts][1:] == ["B", "C"] and ex.chunks == [] and ranges(ex) == [(1, 2), (3, 4), (5, 6)]
+    assert [x["name"] for x in ex.layout[2]["parts"]] == ["B"] and ex.layout[2]["parts"][0]["no"] == 1
+    # page 4 read: its text belongs to B, which starts at page 3 all the same
+    ex = _x(pages, rules=rules, texts={4: "Page quatre."})
+    assert [(c.part_no, c.part) for c in ex.chunks] == [(1, "B")] and ranges(ex) == [(1, 2), (3, 4), (5, 6)]
+    ex = _x(pages, rules=rules, texts={1: "Page un.", 6: "Page six."})
+    assert [(c.part_no, c.part) for c in ex.chunks] == [(0, ex.parts[0].name), (2, "C")]
+
+
+def test_a_part_starting_mid_page_shares_its_page():
+    pages = _parts_doc()
+    y = _line(pages, 2, "R2")
+    ex = _x(pages, rules=pdf.Rules.parse({"cuts": [{"page": 2, "y": y, "cut": True}]}))
+    assert [p.top for p in ex.parts] == [True, True, False]
+    assert pdf.part_ranges([{"page": p.page, "top": p.top} for p in ex.parts], 2) == [(1, 1), (2, 2), (2, 2)]
+
+
 @pytest.mark.parametrize("bad", [
     {"cuts": [{"page": -1, "y": 0, "cut": True}]}, {"cuts": [{"page": 0, "y": 0, "cut": True}]},
     {"cuts": [{"page": 1}]}, {"cuts": [{"page": 1, "y": 0, "cut": True, "name": "x" * 101}]}, {"cuts": "x"},

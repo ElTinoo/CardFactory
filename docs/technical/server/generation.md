@@ -2,7 +2,7 @@
 title: Generation
 tags: [server, generation, llm]
 sources: [server/app/pipeline/generation.py, server/app/api/generation.py, server/app/figures.py, prompts/figure, prompts/figure-match, server/app/db/migrations/0023_figure_suggestions.sql]
-updated: 2026-12-10
+updated: 2026-12-11
 ---
 
 # Generation
@@ -27,6 +27,9 @@ chosen, else the profile's, through `profiles.deck_path`).
 `available` is the note type list of the last [Anki sync](anki-bridge.md); without a collection copy the API answers 409.
 
 `retry_failed` re-enqueues the first stage for chunks whose **last** job is `failed` and that have no draft.
+
+One part at a time: `generate_part` ([Parts](parts.md#generating-a-part--generationgenerate_part)) queues the chunks of a
+part without any job, the first one setting the document's profile and deck as `start_generation` does.
 
 ## Job context (`context_json`)
 Built by `_base_context`, so a result can be processed without reading mutable state:

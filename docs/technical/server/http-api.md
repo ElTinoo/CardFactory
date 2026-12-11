@@ -2,7 +2,7 @@
 title: HTTP API
 tags: [server, api]
 sources: [server/app/main.py, server/app/api/, server/app/worker_api/routes.py]
-updated: 2026-12-10
+updated: 2026-12-11
 ---
 
 # HTTP API
@@ -46,7 +46,7 @@ Error bodies are `{"detail": "…"}`; many messages are in French because the UI
 | PATCH | `/api/documents/{id}` | `{"title"?, "deck"?, "subdecks"?}`. `subdecks`: one sub-deck per part, for the cards not in Anki yet. `title` (1–200 chars, spaces normalized): the displayed name; cards already generated keep their source field and `src::` tag. `deck`: for the cards not in Anki yet; 409 before the first generation, 422 if empty |
 | GET | `/api/documents/{id}/layout` | the preparation: `{rules, pages: [{page, width, height, excluded, needs_ocr, chunks, lines: [{x0, y0, x1, y1, text, decision, heading}]}], locked, status}` |
 | GET | `/api/documents/{id}/placement` | where each card comes from on the pages ([Cards on the page](placement.md)) |
-| PUT | `/api/documents/{id}/preparation` | `{pages: {"3": "exclude"|"include"}, zones: [{page, mode: exclude|keep|restore, x0, y0, x1, y1}], cuts: [{page, y, cut, name}]}` (PDF points; cuts: [Extraction](extraction.md#parts)) → saved, document re-chunked; 409 while extracting or generating, or once purged; 422 invalid rules |
+| PUT | `/api/documents/{id}/preparation` | `{pages: {"3": "exclude"|"include"}, zones: [{page, mode: exclude|keep|restore, x0, y0, x1, y1}], cuts: [{page, y, cut, name}], strict_parts?}` (PDF points; cuts: [Extraction](extraction.md#parts); `strict_parts` left out: unchanged) → saved, document re-chunked; 409 while extracting, once purged, or while generating: the whole document without strict parts, else when a page changed is in a part being generated ([Parts](parts.md#the-lock--partslock_reason)); 422 invalid rules |
 | GET | `/api/documents/{id}/pages/{n}/image?w=&f=` | the page as PNG, or JPEG with `f=jpg` (the page viewer) (width 480, 960, 1440 or 2400), rendered in a child process and cached; 410 once the PDF is purged |
 | GET | `/api/documents/{id}/reading` | `{pages: {"3": {job: waiting/running/failed/null, error, text, validated, edited, prompt_version}}, zones: [{id, page, x0, y0, x1, y1, + same fields}], occlusions: [{id, page, x0, y0, x1, y1, title, masks, hide_all, validated, anki_state, media_synced, exported_at, job, error}], active, to_validate, status}` ([Reading pages](reading.md)) |
 | POST | `/api/documents/{id}/reading` | `{pages?: [n]}` (none: every page without text) → `{jobs}`; 409 once the generation started |
@@ -77,7 +77,8 @@ chunk_count, ocr_pages, drafts_total, drafts_to_review, purge_after, purged_at`.
 | GET | `/api/profiles` | `[{id, …ProfileSpec, default, origin, updated_at, documents, lessons}]` (`lessons`: active lessons, [Lessons](lessons.md)) |
 | POST | `/api/documents/{id}/generate` | `{"profile_id", "deck"?}` (default: the profile's deck) → `{"jobs", jobs_pending, jobs_done, jobs_failed, drafts}`; 409 if no collection copy, wrong status, already generated, unknown note type |
 | POST | `/api/documents/{id}/generate-changes` | `{"replace": n}` → `{jobs, deleted, …}` ([Changing the text after the generation](changes.md)); 409 if `n` is not the number of cards to delete, or nothing changed |
-| GET | `/api/documents/{id}/parts` | the parts: `[{no, name, pages, chunks, cards, replace, busy, failed, not_started}]` |
+| GET | `/api/documents/{id}/parts` | every part, empty ones included: `[{no, name, pages, chunks, cards, replace, busy, failed, not_started, to_read, to_validate, reading, to_send, in_anki, replace_gone, state}]` ([Parts](parts.md#the-state-of-a-part--partsoverview)) |
+| POST | `/api/documents/{id}/parts/{no}/generate` | `{"replace": n, "profile_id"?, "deck"?}` → `{jobs, deleted, …}`: the part's chunks without cards yet; 409 if `n` is not the number of cards not reviewed of passages gone from the part, if it is being generated or read |
 | POST | `/api/documents/{id}/parts/{no}/regenerate` | `{"replace": n, "profile_id"?}` → `{jobs, deleted, …}`; 409 if `n` is not the number of cards not reviewed of the part |
 | POST | `/api/documents/{id}/retry-failed` | relaunch failed chunks; same answer |
 | GET | `/api/documents/{id}/generation` | `{status, …progress}` (per-chunk progress, see [Generation](generation.md#progress-and-status)); also refreshes the status (lease-expiry failures) |

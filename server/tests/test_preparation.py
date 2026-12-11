@@ -117,7 +117,7 @@ def doc_id(auth_client):
 def test_layout_and_preparation_api(auth_client, doc_id, settings):
     layout = auth_client.get(f"/api/documents/{doc_id}/layout").json()
     assert len(layout["pages"]) == 4 and layout["locked"] is None
-    assert layout["rules"] == {"pages": {}, "zones": []}
+    assert layout["rules"] == {"pages": {}, "zones": [], "strict_parts": True}  # new documents: strict parts
 
     r = auth_client.put(f"/api/documents/{doc_id}/preparation", json={"pages": {"2": "exclude"}, "zones": []})
     assert r.status_code == 200 and r.json()["status"] == "uploaded"
@@ -146,7 +146,8 @@ def test_page_image(auth_client, doc_id, settings):
 
 
 def test_preparation_is_locked_while_generating(auth_client, doc_id, db):
-    db.execute("UPDATE documents SET status = 'generating' WHERE id = ?", (doc_id,))
+    """A document from before 0.7.0 (no strict parts): any generation locks all of it."""
+    db.execute("UPDATE documents SET status = 'generating', prep_rules_json = NULL WHERE id = ?", (doc_id,))
     assert "en cours" in auth_client.get(f"/api/documents/{doc_id}/layout").json()["locked"]
     r = auth_client.put(f"/api/documents/{doc_id}/preparation", json={"pages": {"1": "exclude"}})
     assert r.status_code == 409

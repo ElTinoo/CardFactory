@@ -72,6 +72,7 @@ class Line:
     marks: list[tuple[int, int]] = field(default_factory=list)  # highlighted parts of `text`
     cut: bool | None = None  # the user's choice: a part starts here (True), or not (False); None: level-1 headings do
     part_name: str = ""  # the user's name for the part starting here
+    cut_at: tuple[int, float] | None = None  # the user's cut it received, when made higher up (a page without text)
 
 
 @dataclass
@@ -115,6 +116,7 @@ class Part:
     page: int
     y: float
     auto: bool | None
+    top: bool = False  # nothing of its page comes before it: the previous part ends on the page before
 
 
 @dataclass
@@ -163,6 +165,8 @@ class Rules:
     pages: dict[int, str] = field(default_factory=dict)  # page → "exclude" | "include"
     zones: tuple[Zone, ...] = ()
     cuts: tuple["Cut", ...] = ()
+    # Every part kept is a strict border of the chunks: a part can then change, or be generated, without touching another.
+    strict_parts: bool = False
 
     @classmethod
     def parse(cls, data) -> "Rules":
@@ -205,14 +209,29 @@ class Rules:
             if cut.page < 0 or (cut.page == 0 and cut.cut is not None) or len(cut.name) > MAX_PART_NAME:
                 raise ValueError("partie invalide")
             cuts.append(cut)
-        return cls(pages, tuple(zones), tuple(cuts))
+        return cls(pages, tuple(zones), tuple(cuts), bool(data.get("strict_parts")))
 
     def to_dict(self) -> dict:
         out = {"pages": {str(k): v for k, v in sorted(self.pages.items())},
                "zones": [asdict(z) for z in self.zones]}
         if self.cuts:
             out["cuts"] = [asdict(c) for c in self.cuts]
+        if self.strict_parts:
+            out["strict_parts"] = True
         return out
+
+    @staticmethod
+    def changed_pages(old: "Rules", new: "Rules") -> set[int] | None:
+        """The pages whose text the change can touch (None: all of them). Renaming a part touches none: the text stays."""
+        if old.strict_parts != new.strict_parts:
+            return None
+        pages = {n for n in old.pages.keys() | new.pages.keys() if old.pages.get(n) != new.pages.get(n)}
+        pages |= {z.page for z in set(old.zones) ^ set(new.zones)}
+        borders = lambda r: {(c.page, c.y): c.cut for c in r.cuts if c.page > 0 and c.cut is not None}  # noqa: E731
+        a, b = borders(old), borders(new)
+        for page, _ in (k for k in a.keys() | b.keys() if a.get(k) != b.get(k)):
+            pages |= {page - 1, page}  # the part before grows or shrinks too
+        return pages
 
     def zones_on(self, page: int, mode: str) -> list[Zone]:
         return [z for z in self.zones if z.page == page and z.mode == mode]
@@ -220,15 +239,29 @@ class Rules:
     def first_part_name(self) -> str:
         return next((c.name for c in self.cuts if c.page == 0), "")
 
-    def mark_cuts(self, lines: list["Line"]) -> None:
-        """Each cut belongs to the first line of its page at or below `y` (the user clicks between two lines)."""
-        for cut in self.cuts:
-            if cut.page == 0:
+    def mark_cuts(self, lines: list["Line"]) -> list["Cut"]:
+        """Each cut belongs to the first line at or below `y` (the user clicks between two lines). A cut on a page without
+        text (not read yet) goes to the next line, the part still starting at its page. Returns the cuts left without a
+        line of their own (another cut took it, or no text follows): their parts are empty."""
+        alone = []
+        taken: dict[int, "Cut"] = {}
+        for cut in sorted((c for c in self.cuts if c.page > 0), key=lambda c: (c.page, c.y)):
+            line = next((x for x in lines if x.page > cut.page or (x.page == cut.page and (x.y0 + x.y1) / 2 >= cut.y - 1)),
+                        None)
+            if line is not None and line.page != cut.page and cut.cut is not True:
+                line = None  # a merge or a name only applies on its own page
+            if line is None:
+                if cut.cut is True:
+                    alone.append(cut)
                 continue
-            line = next((x for x in lines if x.page == cut.page and (x.y0 + x.y1) / 2 >= cut.y - 1), None)
-            if line is not None:
-                line.cut = cut.cut if cut.cut is not None else line.cut
-                line.part_name = cut.name or line.part_name
+            if cut.cut is True and id(line) in taken:
+                alone.append(taken[id(line)])  # the first of two cuts before the same text: an empty part
+            if cut.cut is True:
+                taken[id(line)] = cut
+            line.cut = cut.cut if cut.cut is not None else line.cut
+            line.part_name = cut.name or line.part_name
+            line.cut_at = (cut.page, cut.y) if line.page != cut.page else None
+        return alone
 
 
 @dataclass(frozen=True)
@@ -614,7 +647,8 @@ def build_sections(
             return False
         flush_paragraph()
         hard[0] += line.cut is True
-        part = Part(part_name(line.part_name or line.text), line.page, (line.y0 + line.y1) / 2, line.cut is None)
+        page, y = line.cut_at or (line.page, (line.y0 + line.y1) / 2)
+        part = Part(part_name(line.part_name or line.text), page, y, line.cut is None)
         if not any(s.paragraphs for s in sections if s.part == len(parts) - 1):
             parts[-1], named_by[-1] = part, None if line.part_name or level is None else line  # nothing yet: same part
         else:
@@ -736,8 +770,12 @@ def _merge_small(groups: list[list[Section]], min_chars: int, max_chars: int) ->
     out: list[list[Section]] = []
     carry: list[Section] = []
     for group in groups:
-        if carry and carry[0].hard != group[0].hard:  # never across a cut of the user
-            out.append(carry)
+        if carry and carry[0].hard != group[0].hard:  # never across a cut of the user: back into the chunk before
+            if (out and out[-1][0].hard == carry[0].hard and out[-1][-1].part == carry[0].part
+                    and _size(out[-1]) + _size(carry) <= max_chars):
+                out[-1] = out[-1] + carry  # the tiny end of a part
+            else:
+                out.append(carry)
             carry = []
         group = carry + group
         carry = []
@@ -803,6 +841,60 @@ def build_chunks(sections: list[Section], target_tokens: int, parts: list[Part] 
 
 
 # --- entry point --------------------------------------------------------------------------
+
+
+def _strict_chunks(sections: list[Section], target_tokens: int, parts: list[Part],
+                   used: list[int]) -> tuple[list[Chunk], list[int]]:
+    """Chunk again, every part kept being a strict border. A part that vanished (too small: a slide's heading) stays
+    with the kept part before it, so that slide decks still get chunks of a useful size."""
+    def rank(part: int) -> int:
+        return max(0, sum(1 for u in used if u <= part) - 1)
+
+    strict = [Section(s.path, s.level, s.paragraphs, s.part, (s.hard, rank(s.part))) for s in sections]
+    again: list[int] = []
+    return build_chunks(strict, target_tokens, parts, again), again
+
+
+def _with_empty_parts(chunks: list[Chunk], parts: list[Part], used: list[int], alone: list["Cut"],
+                      kept: list[Line], unread: set[int], first_name: str) -> tuple[list[Chunk], list[Part]]:
+    """The parts in their order: those with text, the first one always, and those of cuts without text after them
+    (pages not read yet). Chunks are numbered again accordingly; `top` tells where the previous part ends."""
+    out = [(parts[i], n) for n, i in enumerate(used)]
+    if 0 not in used and (not used or parts[used[0]].auto is False):
+        out.append((parts[0], None))  # nothing read before the user's first cut (a tiny first part merged stays merged)
+    starts = {(p.page, p.y) for p, _ in out}
+    for cut in alone:
+        if (cut.page, cut.y) not in starts:
+            out.append((Part(part_name(cut.name or f"Pages à partir de {cut.page}"), cut.page, cut.y, False), None))
+            starts.add((cut.page, cut.y))
+    out.sort(key=lambda x: (x[0].page if x[0].auto is not None else 0, x[0].y if x[0].auto is not None else -1))
+    if out and out[0][0].auto is False and any(n < out[0][0].page for n in unread):
+        # the user's first cut comes after pages not read yet: they make a first part, empty for now
+        out.insert(0, (Part(part_name(first_name), 0, 0, None), None))
+    first_y: dict[int, float] = {}
+    for line in kept:
+        first_y.setdefault(line.page, (line.y0 + line.y1) / 2)
+    for p, _ in out:
+        p.top = p.auto is None or p.page not in first_y or first_y[p.page] >= p.y - 1
+    number = {old: new for new, (_, old) in enumerate(out) if old is not None}
+    for c in chunks:
+        c.part_no = number[c.part_no]
+    return chunks, [p for p, _ in out]
+
+
+def part_ranges(starts: list[dict], page_count: int) -> list[tuple[int, int]]:
+    """Pages of each part, from where they start ({page, top}, in order): the first from page 1, each to the page
+    before the next one when that one starts at the top of its page, else to its page (shared)."""
+    out = []
+    for i, p in enumerate(starts):
+        start = 1 if i == 0 else max(1, p["page"])
+        if i + 1 < len(starts):
+            nxt = starts[i + 1]
+            end = nxt["page"] - 1 if nxt.get("top") else nxt["page"]
+        else:
+            end = page_count
+        out.append((start, max(start, end)))
+    return out
 
 
 def guess_title(doc: pymupdf.Document, first_page_lines: list[Line], fallback: str) -> str:
@@ -890,7 +982,7 @@ def extract(doc: pymupdf.Document, *, target_tokens: int, fallback_title: str = 
         decisions[n] = page_decisions
 
     body = body_style([line for line in kept if line.read is None])
-    rules.mark_cuts(kept)
+    alone = rules.mark_cuts(kept)
     sections, headings, parts = build_sections(kept, body, doc.page_count)
     title = guess_title(doc, raw.get(1, []), next((b.text for b in kept if b.read), fallback_title))
     if parts[0].auto is None:  # the first part, before any cut
@@ -898,7 +990,10 @@ def extract(doc: pymupdf.Document, *, target_tokens: int, fallback_title: str = 
         parts[0].name = part_name(rules.first_part_name() or (first.path[0] if first else title))
     used: list[int] = []
     chunks = build_chunks(sections, target_tokens, parts, used)
-    parts = [parts[i] for i in used]
+    if rules.strict_parts and len(used) > 1:
+        chunks, used = _strict_chunks(sections, target_tokens, parts, used)
+    unread = {n for n, i in infos.items() if i.needs_ocr}
+    chunks, parts = _with_empty_parts(chunks, parts, used, alone, kept, unread, rules.first_part_name() or title)
     heading_level = {(h.page, h.text): h.level for h in headings}
     layout = [layout_page(n, sizes[n], infos[n], decisions[n], heading_level, chunks, parts) for n in raw]
     return Extraction(

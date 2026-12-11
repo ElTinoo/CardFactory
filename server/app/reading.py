@@ -249,9 +249,11 @@ def handle_result(conn: sqlite3.Connection, job: sqlite3.Row, raw: Any, now: int
 
 def _rechunk(conn: sqlite3.Connection, doc_id: int) -> None:
     """Chunk again; during an extraction, the extractor sees by itself that the texts changed."""
-    conn.execute("UPDATE documents SET status = ?, error = NULL WHERE id = ? AND status IN (?, ?, ?, ?, ?)",
+    # during a generation, only with strict parts: the API checked that the page is not in a part being generated
+    conn.execute("UPDATE documents SET status = ?, error = NULL WHERE id = ? AND (status IN (?, ?, ?, ?, ?)"
+                 " OR (status = ? AND json_extract(prep_rules_json, '$.strict_parts') = 1))",
                  (documents.UPLOADED, doc_id, documents.CHUNKED, documents.ERROR,
-                  documents.IN_REVIEW, documents.VALIDATED, documents.IN_ANKI))
+                  documents.IN_REVIEW, documents.VALIDATED, documents.IN_ANKI, documents.GENERATING))
 
 
 def validated(conn: sqlite3.Connection, doc_id: int) -> dict[str, dict]:
@@ -301,13 +303,16 @@ def save_text(conn: sqlite3.Connection, doc_id: int, text: str, validated: bool,
     return changed
 
 
-def validate_all(conn: sqlite3.Connection, doc_id: int, now: int) -> tuple[int, list[int]]:
-    """(texts validated, the zones among them)."""
+def validate_all(conn: sqlite3.Connection, doc_id: int, now: int,
+                 pages: tuple[int, int] | None = None) -> tuple[int, list[int]]:
+    """(texts validated, the zones among them). `pages`: only those of this range (a part)."""
+    a, b = pages or (0, 1 << 30)
     with queue.immediate(conn):
         zones = [r[0] for r in conn.execute("SELECT id FROM page_zones WHERE document_id = ? AND validated = 0"
-                                            " AND text IS NOT NULL ORDER BY id", (doc_id,))]
+                                            " AND text IS NOT NULL AND page_no BETWEEN ? AND ? ORDER BY id", (doc_id, a, b))]
         n = sum(conn.execute(f"UPDATE {table} SET validated = 1, updated_at = ? WHERE document_id = ? AND validated = 0"
-                             " AND text IS NOT NULL", (now, doc_id)).rowcount for table in ("page_texts", "page_zones"))
+                             " AND text IS NOT NULL AND page_no BETWEEN ? AND ?", (now, doc_id, a, b)).rowcount
+                for table in ("page_texts", "page_zones"))
         if n:
             _rechunk(conn, doc_id)
     return n, zones

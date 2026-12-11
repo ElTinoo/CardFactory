@@ -2,7 +2,7 @@
 title: Web UI (PWA)
 tags: [server, web, ui]
 sources: [server/web/]
-updated: 2026-12-06
+updated: 2026-12-11
 ---
 
 # Web UI (PWA)
@@ -76,14 +76,31 @@ pages out are greyed and hatched, with their reason. Tools: Consulter, Exclure u
 zone, Parties (a click puts a cut at the next line; each part shows a bar with Renommer and ×, to merge it with the
 previous one; `partMarkers`) (draw with mouse or finger: `touch-action: none` only while a drawing tool is on), page toggle (exclude, force
 in, undo the rule), "Ne garder que les pages a à b". Changes stay local until "Enregistrer et redécouper"
-(`PUT /preparation`), then the view follows the re-chunking. Read-only while cards are generated and once the PDF is purged. Once cards exist, `changesPanel` (Génération) says what an update will do, then does it
+(`PUT /preparation`), then the view follows the re-chunking. Read-only while cards are generated (with strict parts, only the pages of the parts being generated) and once the PDF is purged. Once cards exist, `changesPanel` (Génération) says what an update will do, then does it
 ([Changing the text after the generation](changes.md)). Overlay positions are set in %
 through the CSSOM.
 
-### Parts (`partsPanel`)
-Above the list of cards: each part with its pages, its cards reviewed, "Relire" (`#/review/<id>/part/<no>`, the review of
-this part only) and "Régénérer", which says how many cards will be deleted and which stay, with a choice of profile. A
-select filters the list by part. A checkbox puts each part in its own sub-deck (`PATCH {subdecks}`).
+### Parts view (`partsSection`)
+`#/doc/<id>/parts`, the first section and the landing view of a document of two parts or more (`documentView`; a single
+part keeps the former views). A grid of fiches like the documents' (`partCard`): "Partie N · state" (`PART_STATE`), the
+name, its pages and cards, what is left to read or validate, a big number and the main action of its state
+([Parts](parts.md#the-state-of-a-part--partsoverview)); links Préparer, Relire / Voir les cartes, and "Régénérer".
+"Générer", "Mettre à jour" and "Régénérer" open a form in place (`generateForm`): the profile, and the deck the first time;
+how many cards will be deleted and which stay. The header counts pages, parts and parts in Anki, with "Générer les N
+parties prêtes". "Séparer les parties" shows on a document without strict parts. The sub-deck checkbox
+(`PATCH {subdecks}`) is under the grid. While a part is generated, the view follows it (`refreshGenerating` →
+`refreshParts`, not while a form is open). The documents list shows "N parties · M dans Anki".
+
+A document of one part keeps the panel above its cards (`partsPanel`): "Relire" and "Régénérer". A select filters the list
+of cards by part.
+
+### Preparation of one part
+`#/doc/<id>/prepare/part/<no>`: only the pages of the part (`layout.parts`), with "← previous · partie i / n · next →" and
+a link to the whole document; "Lire les pages" and "Tout valider" (`?first=&last=`) stay in the part. The pages of a part
+being generated (`layout.busy_pages`, with the page on each side) are read-only (`lockedAt`): no rule, zone, cut or text
+change there, the rest of the document is open; a panel names the part. "Couper toutes les N pages" (outside a part) puts
+a cut at the top of every N-th page, read or not, named "Pages a–b" (the first part too). A click with the Parties tool
+on a page without a kept line cuts at its top (`y` 0).
 
 ### Chunk text (`highlight`)
 Shows the learner's highlights (`<mark>` tags, underlined) and the card's quote (yellow background), as text nodes only.

@@ -113,3 +113,20 @@ def test_document_sha256_unique(db):
     db.execute("INSERT INTO documents (filename, sha256, created_at) VALUES ('a.pdf', 'h', 0)")
     with pytest.raises(sqlite3.IntegrityError):
         db.execute("INSERT INTO documents (filename, sha256, created_at) VALUES ('b.pdf', 'h', 0)")
+
+
+def test_0024_strict_parts_for_documents_without_cards(tmp_path):
+    conn = connect(tmp_path / "app.db")
+    before = [m for m in available_migrations() if m.version < 24]
+    migrate(conn, before)
+    insert = ("INSERT INTO documents (filename, sha256, size_bytes, status, created_at, prep_rules_json)"
+              " VALUES (?, ?, 1, ?, 0, ?)")
+    conn.execute(insert, ("a.pdf", "a", "chunked", None))
+    conn.execute(insert, ("b.pdf", "b", "chunked", '{"pages": {"2": "exclude"}, "zones": []}'))
+    conn.execute(insert, ("c.pdf", "c", "in_review", None))
+    conn.execute("INSERT INTO chunks (document_id, idx, text) VALUES (3, 0, 'x')")
+    migrate(conn)
+    rows = conn.execute("SELECT status, prep_rules_json FROM documents ORDER BY id").fetchall()
+    assert rows[0][0] == "uploaded" and '"strict_parts":true' in rows[0][1]
+    assert rows[1][0] == "uploaded" and '"2":"exclude"' in rows[1][1] and '"strict_parts":true' in rows[1][1]
+    assert tuple(rows[2]) == ("in_review", None)  # generated: switched over by the user

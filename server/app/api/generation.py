@@ -8,7 +8,7 @@ from fastapi import Body, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field, ValidationError
 
-from app import documents, lessons, profiles, review, transfer
+from app import documents, lessons, parts, profiles, review, transfer
 from app.api import protected
 from app.config import Settings
 from app.deps import Clock, db_conn, get_app_settings, get_clock
@@ -157,11 +157,34 @@ class RegenerateBody(BaseModel):
     profile_id: int | None = None  # None: the document's
 
 
+class PartGenerateBody(BaseModel):
+    replace: int = Field(default=0, ge=0)  # cards not reviewed of passages gone from the part, that the user agreed to lose
+    profile_id: int | None = None  # None: the document's (required for its first generation)
+    deck: str | None = Field(default=None, max_length=500)  # the first generation only; None: the profile's
+
+
 @protected.get("/documents/{doc_id}/parts", tags=["generation"])
-def document_parts(doc_id: int, conn: Conn) -> list[dict]:
+def document_parts(doc_id: int, conn: Conn, settings: AppSettings) -> list[dict]:
+    """Every part, with its pages, what is left to prepare, its chunks and cards, and its state (app/parts.py)."""
+    doc = documents.get(conn, doc_id)
+    if doc is None:
+        raise HTTPException(404, "document not found")
+    generation.refresh_document_status(conn, doc_id)
+    return parts.overview(conn, settings, doc, generation.parts(conn, doc_id))
+
+
+@protected.post("/documents/{doc_id}/parts/{part_no}/generate", tags=["generation"])
+def generate_part(doc_id: int, part_no: int, body: PartGenerateBody, request: Request, conn: Conn, settings: AppSettings,
+                  clock: Now) -> dict:
+    """Generate the chunks of one part without cards yet; another part may be being generated (strict parts)."""
     if documents.get(conn, doc_id) is None:
         raise HTTPException(404, "document not found")
-    return generation.parts(conn, doc_id)
+    try:
+        jobs, deleted = generation.generate_part(conn, doc_id, part_no, body.replace, body.profile_id, body.deck,
+                                                 lambda: available_note_types(request), settings, clock())
+    except generation.GenerationError as exc:
+        raise HTTPException(409, str(exc)) from None
+    return {"jobs": jobs, "deleted": deleted, **generation.progress(conn, doc_id)}
 
 
 @protected.post("/documents/{doc_id}/parts/{part_no}/regenerate", tags=["generation"])

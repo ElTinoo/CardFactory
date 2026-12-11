@@ -117,11 +117,11 @@ def test_only_the_changed_chunk_is_generated(api):
     r = api.post("generate-changes", replace=3).json()
     assert (r["jobs"], r["deleted"]) == (1, 3) and api.get()["status"] == "generating"
 
-    # meanwhile the text cannot change
-    assert "en cours" in api.get("/layout")["locked"]
+    # meanwhile the text of its part cannot change (strict parts: only its pages, and the pages next to them, are locked)
+    layout = api.get("/layout")
+    assert layout["locked"] is None and set(layout["busy_pages"]) == {"1", "2", "3"}
     assert api.client.put(f"/api/documents/{api.id}/preparation", json={"pages": {}}).status_code == 409
-    assert api.post("reextract").status_code == 409
-    assert api.post("reading/validate").status_code == 409  # pages can be read meanwhile, not validated (test_reading)
+    assert api.post("reextract").status_code == 409  # the chunk size: the whole document
 
     assert run_worker(api.client, lambda stage: single_cards(1)) == [("single", "done")]
     assert api.get()["status"] == "in_review" and api.changes() is None

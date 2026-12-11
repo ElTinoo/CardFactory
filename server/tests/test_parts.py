@@ -27,7 +27,7 @@ def test_generating_a_part_again(api, db):  # noqa: F811
     r = api.post(path, replace=1, profile_id=profile_id(api.client, "two"))
     assert r.status_code == 200 and (r.json()["jobs"], r.json()["deleted"]) == (1, 1)
     assert api.get()["status"] == "generating" and api.get("/parts")[1]["busy"] == 1
-    assert api.post("parts/0/regenerate", replace=3).status_code == 409  # one at a time
+    assert api.post("parts/1/regenerate", replace=0).status_code == 409  # this part is already being generated
 
     answers = {"facts": facts_answer(), "cards": cards_for_facts()}
     assert [s for s, _ in run_worker(api.client, answers.__getitem__)] == ["facts", "cards"]  # the other profile
