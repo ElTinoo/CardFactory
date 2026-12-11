@@ -4,6 +4,8 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-12
+
 A big document is prepared, generated and reviewed part by part. **Upgrading from 0.6.0**: back up, set
 `CARDFACTORY_IMAGE_TAG=0.7.0` in `.env` and rebuild (`docs/deployment.md`, "Updates"). The database is migrated at the
 first start (schema v24); going back needs the backup. The documents without any card are chunked again once, at the
