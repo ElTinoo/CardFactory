@@ -9,6 +9,15 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
   pointer, a placeholder shows where it lands, the others move aside), with a long press on a phone, or with Alt +
   arrows. The order is saved on the server (migration v25: the documents keep their current order; a new one comes
   first).
+- **A table of contents in the preparation**, like Word's navigation pane: the parts and the headings under them; a
+  click goes there (in another part's preparation too), the place being read is highlighted, a part folds, is renamed
+  or merged, and "+" starts a new part at a heading.
+- **Add a part from the Parties view** ("+ Ajouter une partie": from the top of a page, with a name, or placed exactly in
+  the preparation); the Parties tool now says how to place one.
+
+### Fixed
+- Opening a document while another one was being generated or chunked could show that other document: its refresh,
+  answered late, drew over the page. A view started before a navigation no longer draws anything.
 
 ## [0.7.0] — 2026-12-12
 

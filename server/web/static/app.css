@@ -479,3 +479,36 @@ body.prep-wide .prep-read { grid-template-columns: minmax(0, 3fr) minmax(320px, 
 .doc-placeholder { border: 2px dashed var(--line-strong); border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 6%, transparent); }
 body.doc-dragging, body.doc-dragging * { cursor: grabbing !important; user-select: none; -webkit-user-select: none; }
 @media (prefers-reduced-motion: reduce) { .doc-card.dragging { transform: none; } }
+
+/* The table of contents of the preparation (like Word's navigation pane): sticky in the side column */
+.doc-side:has(.toc) { align-self: stretch; }
+.toc { position: sticky; top: 80px; padding: 10px 8px; }
+.toc > summary { cursor: pointer; padding: 2px 6px 8px; list-style-position: inside; }
+.toc-list { position: relative; list-style: none; margin: 0; padding: 0; max-height: calc(100vh - 150px); overflow: auto; overscroll-behavior: contain; }
+.toc-list li { display: flex; align-items: center; gap: 2px; border-radius: 8px; }
+.toc-go { flex: 1; min-width: 0; text-align: left; background: none; border: 0; box-shadow: none; padding: 5px 6px; border-radius: 8px;
+  color: var(--text); font: inherit; font-size: 14px; line-height: 1.3; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toc-go:hover { background: var(--surface-2); }
+.toc-part .toc-go { font-weight: 600; }
+.toc-no { display: inline-block; min-width: 1.6em; color: var(--muted); font-variant-numeric: tabular-nums; }
+.toc-h2 .toc-go { padding-left: 28px; }
+.toc-h3 .toc-go { padding-left: 44px; font-size: 13px; }
+.toc-h4 .toc-go { padding-left: 60px; font-size: 13px; color: var(--muted); }
+.toc-merged .toc-go { padding-left: 28px; color: var(--muted); text-decoration: line-through; }
+.toc-new .toc-go { color: var(--accent-soft-text); }
+.toc-list li.current { background: var(--accent-soft); }
+.toc-list li.current .toc-go, .toc-list li.current .toc-go:hover { color: var(--accent-soft-text); background: none; }
+.toc-fold, .toc-act { flex: none; background: none; border: 0; box-shadow: none; padding: 4px 6px; min-width: 28px; border-radius: 6px;
+  color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
+.toc-fold:hover, .toc-act:hover { background: var(--surface-2); color: var(--text); }
+.toc-act { opacity: .35; }
+.toc-list li:hover .toc-act, .toc-act:focus-visible, .toc-list li.current .toc-act { opacity: 1; }
+@media (hover: none) { .toc-act { opacity: .8; } }
+.toc-empty { padding: 6px; }
+.parts-hint { margin: 8px 0 0; }
+.part-add { margin: 12px 0; }
+/* the large format keeps only the table of contents in the side column */
+body.prep-wide .doc-side:has(.toc) { display: flex; flex: 0 0 250px; }
+body.prep-wide .doc-side > :not(.toc) { display: none; }
+body.prep-wide .doc-side:has(.toc:not([open])) { flex-basis: auto; }
+@media (max-width: 900px) { .toc { position: static; } .toc-list { max-height: 50vh; } }

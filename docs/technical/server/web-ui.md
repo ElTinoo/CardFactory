@@ -80,6 +80,11 @@ in, undo the rule), "Ne garder que les pages a à b". Changes stay local until "
 ([Changing the text after the generation](changes.md)). Overlay positions are set in %
 through the CSSOM.
 
+### Navigation and late answers
+Each navigation has a number (`routeSeq`, `here()`): a view still loading from before, such as a refresh of a document
+being generated answered after another document was opened, draws nothing (`documentsView`, `documentView`,
+`refreshGenerating`, `refreshParts`, the Laboratory), and a refresh scheduled by `poll` does not run on another page.
+
 ### Moving a document (`sortable`)
 On the home page, a card is moved with the mouse past 6 px (a click stays a click, and the click ending a move opens
 nothing), with a long press (400 ms) on a touch screen (a touch that moves sooner scrolls the page), or with Alt + arrows
@@ -103,6 +108,23 @@ parties prêtes". "Séparer les parties" shows on a document without strict part
 
 A document of one part keeps the panel above its cards (`partsPanel`): "Relire" and "Régénérer". A select filters the list
 of cards by part.
+
+### Table of contents of the preparation (`drawToc`)
+Like Word's navigation pane, in the side column (sticky; in the large format it is all the column shows; folded by
+default on a narrow screen): the parts (numbered, with their first page; merged ones struck through, new ones "à
+enregistrer") and, under each, the headings of levels 1 to 3 found by the extraction. A click scrolls to the line
+(`goTo`, under the sticky tools); a heading of a page not shown (another part's preparation) opens that part, at that
+place (`prepScroll`). The entry of the place being read is highlighted (`markCurrent`, on scroll; the clicked entry stays
+highlighted until the user scrolls by himself: `tocPinned`). A part folds (▾/▸), is renamed (✎) or merged with the one
+before (×); "+" on a heading starts a part there, named after it (`addCut`). It is drawn again with every rule changed
+(`refreshBar`). The markers on the pages and the table of contents share `partOps`.
+
+### Adding a part
+- In the preparation: the Parties tool (a click just above a line; at the top of a page without a kept line), "+" in the
+  table of contents, or "Couper toutes les N pages". With the tool on, a hint says how (`partsHint`).
+- In the Parties view: "+ Ajouter une partie" (`addPartForm`): a part from the top of page N with a name (the layout's
+  rules plus a cut, `PUT /preparation`), or "Placer dans la préparation", which opens it with the Parties tool on
+  (`prepTool`).
 
 ### Preparation of one part
 `#/doc/<id>/prepare/part/<no>`: only the pages of the part (`layout.parts`), with "← previous · partie i / n · next →" and

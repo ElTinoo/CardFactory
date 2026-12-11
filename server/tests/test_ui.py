@@ -452,10 +452,11 @@ def test_preparation(page, live, tmp_path):
     # large format: the same pages and tools across the screen, from the page enlarged
     page.click("button[aria-label='Agrandir la page 3']")
     expect(page.locator("body")).to_have_class(re.compile("prep-wide"))
-    expect(page.locator(".doc-side")).to_be_hidden()
+    expect(page.locator(".doc-side > .fiche")).to_be_hidden()  # the large format keeps only the table of contents
+    expect(page.locator(".toc")).to_be_visible()
     expect(page.locator(".prep-page").nth(2).locator(".prep-head")).to_be_in_viewport()
     expect(page.locator(".prep-page img").first).to_have_attribute("src", re.compile(r"w=1440"))
-    assert page.locator(".prep-page").first.bounding_box()["width"] > 1000
+    assert page.locator(".prep-page").first.bounding_box()["width"] > 900  # beside the table of contents
     if shots := os.environ.get("UI_SHOTS"):
         page.locator(".prep-page").nth(2).screenshot(path=f"{shots}/prep-wide.png")
     # zoom: − and + by 25 %, the slider, back to 100 % on its value
@@ -1531,3 +1532,141 @@ def test_move_a_document_on_a_touch_screen(ui_browser, live, tmp_path):
     page.wait_for_function("async () => (await (await fetch('/api/documents')).json())[2].title === 'Charlie'")
     assert errors == []
     context.close()
+
+
+def test_a_late_refresh_does_not_open_another_document(page, live, tmp_path):
+    """A document being generated refreshes itself; its answer, late, must not replace the document opened meanwhile."""
+    login(page)
+    upload_and_generate(page, live, tmp_path, "DONE", "done.pdf")  # document 1, at rest
+    page.goto(f"{live}/#/")
+    p = PageSpec().heading("1. Running", 16).paragraph(4, tag="RUN")
+    path = tmp_path / "running.pdf"
+    path.write_bytes(to_bytes(build([p])))
+    page.set_input_files("#file-input", str(path))
+    page.wait_for_url(re.compile(r"#/doc/2$"))
+    page.click("button:has-text('Générer les cartes')", timeout=30000)
+    page.click("button:has-text('Lancer la génération')")
+    expect(page.locator("text=/En attente : \\d+ morceau/")).to_be_visible()
+
+    # the next refresh of document 2 answers late: document 1 is opened meanwhile, and document 2 finishes
+    page.evaluate("""() => {
+        const real = window.fetch;
+        window.lateSeen = false;
+        window.fetch = async (url, opts) => {
+            if (!window.lateSeen && String(url).endsWith('/documents/2/generation')) { window.lateSeen = true; await new Promise((ok) => setTimeout(ok, 2500)); }
+            return real(url, opts);
+        };
+    }""")
+    page.wait_for_function("() => window.lateSeen", timeout=10000)
+    page.evaluate("location.hash = '#/doc/1/cards'")
+    expect(page.locator(".doc-title")).to_have_text("1. Recovery")
+    worker_answers(live, cards_answer())
+    page.wait_for_timeout(4000)
+    expect(page.locator(".doc-title")).to_have_text("1. Recovery")
+    assert page.url.endswith("#/doc/1/cards")
+
+
+def chapters_pdf(tmp_path):
+    pages = []
+    for i, name in enumerate(("Engines", "Radio", "Fuel"), 1):
+        p = PageSpec().heading(f"{i}. {name}", 20).paragraph(5, tag=f"{name.upper()[:3]}A")
+        p.heading(f"{i}.1 {name} checks", 14).paragraph(5, tag=f"{name.upper()[:3]}B")
+        pages.append(p)
+    path = tmp_path / "chapters.pdf"
+    path.write_bytes(to_bytes(build(pages)))
+    return path
+
+
+def test_table_of_contents_of_the_preparation(page, live, tmp_path):
+    login(page)
+    page.set_input_files("#file-input", str(chapters_pdf(tmp_path)))
+    page.wait_for_url(re.compile(r"#/doc/\d+$"))
+    expect(page.locator(".part-card")).to_have_count(3, timeout=30000)
+    page.click(".section-nav a:has-text('Préparation')")
+    toc = page.locator(".toc")
+    expect(toc.locator(".toc-part")).to_have_count(3)
+    expect(toc.locator(".toc-part").nth(1)).to_contain_text("2. Radio")
+    expect(toc.locator(".toc-h3, .toc-h2")).to_have_count(3)  # the sections under the chapters
+
+    # a click goes there, and the place being read is highlighted
+    toc.locator(".toc-go", has_text="3.1 Fuel checks").click()
+    page.wait_for_function("() => window.scrollY > 300")
+    expect(toc.locator("li.current")).to_contain_text("3.1 Fuel checks", timeout=5000)
+    if shots := os.environ.get("UI_SHOTS"):
+        page.screenshot(path=f"{shots}/toc.png")
+    toc.locator(".toc-go", has_text="1. Engines").click()
+    expect(toc.locator("li.current")).to_contain_text("Engines", timeout=5000)
+
+    # fold a part
+    toc.locator(".toc-part").nth(0).locator(".toc-fold").click()
+    expect(toc.locator(".toc-go", has_text="1.1 Engines checks")).to_have_count(0)
+    toc.locator(".toc-part").nth(0).locator(".toc-fold").click()
+
+    # a new part at a heading
+    toc.locator("li", has_text="2.1 Radio checks").locator(".toc-add").click()
+    expect(toc.locator(".toc-new")).to_contain_text("2.1 Radio checks")
+    expect(page.locator(".part-cut.pending")).to_have_count(1)
+    page.click("button:has-text('Enregistrer et redécouper')")
+    expect(toc.locator(".toc-part")).to_have_count(4, timeout=20000)
+    page.click(".section-nav a:has-text('Parties')")
+    expect(page.locator(".part-card")).to_have_count(4)
+    expect(page.locator(".part-card").nth(2)).to_contain_text("2.1 Radio checks")
+
+    # the table of contents of one part's preparation: another part's heading opens that part, at that place
+    page.locator(".part-card").nth(0).locator("a:has-text('Préparer')").click()
+    page.wait_for_url(re.compile(r"/prepare/part/0$"))
+    expect(page.locator(".prep-page")).to_have_count(1)
+    toc.locator(".toc-go", has_text="3.1 Fuel checks").click()
+    page.wait_for_url(re.compile(r"/prepare/part/3$"))
+    expect(toc.locator("li.current")).to_contain_text("3.1 Fuel checks", timeout=5000)
+    assert page.errors == []
+
+
+def test_add_a_part_from_the_parts_view(page, live, tmp_path):
+    login(page)
+    page.set_input_files("#file-input", str(chapters_pdf(tmp_path)))
+    page.wait_for_url(re.compile(r"#/doc/\d+$"))
+    cards = page.locator(".part-card")
+    expect(cards).to_have_count(3, timeout=30000)
+    page.click("#add-part")
+    page.fill("#new-part-page", "2")
+    page.fill("#new-part-name", "Déjà là")
+    page.click(".part-add button:has-text('Ajouter')")
+    expect(page.locator(".toast", has_text="commence déjà")).to_be_visible()  # page 2 starts with a chapter
+    page.click("#add-part")
+    page.click(".part-add button:has-text('Placer dans la préparation')")
+    page.wait_for_url(re.compile(r"/prepare$"))
+    expect(page.locator("button.chip[aria-pressed=true]")).to_have_text("Parties")
+    expect(page.locator(".parts-hint")).to_be_visible()
+    assert page.errors == []
+
+
+def test_add_a_part_at_a_page(page, live, tmp_path):
+    login(page)
+    pages = [PageSpec().heading("1. Manual", 18).paragraph(6, tag="P1")] + [PageSpec().paragraph(6, tag=f"P{i}") for i in range(2, 5)]
+    path = tmp_path / "manual.pdf"
+    path.write_bytes(to_bytes(build(pages)))
+    page.set_input_files("#file-input", str(path))
+    page.wait_for_url(re.compile(r"#/doc/\d+$"))
+    page.wait_for_selector(".prep-page", timeout=30000)
+    page.click(".section-nav a:has-text('Génération')")  # one part: no Parties view; from the preparation's table of contents
+    page.click(".section-nav a:has-text('Préparation')")
+    page.click("button.chip:has-text('Parties')")
+    sheet = page.locator(".prep-page").nth(2).locator(".prep-overlay")
+    sheet.evaluate("el => window.scrollBy(0, el.getBoundingClientRect().top - 300)")
+    b = sheet.bounding_box()
+    page.mouse.click(b["x"] + b["width"] / 2, b["y"] + 5)  # the top of page 3
+    expect(page.locator(".toc .toc-new")).to_contain_text("p. 3")
+    page.click("button:has-text('Enregistrer et redécouper')")
+    page.click(".section-nav a:has-text('Parties')", timeout=20000)
+    cards = page.locator(".part-card")
+    expect(cards).to_have_count(2)
+    page.click("#add-part")
+    page.fill("#new-part-page", "4")
+    page.fill("#new-part-name", "Annexe")
+    page.click(".part-add button:has-text('Ajouter')")
+    expect(cards).to_have_count(3, timeout=20000)
+    expect(cards.nth(2)).to_contain_text("Annexe")
+    expect(cards.nth(2)).to_contain_text("p. 4")
+    expect(cards.nth(1)).to_contain_text("p. 3")
+    assert page.errors == []
