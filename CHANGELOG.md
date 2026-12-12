@@ -4,6 +4,12 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-12-12
+
+A table of contents in the preparation, parts added from the Parties view, and the documents in your order. **Upgrading
+from 0.7.0**: back up, set `CARDFACTORY_IMAGE_TAG=0.8.0` in `.env` and rebuild (`docs/deployment.md`, "Updates"). The
+database is migrated at the first start (schema v25); going back needs the backup. The worker of 0.7.0 keeps working.
+
 ### Added
 - **Put your documents in the order you want**: on the home page, drag a document's card with the mouse (it follows the
   pointer, a placeholder shows where it lands, the others move aside), with a long press on a phone, or with Alt +
