@@ -2,7 +2,7 @@
 title: Generation
 tags: [server, generation, llm]
 sources: [server/app/pipeline/generation.py, server/app/api/generation.py, server/app/figures.py, prompts/figure, prompts/figure-match, server/app/db/migrations/0023_figure_suggestions.sql]
-updated: 2026-12-11
+updated: 2026-12-17
 ---
 
 # Generation
@@ -69,7 +69,14 @@ The profile's lessons ([Lessons](lessons.md)): in the job context (`lessons`), a
 `lessons_rule` (rejections only for `facts`).
 
 ## Figures on cards (`app/figures.py`)
-A chunk's `[Figure] <description>` lines come from the figures the user described ([Reading pages](reading.md)).
+A chunk's `[Figure] <description>` lines come from the figures the user described ([Reading pages](reading.md)); its
+`[Illustration] <description>` lines from the figures that only illustrate the text (`page_zones.purpose`). Both are
+numbered together (`numbered_figures`: `[Figure 1]`, `[Illustration 2]`…) and matched to their zones by purpose; an
+illustration is left out of the passage when the figures are not numbered (`without_illustrations`: the facts stage, a
+chunk whose zones are gone), so that nothing is learnt from it, and the figure prompt (since `2026-12-17.1`) asks for no
+card about it. Tried with `qwen3.8` (`single`, twice) on a passage about the aerodrome circuit with two
+illustrations, a photo of a plane on the ground and a diagram of the circuit: the diagram went to the 3 to 5 cards about
+the circuit, the photo to none, and no card was about either image.
 `chunk_figures` finds the validated page zone of each, in order (whitespace ignored); none found (a page read by the
 model may say "[Figure]" on its own) → `()`, and the request does not change. Otherwise, for the card stages only
 (`single`, `cards`; never `facts`):

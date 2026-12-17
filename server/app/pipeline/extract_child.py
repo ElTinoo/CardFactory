@@ -23,7 +23,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-memory-mb", type=int, default=0)
     parser.add_argument("--title", default="Document")
     parser.add_argument("--rules", default="", help="the user's preparation rules (JSON)")
-    parser.add_argument("--texts-stdin", action="store_true", help="validated texts on stdin: {texts: {page: markdown}, figures|kept|marked: {page: [markdown]}}")
+    parser.add_argument("--texts-stdin", action="store_true", help="validated texts on stdin: {texts: {page: markdown}, figures|kept|marked|illustrations: {page: [markdown]}}")
     args = parser.parse_args(argv)
 
     if args.max_memory_mb > 0:
@@ -32,12 +32,12 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         read = json.load(sys.stdin) if args.texts_stdin else {}
-        texts, figures, kept, marked = ({int(k): v for k, v in read.get(key, {}).items()}
-                                        for key in ("texts", "figures", "kept", "marked"))
+        texts, figures, kept, marked, illustrations = ({int(k): v for k, v in read.get(key, {}).items()}
+                                                       for key in ("texts", "figures", "kept", "marked", "illustrations"))
         rules = pdf.Rules.parse(json.loads(args.rules)) if args.rules else None
         result = pdf.extract_file(
             args.file, target_tokens=args.target_tokens, max_pages=args.max_pages, fallback_title=args.title,
-            rules=rules, texts=texts, figures=figures, kept_passages=kept, marked=marked,
+            rules=rules, texts=texts, figures=figures, kept_passages=kept, marked=marked, illustrations=illustrations,
         )
     except (pdf.ExtractionError, ValueError) as exc:
         out = {"ok": False, "error": str(exc)}

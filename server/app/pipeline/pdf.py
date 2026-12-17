@@ -503,8 +503,14 @@ def read_blocks(text: str, page_no: int) -> list[Line]:
     return out
 
 
+FIGURE_TAGS = ("Figure", "Illustration")  # a figure to learn from; one only illustrating the text (app/figures.py)
+
+
 def figure_lines(descriptions, page_no: int) -> list[Line]:
-    return [Line(page_no, -1, f"[Figure] {d.strip()}", 0, "", False, read=0) for d in descriptions if d.strip()]
+    """`descriptions`: (tag, text) of the figures circled on the page, validated. An illustration is one paragraph, so
+    that it can be left out of the passage where it must not give cards (generation.user_prompt)."""
+    return [Line(page_no, -1, f"[{tag}] {re.sub(r'\n\s*\n', '\n', d.strip()) if tag != 'Figure' else d.strip()}", 0, "", False,
+                 read=0) for tag, d in descriptions if d.strip()]
 
 
 # --- headings ---------------------------------------------------------------------
@@ -954,15 +960,21 @@ def guess_title(doc: pymupdf.Document, first_page_lines: list[Line], fallback: s
 def extract(doc: pymupdf.Document, *, target_tokens: int, fallback_title: str = "Document",
             rules: Rules | None = None, texts: dict[int, str] | None = None,
             figures: dict[int, list[str]] | None = None, kept_passages: dict[int, list[str]] | None = None,
-            marked: dict[int, list[str]] | None = None) -> Extraction:
+            marked: dict[int, list[str]] | None = None, illustrations: dict[int, list[str]] | None = None) -> Extraction:
     """`kept_passages`: per page, the passages kept alone (zones circled on a page read by the model, validated);
-    `marked`: the important passages, highlighted in the page's text."""
+    `marked`: the important passages, highlighted in the page's text; `figures` and `illustrations`: the descriptions of
+    the figures circled, to learn from or only illustrating the text."""
     if doc.needs_pass:
         raise ExtractionError("PDF protégé par mot de passe")
     if not doc.is_pdf:
         raise ExtractionError("ce fichier n'est pas un PDF")
 
-    rules, texts, figures, kept_texts, marked = rules or Rules(), texts or {}, figures or {}, kept_passages or {}, marked or {}
+    rules, texts, kept_texts, marked = rules or Rules(), texts or {}, kept_passages or {}, marked or {}
+    pictures: dict[int, list[tuple[str, str]]] = {}  # per page: (tag, description), the figures before the illustrations
+    for tag, given in zip(FIGURE_TAGS, (figures, illustrations)):
+        for n, items in (given or {}).items():
+            pictures.setdefault(n, []).extend((tag, d) for d in items)
+    figures = pictures
     raw: dict[int, list[Line]] = {}
     infos: dict[int, PageInfo] = {}
     sizes: dict[int, tuple[float, float]] = {}
@@ -1097,7 +1109,7 @@ def layout_page(n: int, size: tuple[float, float], info: PageInfo, decisions: li
 def extract_file(path: str, *, target_tokens: int, max_pages: int, fallback_title: str = "Document",
                  rules: Rules | None = None, texts: dict[int, str] | None = None,
             figures: dict[int, list[str]] | None = None, kept_passages: dict[int, list[str]] | None = None,
-                 marked: dict[int, list[str]] | None = None) -> Extraction:
+                 marked: dict[int, list[str]] | None = None, illustrations: dict[int, list[str]] | None = None) -> Extraction:
     try:
         doc = pymupdf.open(path, filetype="pdf")
     except Exception as exc:  # pymupdf raises several exception types on broken files
@@ -1108,4 +1120,4 @@ def extract_file(path: str, *, target_tokens: int, max_pages: int, fallback_titl
         if doc.page_count == 0:
             raise ExtractionError("PDF vide")
         return extract(doc, target_tokens=target_tokens, fallback_title=fallback_title, rules=rules, texts=texts,
-                       figures=figures, kept_passages=kept_passages, marked=marked)
+                       figures=figures, kept_passages=kept_passages, marked=marked, illustrations=illustrations)

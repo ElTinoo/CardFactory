@@ -583,19 +583,45 @@ class FigureZone(BaseModel):
     x1: float
     y1: float
     kind: Literal["figure", "keep", "important"] = "figure"  # a figure to describe, a passage to keep alone, an important one
+    purpose: Literal["learn", "illustrate"] = "learn"  # a figure: cards from its description too, or it only illustrates
+    text: str | None = Field(default=None, max_length=2000)  # a figure: the user's caption, instead of the model's description
+
+
+class FigurePurpose(BaseModel):
+    purpose: Literal["learn", "illustrate"]
 
 
 @protected.post("/documents/{doc_id}/zones", status_code=201, tags=["documents"])
-def add_zone(doc_id: int, body: FigureZone, conn: Conn, settings: AppSettings, clock: Now) -> dict:
-    """A zone drawn by the user (PDF points): the vision model describes the figure, or transcribes the passage."""
+def add_zone(doc_id: int, body: FigureZone, request: Request, conn: Conn, settings: AppSettings, clock: Now) -> dict:
+    """A zone drawn by the user (PDF points): the vision model describes the figure, or transcribes the passage; a
+    figure given a caption is validated at once (proposed_to: as for a description validated)."""
     _readable(conn, settings, doc_id, body.page)
     if body.x1 - body.x0 < 4 or body.y1 - body.y0 < 4:
         raise HTTPException(422, "zone trop petite")
+    caption = body.text if body.kind == "figure" and body.text and body.text.strip() else None
     try:
-        return {"id": reading.add_zone(conn, doc_id, body.page, (body.x0, body.y0, body.x1, body.y1), settings, clock(),
-                                       body.kind)}
+        zone_id = reading.add_zone(conn, doc_id, body.page, (body.x0, body.y0, body.x1, body.y1), settings, clock(),
+                                   body.kind, purpose=body.purpose, text=caption)
     except reading.ReadingError as exc:
         raise HTTPException(409, str(exc)) from None
+    if caption is None:
+        return {"id": zone_id}
+    request.app.state.extractor.wake()
+    return {"id": zone_id, "proposed_to": figures.suggest(conn, settings, zone_id, clock())}
+
+
+@protected.put("/documents/{doc_id}/zones/{zone_id}/purpose", tags=["documents"])
+def set_zone_purpose(doc_id: int, zone_id: int, body: FigurePurpose, request: Request, conn: Conn, settings: AppSettings,
+                     clock: Now) -> dict:
+    """What a figure is for: its description gives cards of its own ("learn"), or it only illustrates the text."""
+    _readable(conn, settings, doc_id, zone=zone_id)
+    try:
+        changed = reading.set_purpose(conn, doc_id, zone_id, body.purpose, clock())
+    except LookupError:
+        raise HTTPException(404, "ce n'est pas un schéma") from None
+    if changed:
+        request.app.state.extractor.wake()
+    return {"changed": changed}
 
 
 @protected.post("/documents/{doc_id}/zones/{zone_id}/reading", tags=["documents"])

@@ -94,11 +94,15 @@ pixels; the next page loaded ahead). ← → (and Page Up/Down, Space, Shift+Spa
 and on a phone a swipe when no tool draws turn the page; the address follows (`history.replaceState`, no new view) and
 the page is saved (`PUT /reader`, at most every 600 ms): the documents list offers "Reprendre la lecture p. N". The bar
 (sticky) shows the part of the page (`layout.parts`), "hors plan", and "Seulement ce que j'entoure" (`marked_only`, on
-the rule where the part starts, made if none). One tool: "Entourer" Garder / Important / Aucun (by default, Garder in a
+the rule where the part starts, made if none). One tool: "Entourer" Garder / Important / Image / Aucun (by default, Garder in a
 part where only the circled counts, Important elsewhere; Aucun on a touch screen). A zone drawn on a page with its own
 text is a rule (`keep` / `important`); on a page read by the model, or without text, it is a zone of its own
 (`POST /zones {kind}`), read by the model, shown under the page with its state, the text to validate (Garder) or whether it
-is found in the page's text (Important). "Nouvelle partie ici" (a cut at the top of the page, named), "Exclure la page".
+is found in the page's text (Important). **Image** (any page): a form under the page (`newFigurePanel`) asks what it is
+for (`purposeChips`: "Illustrer le texte" by default, "Apprendre l'image") and a caption ("Enregistrer avec cette
+légende", Enter) or the model's description ("Faire décrire par le modèle"); each figure of the page then has its panel
+(`figureCard`): its purpose (changed at once), its description to validate or correct, "Retirer". The preparation's
+figure panels have the same choice. "Nouvelle partie ici" (a cut at the top of the page, named), "Exclure la page".
 The rules are saved by themselves 1.5 s after the last change, when the page is turned and when the view is left; the
 layout is read again a moment later (the parts as cut again). A page of a part being generated is read only. On the
 last page of a part, "Générer cette partie" (`generateForm`, with the part's fresh state). The preparation shows these

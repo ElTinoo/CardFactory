@@ -2090,7 +2090,20 @@ function box(node, b, p) {  // position in % of the page, through the CSSOM (no 
 // its own that the model transcribes (`kind` keep or important). Rules are saved by themselves, a moment after the
 // last change or when the page is turned.
 let readerTool = matchMedia("(pointer: coarse)").matches ? "none" : null;  // null: by the part (keep where only the circled counts)
-const READER_TOOLS = [["keep", "Garder"], ["important", "Important"], ["none", "Aucun"]];
+const READER_TOOLS = [["keep", "Garder"], ["important", "Important"], ["figure", "Image"], ["none", "Aucun"]];
+// What a figure circled is for: its image goes under the answer of the cards it shows either way.
+const PURPOSES = [
+  ["illustrate", "Illustrer le texte", "L'image accompagne les cartes faites à partir du texte ; elle ne donne pas de cartes à elle seule."],
+  ["learn", "Apprendre l'image", "Sa description donne aussi ses propres cartes, avec l'image sous la réponse."],
+];
+const PURPOSE_TAG = { illustrate: "illustre le texte", learn: "à apprendre" };
+
+// The choice of what a figure is for (chips); `set` is called with the key chosen.
+function purposeChips(current, set, disabled = false) {
+  return el("div", { class: "chips", role: "group", "aria-label": "À quoi sert cette image" }, PURPOSES.map(([key, label, hint]) =>
+    el("button", { type: "button", class: `chip${current === key ? " active-chip" : ""}`, "aria-pressed": String(current === key),
+      title: hint, disabled, onclick: () => { if (current !== key) set(key); } }, label)));
+}
 const INTEREST = { keep: "gardée", important: "importante" };
 
 async function readerSection(c) {
@@ -2106,6 +2119,7 @@ async function readerSection(c) {
   rules.pages ||= {}; rules.zones ||= []; rules.cuts ||= [];
   let n = Math.min(total, Math.max(1, c.page || c.doc.reader_page || 1));
   let saveTimer = null, saving = false, pending = false, placeTimer = null;
+  let newFigure = null;  // a figure just circled, waiting for its purpose and its caption: {page, z, purpose}
   const root = el("div", { class: "reader" });
   const status = el("span", { class: "small muted reader-saved", role: "status" });
 
@@ -2182,6 +2196,12 @@ async function readerSection(c) {
 
   async function addZone(p, z) {
     const kind = tool();
+    if (kind === "figure") {  // any page: a figure is a zone of its own, its image cut out of the page
+      newFigure = { page: p.page, z, purpose: newFigure?.purpose || "illustrate" };
+      draw();
+      setTimeout(() => document.getElementById("figure-caption")?.focus());
+      return;
+    }
     if (!byModel(p)) {  // the page's own text: a rule, applied at the next cut
       rules.zones.push({ page: p.page, mode: kind, x0: z.x0, y0: z.y0, x1: z.x1, y1: z.y1 });
       changed();
@@ -2203,7 +2223,7 @@ async function readerSection(c) {
       if (tool() === "none" || lockedAt(p.page) || e.button !== 0 || e.target.closest("button")) return;
       e.preventDefault();
       start = at(e);
-      temp = el("div", { class: `prep-zone ${tool()} drawing` });
+      temp = el("div", { class: `prep-zone ${tool() === "figure" ? "describe" : tool()} drawing` });
       overlay.append(temp);
       overlay.setPointerCapture(e.pointerId);
     });
@@ -2266,6 +2286,77 @@ async function readerSection(c) {
     return out;
   }
 
+  // A figure just circled: what it is for, and its description (the user's caption, or the model's).
+  function newFigurePanel() {
+    const f = newFigure;
+    const caption = el("input", { type: "text", id: "figure-caption", maxlength: 300, placeholder: "Ex. : circuit de piste main gauche",
+      onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); save(true); } else if (e.key === "Escape") cancel(); } });
+    const cancel = () => { newFigure = null; draw(); };
+    async function save(withCaption) {
+      const text = caption.value.trim();
+      if (withCaption && !text) { caption.focus(); return toast("Écrivez une légende, ou faites décrire l'image par le modèle.", "error"); }
+      try {
+        const res = await post(`/documents/${c.id}/zones`, { page: f.page, kind: "figure", purpose: f.purpose, ...f.z, text: withCaption ? text : null });
+        newFigure = null;
+        toast(withCaption ? `Image ajoutée${res.proposed_to ? " : elle sera proposée aux cartes déjà faites qu'elle illustre, dans la relecture" : ""}.`
+          : "Description demandée au modèle : vous la vérifierez ici.");
+        await refreshReading();
+      } catch (e) { toast(e.message, "error"); }
+    }
+    return el("section", { class: "panel stack-tight figure-new", "aria-label": `Nouvelle image, page ${f.page}` },
+      el("strong", {}, "Nouvelle image"),
+      el("div", { class: "row" }, el("span", { class: "small" }, "À quoi sert-elle ?"), purposeChips(f.purpose, (key) => { f.purpose = key; draw(); })),
+      el("p", { class: "tiny muted" }, PURPOSES.find(([k]) => k === f.purpose)[2]),
+      el("label", { class: "small", for: "figure-caption" }, f.purpose === "illustrate"
+        ? "Ce qu'elle montre, en quelques mots : le modèle s'en sert pour choisir les cartes qu'elle illustre."
+        : "Sa description : ce qu'il faut en retenir. Tapez-la, ou laissez le modèle la rédiger (vous la vérifierez)."),
+      caption,
+      el("div", { class: "row" },
+        el("button", { type: "button", class: "primary small", onclick: () => save(true) }, "Enregistrer avec cette légende"),
+        el("button", { type: "button", class: "small", onclick: () => save(false) }, "Faire décrire par le modèle"),
+        el("span", { class: "spacer" }),
+        el("button", { type: "button", class: "small quiet", onclick: cancel }, "Annuler")));
+  }
+
+  // A figure of this page: what it is for, its description to check, its state.
+  function figureCard(z, i) {
+    const name = `Image ${i + 1}`;
+    const url = `/documents/${c.id}/zones/${z.id}`;
+    const busy = ["waiting", "running"].includes(z.job);
+    const locked = lockedAt(z.page);
+    const out = el("div", { class: "panel stack-tight figure", role: "group", "aria-label": `${name}, page ${z.page}` },
+      el("div", { class: "row" }, el("strong", {}, name),
+        z.job ? el("span", { class: `tag${z.job === "failed" ? " warn-tag" : ""}` }, FIGURE_JOB[z.job]) : null,
+        z.text != null ? el("span", { class: `tag${z.validated ? "" : " warn-tag"}` }, z.validated ? "validée" : "à valider") : null,
+        el("span", { class: "spacer" }),
+        locked ? null : el("button", { type: "button", class: "small quiet danger", onclick: async () => {
+          if (z.text != null && !confirm("Retirer cette image et sa description ?")) return;
+          try { await del(url); await refreshReading(); } catch (e) { toast(e.message, "error"); }
+        } }, "Retirer")),
+      el("div", { class: "row" }, purposeChips(z.purpose, async (key) => {
+        try {
+          const res = await put(`${url}/purpose`, { purpose: key });
+          if (res.changed) toast(key === "illustrate" ? "L'image illustre le texte : sa description ne donne plus de cartes." : "Sa description donnera aussi ses propres cartes.");
+          await refreshReading();
+        } catch (e) { toast(e.message, "error"); }
+      }, !!locked || busy)),
+      z.job === "failed" ? failureNote(z, "La description") : null);
+    if (z.text != null && !locked) {
+      const area = el("textarea", { class: "read-text figure-text", rows: 2, "aria-label": `Description de l'${name.toLowerCase()}`, spellcheck: "true" });
+      area.value = z.text;
+      out.append(area, el("div", { class: "row" },
+        el("button", { type: "button", class: `small${z.validated ? "" : " primary"}`, onclick: async () => {
+          try {
+            const res = await put(`${url}/text`, { text: area.value, validated: true });
+            toast(`${name} validée.${res?.proposed_to ? " Elle sera proposée aux cartes déjà faites qu'elle illustre, dans la relecture." : ""}`);
+            await refreshReading();
+          } catch (e) { toast(e.message, "error"); }
+        } }, z.validated ? "Enregistrer la correction" : "Valider cette description"),
+        z.validated ? null : el("span", { class: "tiny muted" }, "Vérifiez ce que le modèle a vu : il peut mal suivre une flèche.")));
+    }
+    return out;
+  }
+
   async function endOfPart(part, slot) {
     const fresh = (await get(`/documents/${c.id}/parts`).catch(() => [])).find((x) => x.no === part.no);
     if (!fresh) return toast("Le document est en cours de découpage : réessayez dans un instant.", "error");
@@ -2296,7 +2387,9 @@ async function readerSection(c) {
     });
     modelZones.forEach((z, i) => overlay.append(box(el("div", { class: `prep-zone ${z.kind}` },
       el("span", { class: "zone-label" }, `${INTEREST[z.kind]} ${i + 1}`)), z, p)));
-    figures.forEach((z, i) => overlay.append(box(el("div", { class: "prep-zone describe" }, el("span", { class: "zone-label" }, `schéma ${i + 1}`)), z, p)));
+    figures.forEach((z, i) => overlay.append(box(el("div", { class: "prep-zone describe" }, el("span", { class: "zone-label" }, `image ${i + 1}`)), z, p)));
+    if (newFigure && newFigure.page !== n) newFigure = null;
+    if (newFigure) overlay.append(box(el("div", { class: "prep-zone describe drawing" }, el("span", { class: "zone-label" }, "nouvelle image")), newFigure.z, p));
     drawing(overlay, p);
     document.body.classList.toggle("prep-drawing", tool() !== "none" && !locked);
 
@@ -2314,7 +2407,8 @@ async function readerSection(c) {
       el("span", { class: "small" }, "Entourer :"),
       el("div", { class: "chips", role: "group", "aria-label": "Ce que fait une zone entourée" }, READER_TOOLS.map(([key, label]) =>
         el("button", { type: "button", class: `chip${tool() === key ? " active-chip" : ""}`, "aria-pressed": String(tool() === key),
-          title: { keep: "Seul ce qui est entouré compte sur la page", important: "Tout reste ; l'entouré est couvert en priorité par les cartes", none: "Lire seulement (sur téléphone, glissez pour tourner la page)" }[key],
+          title: { keep: "Seul ce qui est entouré compte sur la page", important: "Tout reste ; l'entouré est couvert en priorité par les cartes",
+            figure: "Une image à mettre sur les cartes, sous la réponse", none: "Lire seulement (sur téléphone, glissez pour tourner la page)" }[key],
           onclick: () => { readerTool = key; draw(); } }, label))),
       el("span", { class: "spacer" }),
       locked ? null : el("button", { type: "button", class: "small", onclick: () => {
@@ -2364,6 +2458,8 @@ async function readerSection(c) {
       ...notes,
       el("div", { class: `prep-sheet reader-sheet${excluded ? " out" : ""}` },
         el("img", { src: src(n), alt: `Page ${n}`, class: "prep-img", width: 1440, height: Math.round(1440 * p.height / p.width) }), overlay),
+      newFigure ? newFigurePanel() : null,
+      ...figures.map(figureCard),
       ...modelZones.map(interestPanel),
       end, slot,
       el("div", { class: "row reader-foot" },
@@ -2842,6 +2938,9 @@ async function prepareSection(c) {
         locked || z.text != null ? null : el("button", { type: "button", class: "small quiet danger", onclick: async () => {
           try { await del(url); await refreshReading(); } catch (e) { toast(e.message, "error"); }
         } }, "Retirer")),
+      el("div", { class: "row" }, purposeChips(z.purpose, async (key) => {
+        try { await put(`${url}/purpose`, { purpose: key }); await refreshReading(); } catch (e) { toast(e.message, "error"); }
+      }, !!locked || busy), el("span", { class: "tiny muted" }, PURPOSES.find(([k]) => k === z.purpose)?.[2] || "")),
       z.job === "failed" ? failureNote(z, "La description") : null,
       z.text != null ? textEditor(`z${z.id}`, z, { url: `${url}/text`, remove: url, label: `Description du ${name.toLowerCase()}, page ${z.page}`,
         hint: "Vérifiez les valeurs et les liens entre les éléments : le modèle peut mal suivre une flèche. Ce texte s'ajoute à celui de la page.",

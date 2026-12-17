@@ -691,3 +691,8 @@ body.prep-wide .doc-head, body.prep-wide .doc-tabs, body.prep-wide .sub-tabs { d
 .parts-source { border-left: 4px solid var(--button); }
 .parts-source-line .link { min-height: 0; padding: 0 2px; }
 .parts-source-line button.small:not(.link) { min-height: 0; padding: 0; border: 0; background: none; color: var(--accent); font-weight: 500; text-decoration: underline; }
+/* a figure circled in the reader: what it is for, its caption */
+.figure-new { border-left: 4px solid #0E7490; }
+.figure-new input[type="text"] { width: 100%; }
+.read-text.figure-text { min-height: 0; }
+.figure .chips, .figure-new .chips { gap: 6px; }

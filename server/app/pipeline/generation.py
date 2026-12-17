@@ -302,12 +302,20 @@ def system_prompt(stage: str, spec: ProfileSpec, note_types: list[NoteType], ver
 
 
 FIGURE = "[Figure] "
+# A figure circled by the user (pdf.figure_lines): to learn from ("Figure"), or only illustrating the text ("Illustration").
+FIGURE_MARK = re.compile(r"\[(Figure|Illustration)\] ")
+ILLUSTRATION = re.compile(r"\n*\[Illustration\] .*?(?=\n\n|\Z)", re.S)
 
 
 def numbered_figures(text: str) -> str:
-    """[Figure] → [Figure 1], [Figure 2]…, in the passage shown to the model."""
-    parts = text.split(FIGURE)
-    return parts[0] + "".join(f"[Figure {i}] {p}" for i, p in enumerate(parts[1:], 1))
+    """[Figure] → [Figure 1], [Illustration] → [Illustration 2]…, in the passage shown to the model (one numbering)."""
+    parts = FIGURE_MARK.split(text)  # text, tag, text, tag, text…
+    return parts[0] + "".join(f"[{parts[k]} {i}] {parts[k + 1]}" for i, k in enumerate(range(1, len(parts), 2), 1))
+
+
+def without_illustrations(text: str) -> str:
+    """The passage without the descriptions of the illustrations: nothing is learnt from them."""
+    return ILLUSTRATION.sub("", text).strip("\n") if "[Illustration] " in text else text
 
 
 def user_prompt(chunk: ChunkInput, facts: list[Fact] | None = None) -> str:
@@ -316,6 +324,8 @@ def user_prompt(chunk: ChunkInput, facts: list[Fact] | None = None) -> str:
     if chunk.figures:  # only then: the other requests do not change
         head += f"{highlight_rule('figure')}\n\n"
         chunk = replace(chunk, text=numbered_figures(chunk.text))
+    else:  # the facts stage, or no zone found: the illustrations say nothing to learn
+        chunk = replace(chunk, text=without_illustrations(chunk.text))
     if facts is not None:
         listed = "\n".join(f"{f.index}. [{f.kind}, importance {f.importance}] {f.text}"
                            + "".join(f"\n   highlighted: {' '.join(h.split())}" for h in f.highlights) for f in facts)
@@ -585,17 +595,20 @@ def chunk_input(conn: sqlite3.Connection, chunk_id: int) -> ChunkInput:
 
 
 def chunk_figures(conn: sqlite3.Connection, chunk: sqlite3.Row) -> tuple[int | None, ...]:
-    """The validated page zone of each "[Figure] <description>" of the chunk, in order (pdf.figure_lines)."""
-    if FIGURE not in chunk["text"]:
+    """The validated page zone of each "[Figure] <description>" or "[Illustration] <description>" of the chunk, in order
+    (pdf.figure_lines)."""
+    if not FIGURE_MARK.search(chunk["text"]):
         return ()
     zones = conn.execute(
-        "SELECT id, text FROM page_zones WHERE document_id = (SELECT document_id FROM chunks WHERE id = ?)"
+        "SELECT id, text, purpose FROM page_zones WHERE document_id = (SELECT document_id FROM chunks WHERE id = ?)"
         " AND validated = 1 AND kind = 'figure' AND page_no BETWEEN ? AND ? ORDER BY page_no, y0, x0, id",
         (chunk["id"], chunk["page_start"] or 0, chunk["page_end"] or 0)).fetchall()
     found, free = [], list(zones)
     flat = lambda s: " ".join(s.split())  # noqa: E731 - the chunking may join the lines of a description
-    for piece in chunk["text"].split(FIGURE)[1:]:
-        zone = next((z for z in free if flat(piece).startswith(flat(z["text"]))), None)
+    parts = FIGURE_MARK.split(chunk["text"])
+    for tag, piece in zip(parts[1::2], parts[2::2]):
+        purpose = "illustrate" if tag == "Illustration" else "learn"
+        zone = next((z for z in free if z["purpose"] == purpose and flat(piece).startswith(flat(z["text"]))), None)
         if zone is not None:
             free.remove(zone)
         found.append(zone["id"] if zone else None)

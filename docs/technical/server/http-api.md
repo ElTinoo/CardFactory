@@ -55,7 +55,8 @@ Error bodies are `{"detail": "…"}`; many messages are in French because the UI
 | DELETE | `/api/documents/{id}/reading` | drops the readings not finished |
 | POST | `/api/documents/{id}/reading/validate` | validates every page read and figure described → `{validated, proposed_to}` (`proposed_to`: cards the model is asked about, [Generation](generation.md#a-figure-described-after-the-cards)) |
 | PUT, DELETE | `/api/documents/{id}/pages/{n}/text` | `{text, validated}`: correct, validate; or remove the text; re-chunks when a validated text changes |
-| POST | `/api/documents/{id}/zones` | `{page, x0, y0, x1, y1, kind?}` (points; `kind`: `figure` by default, `keep`, `important`) → `{id}`: a figure to describe, or a passage to transcribe ([Reading pages](reading.md#zones-of-interest-the-reader)) |
+| POST | `/api/documents/{id}/zones` | `{page, x0, y0, x1, y1, kind?, purpose?, text?}` (points; `kind`: `figure` by default, `keep`, `important`; a figure's `purpose`: `learn` by default, `illustrate`; `text`: its caption, validated at once, no model) → `{id}` (+ `proposed_to` with a caption): a figure to describe, or a passage to transcribe ([Reading pages](reading.md#zones-of-interest-the-reader)) |
+| PUT | `/api/documents/{id}/zones/{zone}/purpose` | `{purpose: learn|illustrate}` → `{changed}` (a validated figure: the document is cut again); 404 not a figure ([Reading pages](reading.md#figures)) |
 | POST | `/api/documents/{id}/zones/{zone}/reading` | describe again → `{jobs}` |
 | PUT | `/api/documents/{id}/zones/{zone}/text` | `{text, validated}` → `{proposed_to}`: when it becomes validated or its validated text changes, the cards of its page the model is asked about |
 | DELETE | `/api/drafts/{id}/figure-suggestion` | 204: the figure the model proposed is not wanted |

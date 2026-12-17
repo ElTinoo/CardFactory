@@ -4,6 +4,13 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+### Added
+- **An image on the cards, circled while reading**: the reader's tool "Image" circles a figure, a photo or a diagram,
+  and asks what it is for: **illustrate the text** (the image goes with the cards made from the text around it, and
+  gives none of its own) or **learn the image** (its description gives cards of its own too). Its description is a
+  caption you type, instantly, or the vision model's, which you check. The image goes under the answer. The same
+  choice in the preparation, for every figure. Database schema v27 (`page_zones.purpose`).
+
 ### Changed
 - **Cutting a document in parts is your choice**: a new document is one part, its headings no longer cut it on their
   own. The Parties view offers to cut it at its headings, by a plan of pages, or by hand on the timeline, and the

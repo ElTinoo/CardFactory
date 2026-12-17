@@ -1,8 +1,8 @@
 ---
 title: Reading pages
 tags: [server, extraction, llm, ui]
-sources: [server/app/reading.py, server/app/pipeline/render.py, server/app/pipeline/render_child.py, server/app/pipeline/images_child.py, server/app/db/migrations/0013_reading.sql, server/app/db/migrations/0014_zones.sql, prompts/ocr/, prompts/zone/]
-updated: 2026-12-06
+sources: [server/app/reading.py, server/app/pipeline/render.py, server/app/pipeline/render_child.py, server/app/pipeline/images_child.py, server/app/db/migrations/0013_reading.sql, server/app/db/migrations/0014_zones.sql, prompts/ocr/, prompts/zone/, server/app/db/migrations/0027_figure_purpose.sql]
+updated: 2026-12-17
 ---
 
 # Reading pages
@@ -37,7 +37,15 @@ reference is `zone:<id>`, rendered with `render_child --clip` (longest side 1600
 one Markdown description. Labels and values are reliable; links between elements must be checked.
 
 A validated description is added at the end of its page (`[Figure] …`), also on a page read by the model, and makes a
-page without text count as readable. Text printed inside the figure stays in the page's own text: exclude it with a
+page without text count as readable.
+
+**What a figure is for** (`page_zones.purpose`, 0.10.0; `set_purpose`, `PUT …/zones/{zone}/purpose`): `learn` (the
+default, as before) or `illustrate`. An illustration is added as `[Illustration] …` (one paragraph, its blank lines
+dropped: `pdf.figure_lines`), from `validated()["illustrations"]` (the key only when there are some, so that the other
+documents do not change): its description says the model which cards it shows, and gives no card of its own
+([Generation](generation.md#figures-on-cards-appfigurespy)). A change of purpose of a validated figure cuts the document
+again. **A caption** (`add_zone(…, text=)`, `POST /zones {text}`): the user's own description, validated at once,
+without any job (`model` NULL, `edited` 1); without it, the model describes the figure. Text printed inside the figure stays in the page's own text: exclude it with a
 zone rule if it disturbs.
 
 ## Zones of interest (the reader)

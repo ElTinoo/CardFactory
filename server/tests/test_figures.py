@@ -310,3 +310,74 @@ def test_the_figure_in_the_apkg_file(app_client, user, tmp_path):  # noqa: F811
     assert note["Front"] == "Q?" and note["Back"].startswith("answer<br><img src=\"cf-") and f"-z{zones[0]}.jpg" in note["Back"]
     name = note["Back"].split('src="')[1].split('"')[0]
     assert user.media.have(name)
+
+
+# --- what a figure is for: learnt from, or only illustrating the text (0.10.0) ---------------------------------------------
+
+def with_caption(client, purpose="illustrate", text="Circuit de piste main gauche"):
+    """A document whose page 1 has a figure with the user's caption: validated at once, no job for the model."""
+    doc = upload(client, to_bytes(build([PageSpec().heading("1. Zones").paragraph(6, tag="TEXTE"),
+                                         PageSpec().heading("2. Suite").paragraph(6, tag="SUITE")]))).json()["id"]
+    extract_all(client)
+    r = client.post(f"/api/documents/{doc}/zones",
+                    json={"page": 1, "x0": 50, "y0": 300, "x1": 250, "y1": 350, "purpose": purpose, "text": f"  {text}\n"})
+    assert r.status_code == 201, r.text
+    assert jobs(client) == []  # nothing asked to the model
+    extract_all(client)
+    return doc, r.json()["id"]
+
+
+def test_a_caption_illustrates_the_text_without_cards_of_its_own(app_client):
+    doc, zone = with_caption(app_client)
+    z = next(z for z in app_client.get(f"/api/documents/{doc}/reading").json()["zones"] if z["id"] == zone)
+    assert (z["purpose"], z["text"], z["validated"]) == ("illustrate", "Circuit de piste main gauche", True)
+
+    generate(app_client, doc, "two")
+    facts = next(j for j in jobs(app_client) if "TEXTE" in j["request"]["body"]["messages"][-1]["content"])
+    user = facts["request"]["body"]["messages"][-1]["content"]
+    assert "Circuit de piste" not in user and "Illustration" not in user  # nothing learnt from it
+    assert "TEXTE" in user
+    answer(app_client, facts, {"facts": [{"fact": "Pattern", "kind": "rule", "importance": 5, "source_excerpt": "x"}]})
+    cards = jobs(app_client)[0]
+    user = cards["request"]["body"]["messages"][-1]["content"]
+    assert "[Illustration 1] Circuit de piste main gauche" in user
+    assert "never write a card about the illustration itself" in user
+    answer(app_client, cards, {"cards": [{"fact": 1, "note_type": "Basic", "Front": "Pattern?", "Back": "left", "figure": 1}]})
+    assert [d["zone_id"] for d in drafts(app_client, doc)] == [zone]
+
+
+def test_one_numbering_for_figures_and_illustrations(app_client):
+    doc, zones = with_figures(app_client, 1)
+    r = app_client.post(f"/api/documents/{doc}/zones", json={"page": 1, "x0": 300, "y0": 100, "x1": 400, "y1": 200,
+                                                              "purpose": "illustrate", "text": "Une photo du tableau de bord"})
+    illustration = r.json()["id"]
+    extract_all(app_client)
+    generate(app_client, doc)
+    job = next(j for j in jobs(app_client) if "TEXTE" in j["request"]["body"]["messages"][-1]["content"])
+    user = job["request"]["body"]["messages"][-1]["content"]
+    assert "[Figure 1] Figure number 0" in user and "[Illustration 2] Une photo du tableau de bord" in user
+    answer(app_client, job, {"cards": [{"note_type": "Basic", **card("Panel?", 2)}, {"note_type": "Basic", **card("Hold?", 1)}]})
+    assert {d["fields"]["Front"]: d["zone_id"] for d in drafts(app_client, doc)} == {"Panel?": illustration, "Hold?": zones[0]}
+
+
+def test_the_purpose_of_a_figure_changes_the_text(app_client):
+    doc, zone = with_caption(app_client, "learn", "Un circuit d'attente")
+    text = lambda: " ".join(c["text"] for c in app_client.get(f"/api/documents/{doc}/chunks").json())  # noqa: E731
+    assert "[Figure] Un circuit d'attente" in text()
+    r = app_client.put(f"/api/documents/{doc}/zones/{zone}/purpose", json={"purpose": "illustrate"})
+    assert r.json() == {"changed": True}
+    extract_all(app_client)
+    assert "[Illustration] Un circuit d'attente" in text() and "[Figure]" not in text()
+    assert app_client.put(f"/api/documents/{doc}/zones/{zone}/purpose", json={"purpose": "illustrate"}).json() == {"changed": False}
+    assert app_client.put(f"/api/documents/{doc}/zones/{zone}/purpose", json={"purpose": "other"}).status_code == 422
+    kept = app_client.post(f"/api/documents/{doc}/zones", json={"page": 1, "x0": 50, "y0": 400, "x1": 250, "y1": 450, "kind": "keep"})
+    assert app_client.put(f"/api/documents/{doc}/zones/{kept.json()['id']}/purpose", json={"purpose": "learn"}).status_code == 404
+
+
+def test_a_figure_without_caption_is_still_described_by_the_model(app_client):
+    doc = upload(app_client, to_bytes(build([PageSpec().paragraph(6, tag="TEXTE")]))).json()["id"]
+    extract_all(app_client)
+    r = app_client.post(f"/api/documents/{doc}/zones", json={"page": 1, "x0": 50, "y0": 300, "x1": 250, "y1": 350,
+                                                              "purpose": "illustrate", "text": "   "})
+    assert r.status_code == 201 and "proposed_to" not in r.json()
+    assert len(lease(app_client)) == 1  # the description, asked to the model

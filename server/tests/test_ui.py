@@ -1965,3 +1965,54 @@ def test_the_timeline_of_the_parts(page, live, tmp_path):
     page.wait_for_url(re.compile(r"/read/7$"))
     expect(page.locator("#reader-page")).to_have_value("7")
     assert page.errors == []
+
+
+def test_an_image_for_the_cards_from_the_reader(page, live, tmp_path):
+    login(page)
+    pages = [PageSpec().heading("1. Circuit", 18).paragraph(5, tag="UN"), PageSpec().paragraph(5, tag="DEUX")]
+    path = tmp_path / "image.pdf"
+    path.write_bytes(to_bytes(build(pages)))
+    page.set_input_files("#file-input", str(path))
+    page.wait_for_url(re.compile(r"#/doc/\d+$"))
+    doc_id = int(re.search(r"#/doc/(\d+)", page.url).group(1))
+    section(page, "Lire")
+    page.wait_for_url(re.compile(r"/read/1$"))
+
+    # circled with "Image": what it is for, and a caption
+    page.click(".reader-tools button.chip:has-text('Image')")
+    sheet = page.locator(".reader-overlay")
+    b = sheet.bounding_box()
+    page.mouse.move(b["x"] + 40, b["y"] + 60)
+    page.mouse.down()
+    page.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 3, steps=5)
+    page.mouse.up()
+    form = page.locator(".figure-new")
+    expect(form.locator("button[aria-pressed='true']")).to_have_text("Illustrer le texte")
+    expect(page.locator("#figure-caption")).to_be_focused()
+    page.keyboard.press("Enter")  # no caption: asked for one
+    expect(form).to_be_visible()
+    page.fill("#figure-caption", "Circuit de piste main gauche")
+    if shots := os.environ.get("UI_SHOTS"):
+        page.screenshot(path=f"{shots}/reader-image.png")
+    form.locator("button:has-text('Enregistrer avec cette légende')").click()
+    card = page.locator(".panel.figure")
+    expect(card).to_contain_text("validée")
+    expect(form).to_have_count(0)
+    expect(sheet.locator(".prep-zone.describe")).to_have_count(1)
+    chunks = lambda: page.evaluate(f"async () => (await (await fetch('/api/documents/{doc_id}/chunks')).json()).map((c) => c.text).join(' ')")  # noqa: E731
+    expect_eventually = lambda want: page.wait_for_function(  # noqa: E731
+        f"async () => (await (await fetch('/api/documents/{doc_id}/chunks')).json()).some((c) => c.text.includes({want!r}))", timeout=20000)
+    expect_eventually("[Illustration] Circuit de piste main gauche")
+
+    # learnt from, after all: its description gives cards of its own
+    card.locator("button:has-text('Apprendre l')").click()
+    expect(card.locator("button[aria-pressed='true']")).to_have_text("Apprendre l'image")
+    expect_eventually("[Figure] Circuit de piste main gauche")
+    assert "[Illustration]" not in chunks()
+
+    # the caption corrected
+    card.locator("textarea").fill("Circuit de piste main droite")
+    card.locator("button:has-text('Enregistrer la correction')").click()
+    expect_eventually("[Figure] Circuit de piste main droite")
+    assert page.errors == []
+
