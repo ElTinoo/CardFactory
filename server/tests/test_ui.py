@@ -1181,6 +1181,7 @@ def test_changing_the_text_after_the_generation(page, live, tmp_path):
     assert page.errors == []
 
 
+@pytest.mark.usefixtures("heading_parts")  # new documents cut at their headings, as before 0.10.0
 def test_parts_of_a_document(page, live, tmp_path):
     login(page)
     p1 = PageSpec().heading("1. Engines", 18).paragraph(10, tag="ENG")
@@ -1230,6 +1231,7 @@ def test_parts_of_a_document(page, live, tmp_path):
     assert page.errors == []
 
 
+@pytest.mark.usefixtures("heading_parts")  # new documents cut at their headings, as before 0.10.0
 def test_parts_prepared_and_generated_one_by_one(page, live, tmp_path):
     login(page)
     pages = [PageSpec().heading(f"{i}. {name}", 18).paragraph(10, tag=name.upper()[:3])
@@ -1640,6 +1642,7 @@ def chapters_pdf(tmp_path):
     return path
 
 
+@pytest.mark.usefixtures("heading_parts")  # new documents cut at their headings, as before 0.10.0
 def test_table_of_contents_of_the_preparation(page, live, tmp_path):
     login(page)
     page.set_input_files("#file-input", str(chapters_pdf(tmp_path)))
@@ -1686,6 +1689,7 @@ def test_table_of_contents_of_the_preparation(page, live, tmp_path):
     assert page.errors == []
 
 
+@pytest.mark.usefixtures("heading_parts")  # new documents cut at their headings, as before 0.10.0
 def test_add_a_part_from_the_parts_view(page, live, tmp_path):
     login(page)
     page.set_input_files("#file-input", str(chapters_pdf(tmp_path)))
@@ -1736,6 +1740,7 @@ def test_add_a_part_at_a_page(page, live, tmp_path):
     assert page.errors == []
 
 
+@pytest.mark.usefixtures("heading_parts")  # new documents cut at their headings, as before 0.10.0
 def test_the_plan_of_the_parts(page, live, tmp_path):
     login(page)
     pages = [(PageSpec().heading(f"{n}. Chapitre", 18) if n in (1, 5) else PageSpec()).paragraph(6, tag=f"P{n}") for n in range(1, 9)]
@@ -1889,7 +1894,16 @@ def test_the_timeline_of_the_parts(page, live, tmp_path):
     page.set_input_files("#file-input", str(path))
     groups, names = page.locator(".tl-group"), page.locator(".part-list .pl-name")
     lines = page.locator(".part-list .part-line")
+    # a new document is one part, until the user chooses how to cut it
+    section(page, "Parties", timeout=30000)
+    expect(groups).to_have_count(1, timeout=30000)
+    source = page.locator(".parts-source")
+    expect(source).to_contain_text("Tout le document forme une seule partie.")
+    if shots := os.environ.get("UI_SHOTS"):
+        page.screenshot(path=f"{shots}/parts-choice.png")
+    source.locator("button:has-text('Depuis les grands titres')").click()
     expect(groups).to_have_count(2, timeout=30000)
+    expect(page.locator(".parts-source-line")).to_contain_text("Les grands titres du document créent des parties.")
     expect(page.locator(".tl-seg")).to_have_count(2)
     expect(page.locator(".tl-page")).to_have_count(8)  # every page, small, under the overview
     expect(page.locator(".tl-page img").first).to_have_js_property("complete", True)

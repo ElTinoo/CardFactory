@@ -31,6 +31,11 @@ def strict(doc: sqlite3.Row) -> bool:
     return _rules(doc).strict_parts
 
 
+def auto(doc: sqlite3.Row) -> bool:
+    """The level-1 headings start parts: the documents of before 0.10.0, and the ones the user asked it for."""
+    return _rules(doc).auto_parts
+
+
 def _layout(settings: Settings, doc: sqlite3.Row) -> list[dict]:
     path = layout_path(settings, doc["sha256"])
     try:

@@ -26,6 +26,13 @@ class FakeClock:
 
 
 @pytest.fixture
+def heading_parts(monkeypatch):
+    """New documents cut at their level-1 headings, as before 0.10.0 (now the user's choice): for the tests of parts."""
+    from app import documents
+    monkeypatch.setattr(documents, "NEW_RULES", '{"pages": {}, "zones": [], "strict_parts": true}')
+
+
+@pytest.fixture
 def settings(tmp_path) -> Settings:
     return Settings(
         app_db_path=tmp_path / "app" / "app.db",

@@ -2,11 +2,14 @@
 
 import json
 
+import pytest
 from tests.conftest import AUTH
 from tests.gen_helpers import raw
 from tests.pdf_factory import PageSpec, build, to_bytes
 from tests.test_changes import Api
 from tests.test_generation_api import app_client, profile_id, run_worker, single_cards  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("heading_parts")  # new documents cut at their headings, as before 0.10.0
 
 
 class Doc(Api):

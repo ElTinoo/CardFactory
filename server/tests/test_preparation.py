@@ -8,6 +8,8 @@ from app.pipeline import pdf
 from tests.pdf_factory import PageSpec, build, to_bytes, with_footer
 from tests.test_documents_api import auth_client, extract_all, upload  # noqa: F401  (fixture)
 
+pytestmark = pytest.mark.usefixtures("heading_parts")  # new documents cut at their headings, as before 0.10.0
+
 FOOTER = "Confidential training material"
 
 

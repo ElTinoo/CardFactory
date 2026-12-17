@@ -2,7 +2,7 @@
 title: Web UI (PWA)
 tags: [server, web, ui]
 sources: [server/web/]
-updated: 2026-12-12
+updated: 2026-12-17
 ---
 
 # Web UI (PWA)
@@ -120,6 +120,13 @@ saved (`PUT /api/documents/order`). The documents view does not rebuild the page
 cards are not movable: their order is the document's.
 
 ### Parts view (`partsSection`)
+**How the document is cut** (`partsSource`, above the timeline): a new document is one part; a box offers "Depuis les
+grands titres" (`PUT /preparation` with `auto_parts: true`), "Écrire le plan" (`planForm`) and "Couper sur la frise"
+(the timeline, its "Couper" pressed). Once cut, a line says how ("Les grands titres du document créent des parties",
+with "Ne plus couper aux grands titres"; or "Parties découpées à la main", with "Couper aussi aux grands titres"); a
+confirmation when the document has cards. The next step of a single-part document of 4 pages or more links to it
+("Découper en parties").
+
 `#/doc/<id>/parts`, the tab Parties, the landing view of a document of two parts or more. A **table of contents**, a line
 per part (`partLine`): a checkbox, its number, its name (to its cards, or to the reader at its first page), its pages and
 cards, what is left to read or check, its state with the colour of its step (`PART_STATE`, `PHASE_OF`;

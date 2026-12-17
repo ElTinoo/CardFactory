@@ -1,8 +1,11 @@
 """The plan of the parts (docs/design.md §7): ranges of pages written by the user, the pages out of them kept aside."""
 
+import pytest
 from tests.pdf_factory import PageSpec, build, to_bytes
 from tests.test_generation_api import app_client, profile_id, run_worker, single_cards  # noqa: F401
 from tests.test_independent_parts import Doc
+
+pytestmark = pytest.mark.usefixtures("heading_parts")  # new documents cut at their headings, as before 0.10.0
 
 
 def plan_doc(client):

@@ -1,8 +1,11 @@
 """Parts of a document: reviewed and generated again one by one."""
 
+import pytest
 from tests.test_changes import Api, api  # noqa: F401
 from tests.test_generation_api import (app_client, cards_for_facts, facts_answer, profile_id,  # noqa: F401
                                        run_worker, single_cards)
+
+pytestmark = pytest.mark.usefixtures("heading_parts")  # new documents cut at their headings, as before 0.10.0
 
 
 def test_parts_are_listed_with_their_cards(api):  # noqa: F811

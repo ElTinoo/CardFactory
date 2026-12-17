@@ -14,8 +14,9 @@ CARD_DECK = ("CASE WHEN doc.subdecks = 1 AND c.part != '' AND doc.deck IS NOT NU
              " ELSE doc.deck END AS deck")
 
 
-# A new document's preparation: its parts are strict borders of the chunks (app/parts.py).
-NEW_RULES = '{"pages": {}, "zones": [], "strict_parts": true}'
+# A new document's preparation: its parts are strict borders of the chunks (app/parts.py); the headings start no part
+# until the user asks for it (auto_parts), or writes the plan, or cuts the parts.
+NEW_RULES = '{"pages": {}, "zones": [], "strict_parts": true, "auto_parts": false}'
 
 
 def create(conn: sqlite3.Connection, *, filename: str, sha256: str, size_bytes: int, now: int) -> int:

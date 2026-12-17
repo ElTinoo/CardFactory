@@ -704,6 +704,8 @@ function nextStep(c) {
   else text = "Rien à faire pour l'instant.";
   const more = [
     c.doc.reader_page ? el("a", { href: `#/doc/${c.id}/read/${c.doc.reader_page}` }, `Reprendre la lecture p. ${c.doc.reader_page}`) : null,
+    c.parts.length === 1 && !c.doc.auto_parts && !c.total && c.doc.pages >= 4 && !BEFORE_PARTS.includes(c.status)
+      ? el("a", { href: `#/doc/${c.id}/parts` }, "Découper en parties") : null,
     failed ? el("a", { class: "warn", href: `#/doc/${c.id}/prepare`, onclick: () => { failuresOpen = true; } }, plural(failed, "lecture en échec", "lectures en échec")) : null,
     // not while cards are reviewed: the head would grow under the reviewer's hand
     c.kept && !c.counts.to_review && !action?.querySelector?.("button") && !(action?.textContent || "").startsWith("Télécharger")
@@ -978,7 +980,8 @@ async function partsSection(c) {
     inAnkiAlready ? el("span", { class: "muted" }, " — les cartes déjà envoyées ou exportées ne bougent pas") : null) : null;
   setTimeout(updateBar);
   const pickFromLine = (p) => { if (chosen.has(p.no)) chosen.delete(p.no); else chosen.add(p.no); updateBar(); };
-  return [head, adding, strict, c.doc.pages > 1 ? timeline(c, pickFromLine) : null,
+  const tl = c.doc.pages > 1 ? timeline(c, pickFromLine) : null;
+  return [head, adding, strict, partsSource(c, adding, tl), tl,
     el("div", { class: "row" }, chips, el("span", { class: "spacer" }), quick), extra, list, asideBox, subdecks, bar,
     el("p", { class: "tiny muted" }, "Les parties suivent les grands titres, ou le plan que vous écrivez (« Plan des parties » : de telle page à telle page, tel sujet). "
       + "Cochez des parties pour les générer ou les mettre hors plan ensemble. Pendant qu'une partie est générée, seules ses pages sont verrouillées.")];
@@ -1236,6 +1239,44 @@ function partPages(c, p, box, limit = PAGES_SHOWN) {
           } }, "✂")));
   })), to - from + 1 > pages.length ? el("button", { type: "button", class: "small", onclick: () => partPages(c, p, box, limit + PAGES_SHOWN * 2) },
     `Voir les ${Math.min(PAGES_SHOWN * 2, to - from + 1 - pages.length)} pages suivantes (${to - from + 1 - pages.length} restantes)`) : null);
+}
+
+// How the document is cut in parts: the user's choice (a new document is one part). At its level-1 headings, by a plan
+// written, or by hand on the timeline; the headings' cutting can be stopped.
+function partsSource(c, adding, tl) {
+  if (c.doc.purged_at) return null;
+  const several = c.parts.length > 1;
+  const setAuto = async (value, button) => {
+    const cards = c.parts.some((p) => Object.values(p.cards).some(Boolean));
+    if (cards && !confirm(value ? "Les grands titres vont créer des parties. Les cartes pas encore relues des passages qui changent de partie seront régénérées à la mise à jour. Continuer ?"
+      : "Les grands titres ne créeront plus de parties (vos coupures restent). Les cartes pas encore relues des passages qui changent de partie seront régénérées à la mise à jour. Continuer ?")) return;
+    button.disabled = true;
+    try {
+      const layout = await get(`/documents/${c.id}/layout`);
+      await api("PUT", `/documents/${c.id}/preparation`, { ...layout.rules, auto_parts: value });
+      toast(value ? "Découpage aux grands titres : redécoupage en cours." : "Les grands titres ne coupent plus : redécoupage en cours.");
+      route();
+    } catch (err) { toast(err.message, "error"); button.disabled = false; }
+  };
+  const byHeadings = (label) => { const b = el("button", { type: "button", class: "small", id: "auto-parts-on", onclick: () => setAuto(true, b) }, label); return b; };
+  const plan = el("button", { type: "button", class: "small", onclick: () => planForm(c, adding) }, "Écrire le plan");
+  const byHand = tl ? el("button", { type: "button", class: "small", onclick: () => {
+    tl.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    const cut = tl.querySelector("#tl-cut");
+    if (cut?.getAttribute("aria-pressed") === "false") cut.click();
+  } }, "Couper sur la frise") : null;
+  if (!several && !c.doc.auto_parts) {
+    return el("section", { class: "panel stack-tight parts-source", "aria-label": "Découper le document" },
+      el("strong", {}, "Tout le document forme une seule partie."),
+      el("p", { class: "small muted" }, "Découpez-le si vous voulez générer, relire et envoyer ses chapitres séparément (un sous-paquet Anki chacun, si vous le souhaitez)."),
+      el("div", { class: "row" }, byHeadings("Depuis les grands titres"), plan, byHand));
+  }
+  if (c.doc.auto_parts) {
+    const stop = el("button", { type: "button", class: "link small", id: "auto-parts-off", onclick: () => setAuto(false, stop) }, "Ne plus couper aux grands titres");
+    return el("p", { class: "small muted parts-source-line" }, several ? "Les grands titres du document créent des parties. " : "Aucun grand titre n'a créé de partie. ", stop);
+  }
+  return el("p", { class: "small muted parts-source-line" }, "Parties découpées à la main. ",
+    byHeadings("Couper aussi aux grands titres"));
 }
 
 // A new part at the top of a page (the part that holds it is cut in two).

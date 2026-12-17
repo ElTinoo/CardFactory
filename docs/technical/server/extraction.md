@@ -2,7 +2,7 @@
 title: Upload, extraction and chunking
 tags: [server, pipeline, pdf]
 sources: [server/app/api/documents.py, server/app/documents.py, server/app/parts.py, server/app/pipeline/extractor.py, server/app/pipeline/extract_child.py, server/app/pipeline/pdf.py]
-updated: 2026-12-11
+updated: 2026-12-17
 ---
 
 # Upload, extraction and chunking
@@ -114,8 +114,10 @@ sub-deck in Anki.
   out the lines that are not (`Line.circled`: in a `keep` rule zone, or a passage kept), keeps the headings for the path
   of what stays, and drops a section left with its heading alone; the lines left out are `unmarked` in the layout. Such a
   part is kept even without text (an empty part), and its pages are not "to read" (`parts.overview`).
-- **The plan of the parts** (0.9.0): `Rules.auto_parts` false (saved only then) stops level-1 headings from starting parts;
-  only the user's cuts do. `Cut.aside` puts the part starting at that cut (page 0: the first part) **out of the plan**:
+- **The plan of the parts** (0.9.0): `Rules.auto_parts` false stops level-1 headings from starting parts; only the
+  user's cuts do. Left out of the saved rules it is true (the documents of before 0.10.0); since 0.10.0 a new document
+  starts with it false (`documents.NEW_RULES`): one part until the user cuts it, at its headings ("Depuis les grands
+  titres", `auto_parts: true`), by a plan, or by hand. `Cut.aside` puts the part starting at that cut (page 0: the first part) **out of the plan**:
   it is chunked like the others, but "generate all" and the updates leave it alone until it is generated on request
   (`Part.aside`, `generation.left_out`). The UI writes a plan of ranges of pages as cuts at the top of their first pages,
   and cuts `aside` at the top of the pages between them.

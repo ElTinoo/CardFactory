@@ -5,6 +5,9 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 ## [Unreleased]
 
 ### Changed
+- **Cutting a document in parts is your choice**: a new document is one part, its headings no longer cut it on their
+  own. The Parties view offers to cut it at its headings, by a plan of pages, or by hand on the timeline, and the
+  headings' cutting can be stopped. The documents uploaded before keep their parts.
 - **The parts as a table of contents**: a line per part (its name, pages, state and one action, the rest in a menu)
   instead of a grid of cards with a big button each. Tick several parts to generate them, or put them out of the plan,
   at once ("Choisir les N prêtes"); filters (À faire, À relire, Terminées); the parts out of the plan are folded below.

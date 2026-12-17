@@ -2,7 +2,7 @@
 title: Independent parts
 tags: [server, preparation, generation, ui]
 sources: [server/app/parts.py, server/app/pipeline/pdf.py, server/app/pipeline/generation.py, server/app/api/documents.py, server/app/api/generation.py, server/app/documents.py, server/app/reading.py, server/app/db/migrations/0024_strict_parts.sql, server/web/static/app.js]
-updated: 2026-12-11
+updated: 2026-12-17
 ---
 
 # Independent parts
@@ -13,7 +13,8 @@ zones, cuts) while another one is being generated. Where the parts come from: [E
 ## Strict parts
 `pdf.Rules.strict_parts` (in `documents.prep_rules_json`): no chunk crosses the border of a part, so a change inside a part
 never moves a chunk of another one. Set:
-- at upload (`documents.NEW_RULES`);
+- at upload (`documents.NEW_RULES`, with `auto_parts: false` since 0.10.0: the headings start no part until the user
+  asks for it; `parts.auto`, `auto_parts` in the document's JSON);
 - by migration 0024 on the documents without any card nor generation job (`uploaded`, `chunked`, `error`), the `chunked`
   ones going back to `uploaded` to be chunked again;
 - by the user for a document with cards: "Séparer les parties" in the Parties view (`PUT /preparation` with

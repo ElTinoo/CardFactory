@@ -688,3 +688,6 @@ body.prep-wide .doc-head, body.prep-wide .doc-tabs, body.prep-wide .sub-tabs { d
 .tag.muted-tag { opacity: .7; }
 @media (max-width: 760px) { .part-pages { padding: 4px 10px 12px; } .pp-grid { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); } }
 
+.parts-source { border-left: 4px solid var(--button); }
+.parts-source-line .link { min-height: 0; padding: 0 2px; }
+.parts-source-line button.small:not(.link) { min-height: 0; padding: 0; border: 0; background: none; color: var(--accent); font-weight: 500; text-decoration: underline; }

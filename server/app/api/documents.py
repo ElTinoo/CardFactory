@@ -73,6 +73,7 @@ class DocumentOut(BaseModel):
     part_count: int | None = None  # parts with text (app/parts.py)
     parts_in_anki: int | None = None  # parts whose kept cards are all in Anki, none left to review
     strict_parts: bool = False  # parts prepared and generated one by one (app/parts.py)
+    auto_parts: bool = True  # the level-1 headings start parts (a new document: not until the user asks for it)
     purge_after: int | None = None
     purged_at: int | None = None
     reader_page: int | None = None  # where the reading stopped (the reader)
@@ -141,7 +142,7 @@ class ReextractBody(BaseModel):
 def _doc_out(row: sqlite3.Row, **extra) -> dict:
     fields = DocumentOut.model_fields
     data = {k: row[k] for k in row.keys() if k in fields}
-    return {**data, "strict_parts": parts.strict(row), **extra}
+    return {**data, "strict_parts": parts.strict(row), "auto_parts": parts.auto(row), **extra}
 
 
 def _get_or_404(conn: sqlite3.Connection, doc_id: int) -> sqlite3.Row:
