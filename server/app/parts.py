@@ -99,6 +99,20 @@ def lock_reason(conn: sqlite3.Connection, settings: Settings, doc: sqlite3.Row, 
     return None
 
 
+# The steps of the parts, for the progress of a document (the home page, the document's head): a part's state → its step.
+PHASES = {"prepare": "prepare", "ready": "ready", "changed": "ready", "generating": "running", "failed": "running",
+          "review": "review", "send": "reviewed", "done": "reviewed", "anki": "anki", "aside": "aside"}
+
+
+def progress(overview: list[dict[str, Any]]) -> dict[str, int]:
+    """How many parts are at each step; the parts without text count nowhere."""
+    out = dict.fromkeys(("prepare", "ready", "running", "review", "reviewed", "anki", "aside"), 0)
+    for p in overview:
+        if p["state"] in PHASES:
+            out[PHASES[p["state"]]] += 1
+    return out
+
+
 def overview(conn: sqlite3.Connection, settings: Settings, doc: sqlite3.Row,
              stats: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Every part, with or without text: `stats` (generation.parts: chunks, jobs, cards) completed with its pages, what is

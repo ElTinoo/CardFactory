@@ -43,9 +43,9 @@ Hash routing; `route()` clears the polling timer and the keyboard handler of the
 
 | Hash | View | Does |
 |---|---|---|
-| `#/` | `documentsView` | grid of document cards (`docCard`): stage, title, a big number (cards to review, chunks done, cards to send, cards in Anki) and **one** action for the stage (Générer les cartes, Relire, Envoyer vers Anki); upload button and drop anywhere on the page; the version and revision at the bottom (`GET /api/overview`); polls while something runs (not while a card is moved). The cards can be put in any order (`sortable`): see below |
-| `#/doc/<id>[/<section>]` | `documentView` | left: the document card (`docFiche`: name editable in place with "Renommer", steps Déposé → Découpé → Généré → Relu → Dans Anki, main and secondary actions) and the section menu; right: the section — `cards` (default: filter chips, mini cards, selection and bulk bar), `generation` (profile choice and "Lancer la génération", or per-chunk progress), `text` (chunks), `advanced` (pages excluded or without text, purge, re-chunking, deletion), and `prepare` (below); without a section in the address, `prepare` until cards exist, then `cards` |
-| `#/doc/<id>/prepare` | `prepareSection` | also the [pages read by the model](reading.md): panel of pages to read and to validate (a scanned document, without any text, gets a note, its stage is "Texte à lire" and its pages are not shown as excluded; past 10 pages, "Lire N pages des M restantes" reads the first N pages still without text, and reading them all asks first), text editor next to the image, tool "Décrire un schéma" and the figures under the page; polled every 3 s while readings run, only changed pages are redrawn; "Préparer le texte" (side card), already there, goes back to the top of the section (`toPreparation`); **large format** ("Agrandir" on a page, or "Grand format" in the tools; `body.prep-wide`, kept in `localStorage`): the side card hidden, the pages across the screen (up to 1800 px, images at 1440 px), the text read beside them, the same tools, to read a document and mark it at first sight; the router drops it outside the preparation; a **zoom** (− / slider / +, 50 to 300 %, the value resets to 100 %; `--prep-zoom` on the body, kept in `localStorage`) widens the pages, which scroll sideways past their column, and loads sharper images (1440 or 2400 px) when the screen needs them |
+| `#/` | `documentsView` | grid of document cards (`docCard`): stage, title, pages, parts and cards (no chunks nor file name), the **progress of its parts** (`progressBar`: a bar in segments, à préparer / prêtes à générer / en génération / à relire / relues / dans Anki, from `progress` of `GET /api/documents`, and how many are out of the plan) or, for a document of one part, a big number (cards to review, percentage generated, cards to send, cards in Anki), and **one** action for the stage (Générer les cartes, Choisir quoi générer, Relire, Envoyer vers Anki); upload button and drop anywhere on the page; the version and revision at the bottom (`GET /api/overview`); polls while something runs (not while a card is moved). The cards can be put in any order (`sortable`): see below |
+| `#/doc/<id>[/<section>]` | `documentView` | the head (`docHead`): the stage, the name editable in place ("Renommer"), pages, cards and deck, the progress of the parts (`progressBar`), and **the next step** (`nextStep`): one sentence and one button, the most useful first (cards to review "Relire N cartes", texts read to check, pages to read, parts ready "Choisir les parties", "Générer les cartes", an update, cards to send or download, parts to prepare), with "Reprendre la lecture p. N", the readings that failed and the `.apkg` file as links. Then **four tabs** (`TABS`): Lire (the reader), Parties, Cartes, Réglages; Réglages has its own chips (`SETTINGS`): Préparation, Génération, Texte découpé, Avancé. The sections: `cards` (filter chips, mini cards, selection and bulk bar), `generation` (profile choice and "Lancer la génération", or per-chunk progress), `text` (chunks), `advanced` (pages excluded or without text, purge, re-chunking, deletion), and `prepare` (below), whose table of contents takes the side column (empty, hidden, elsewhere); without a section in the address, the parts when there are several, else `prepare` until cards exist, then `cards` |
+| `#/doc/<id>/prepare` | `prepareSection` | also the [pages read by the model](reading.md): panel of pages to read and to validate (a scanned document, without any text, gets a note, its stage is "Texte à lire" and its pages are not shown as excluded; past 10 pages, "Lire N pages des M restantes" reads the first N pages still without text, and reading them all asks first), text editor next to the image, tool "Décrire un schéma" and the figures under the page; polled every 3 s while readings run, only changed pages are redrawn; "Préparer le texte" (next step), already there, goes back to the top of the section (`toPreparation`); **large format** ("Agrandir" on a page, or "Grand format" in the tools; `body.prep-wide`, kept in `localStorage`): the head and the tabs hidden, the pages across the screen (up to 1800 px, images at 1440 px), the text read beside them, the same tools, to read a document and mark it at first sight; the router drops it outside the preparation; a **zoom** (− / slider / +, 50 to 300 %, the value resets to 100 %; `--prep-zoom` on the body, kept in `localStorage`) widens the pages, which scroll sideways past their column, and loads sharper images (1440 or 2400 px) when the screen needs them |
 | `#/review/<id>` | `reviewView` | review of **one document**, one card at a time |
 | `#/profiles`, `#/profiles/<id|new>` | `profilesView`, `profileEditor` | [profiles](profiles.md#editing-in-the-ui): list, create, modify, duplicate, delete |
 | `#/lab[/trials|/sets|/drafts]`, `#/lab/trials/<id>`, `#/lab/sets/<new|id>`, `#/lab/drafts/<id>` | `labView`, `trialView`, `testSetEditor`, `testSetView`, `profileEditor(null, draftId)` | the [Laboratory](laboratory.md) |
@@ -62,8 +62,8 @@ becomes of the work; the panel and the queue scroll, and keep their scroll when 
 and "Synchroniser maintenant", logout. It replaces the former status page (`#/status` opens the panel). The banner
 still shows what needs attention (jobs waiting for an absent worker, Anki sync error).
 
-While a document generates, only the progress (`#generation-panel` and the current step) refreshes
-(`refreshGenerating`); the page is rebuilt once when the generation ends.
+While a document generates, only the progress (`#generation-panel` and the head) refreshes (`refreshGenerating`); the page
+is rebuilt once when the generation ends.
 
 ### The deck (`deckEditor`, generation form)
 The generation form proposes the profile's deck, editable; the document's card then shows it with "Changer".
@@ -120,24 +120,28 @@ saved (`PUT /api/documents/order`). The documents view does not rebuild the page
 cards are not movable: their order is the document's.
 
 ### Parts view (`partsSection`)
-`#/doc/<id>/parts`, the first section and the landing view of a document of two parts or more (`documentView`; a single
-part keeps the former views). A grid of fiches like the documents' (`partCard`): "Partie N · state" (`PART_STATE`), the
-name, its pages and cards, what is left to read or validate, a big number and the main action of its state
-([Parts](parts.md#the-state-of-a-part--partsoverview)); links Préparer, Relire / Voir les cartes, and "Régénérer".
-"Générer", "Mettre à jour" and "Régénérer" open a form in place (`generateForm`): the profile, and the deck the first time;
-how many cards will be deleted and which stay. The header counts pages, parts and parts in Anki, with "Générer les N
-parties prêtes". "Séparer les parties" shows on a document without strict parts. The sub-deck checkbox
-(`PATCH {subdecks}`) is under the grid. While a part is generated, the view follows it (`refreshGenerating` →
-`refreshParts`, not while a form is open). The documents list shows "N parties · M dans Anki".
+`#/doc/<id>/parts`, the tab Parties, the landing view of a document of two parts or more. A **table of contents**, a line
+per part (`partLine`): a checkbox, its number, its name (to its cards, or to the reader at its first page), its pages and
+cards, what is left to read or check, its state with the colour of its step (`PART_STATE`, `PHASE_OF`;
+[Parts](parts.md#the-state-of-a-part--partsoverview)), **one** plain button for its state (Générer, Mettre à jour,
+Relire N, Préparer, Vérifier, Relancer, Envoyer), and a menu "⋯" (Lire, Préparer, Voir les cartes, Régénérer, Mettre hors
+plan / dans le plan). Chips filter the lines (Toutes, À faire, À relire, Terminées); the parts out of the plan are folded
+in a group under the list. **Chosen parts** (checkboxes, or "Choisir les N prêtes") get one bar at the bottom: Générer
+(`generateManyForm`: one profile, and the deck the first time, for all of them), Mettre hors plan, Mettre dans le plan
+(`setPartsFlag`: one `PUT /preparation` for all), Annuler; the choice survives the view being drawn again (`partsChosen`).
+"Générer", "Mettre à jour" and "Régénérer" of one part open a form under its line (`generateForm`): the profile, and the
+deck the first time; how many cards will be deleted and which stay. "Séparer les parties" shows on a document without
+strict parts. The sub-deck checkbox (`PATCH {subdecks}`) is under the list. While a part is generated, the view follows
+it (`refreshGenerating` → `refreshParts`, not while a form is open).
 
 **Plan des parties** (`planForm`, also in the preparation's Parties tool): a line per subject, "Pages a à b, name", filled
 with the current parts, or pasted as a list (`parsePlan`: `15-17 Météo`, `18 à 21 : Navigation`, `22 Immatriculation`).
 `planRules` checks the ranges (in the document, not overlapping) and writes the cuts: one at the top of each range's
 first page (`y` 10 on a page read by the model), one `aside` at the top of each gap ("Hors plan, p. a–b"), the page-0 rule
 for the first part, and `auto_parts: false`; a confirmation says how many subjects and gaps, and that cards not reviewed
-of the passages that move will be generated again. A part out of the plan shows "Hors plan", its pages, "Générer quand
-même" (`generateForm`) and "Mettre dans le plan"; a part without cards "Mettre hors plan" (`setPartFlag`, on the rule where
-the part starts, made if it has none). In the preparation, the part markers and the table of contents say "hors plan"
+of the passages that move will be generated again. A part out of the plan shows "Hors plan", "Générer" (`generateForm`)
+and, in its menu, "Mettre dans le plan"; a part without cards "Mettre hors plan" (`setPartsFlag`, on the rule where the
+part starts, made if it has none). In the preparation, the part markers and the table of contents say "hors plan"
 and toggle it; the Parties tool has "Les grands titres créent des parties" (`auto_parts`).
 
 A document of one part keeps the panel above its cards (`partsPanel`): "Relire" and "Régénérer". A select filters the list

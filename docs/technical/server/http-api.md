@@ -41,7 +41,7 @@ Error bodies are `{"detail": "…"}`; many messages are in French because the UI
 | POST | `/api/documents/images` | multipart `files` (JPEG, PNG, at most 200): one document, a page each, in the order received; 409 same images, 413, 415, 422 unreadable image |
 | PUT | `/api/documents/{id}/reader` | `{page}`: where the reading stopped (`reader_page` of `DocumentOut`) → 204; 422 out of the document |
 | PUT | `/api/documents/order` | `{"ids": [...]}`: the home page's order (these documents first, in this order) → 204; 422 a document twice, 409 an unknown one |
-| GET | `/api/documents` | list in the user's order (`position`; a new document first), with `chunk_count`, `ocr_pages`, `texts_to_validate`, `readings_failed`, `drafts_total`, `drafts_to_review`, `drafts_kept`, `drafts_to_send`, `drafts_to_export` |
+| GET | `/api/documents` | list in the user's order (`position`; a new document first), with `chunk_count`, `ocr_pages`, `texts_to_validate`, `readings_failed`, `drafts_total`, `drafts_to_review`, `drafts_kept`, `drafts_to_send`, `drafts_to_export`, and `progress`: the parts at each step (`parts.progress`: `prepare`, `ready`, `running`, `review`, `reviewed`, `anki`, `aside`; none before the first cut) |
 | GET | `/api/documents/{id}` | `DocumentDetail` (+ `page_info[]`) |
 | GET | `/api/documents/{id}/chunks` | chunks with an estimated `tokens` and `read_pages` (pages read by the model) |
 | POST | `/api/documents/{id}/reextract` | `{"target_tokens"?}`; 409 while extracting or generating, or once purged |

@@ -24,7 +24,7 @@ from app.anki_bridge import Busy as AnkiBusy
 from app.api import protected
 from app.config import Settings
 from app.deps import Clock, db_conn, get_app_settings, get_clock
-from app.pipeline import pdf
+from app.pipeline import generation, pdf
 from app.pipeline.extractor import SERVER_DIR, file_path, layout_path, remove_derived
 from app.pipeline.render import RenderError, render_page
 
@@ -76,6 +76,8 @@ class DocumentOut(BaseModel):
     purge_after: int | None = None
     purged_at: int | None = None
     reader_page: int | None = None  # where the reading stopped (the reader)
+    # parts at each step (parts.progress): prepare, ready, running, review, reviewed, anki, aside; the list only
+    progress: dict[str, int] | None = None
 
 
 class DocumentDetail(DocumentOut):
@@ -294,7 +296,12 @@ def order_documents(body: OrderBody, conn: Conn) -> None:
 
 
 @protected.get("/documents", tags=["documents"])
-def list_documents(conn: Conn) -> list[DocumentOut]:
+def list_documents(conn: Conn, settings: AppSettings) -> list[DocumentOut]:
+    def progress(r: sqlite3.Row) -> dict[str, int] | None:
+        if r["status"] in ("uploaded", "extracting", "error"):
+            return None
+        return parts.progress(parts.overview(conn, settings, r, generation.parts(conn, r["id"])))
+
     return [
         DocumentOut(
             **_doc_out(
@@ -308,6 +315,7 @@ def list_documents(conn: Conn) -> list[DocumentOut]:
                 drafts_kept=r["drafts_kept"],
                 drafts_to_send=r["drafts_to_send"],
                 drafts_to_export=r["drafts_to_export"],
+                progress=progress(r),
             )
         )
         for r in documents.list_all(conn)

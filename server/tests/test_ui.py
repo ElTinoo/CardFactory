@@ -115,6 +115,19 @@ def question(page):
     return page.locator(".card-face .q")
 
 
+
+SETTINGS = ("Préparation", "Génération", "Texte découpé", "Avancé")
+
+
+def section(page, name, timeout=None):
+    """A tab of a document; the settings' ones are under "Réglages"."""
+    kw = {"timeout": timeout} if timeout else {}
+    if name in SETTINGS:
+        page.click(".doc-tabs a:has-text('Réglages')", **kw)
+        page.click(f".sub-tabs a:has-text('{name}')", **kw)
+    else:
+        page.click(f".doc-tabs a:has-text('{name}')", **kw)
+
 def login(page):
     page.goto("/")
     page.wait_for_url(re.compile(r"/login$"))
@@ -150,7 +163,7 @@ def counter(page):
 def test_upload_generate_and_review(page, live, tmp_path):
     login(page)
     upload_and_generate(page, live, tmp_path, "UI", "carrier ops.pdf")
-    expect(page.locator(".doc-side .eyebrow")).to_have_text("À relire")
+    expect(page.locator(".doc-head .doc-stage")).to_have_text("À relire")
     page.click("button[aria-label='Renommer le document']")
     page.fill("#doc-title", "Appontage")
     page.keyboard.press("Enter")
@@ -194,7 +207,7 @@ def test_upload_generate_and_review(page, live, tmp_path):
     # back on the document: statuses as decided
     page.click("button:has-text('Retour au document')")
     page.wait_for_selector("h2:has-text('Cartes')")
-    expect(page.locator(".doc-side .eyebrow")).to_have_text("Relu, à télécharger")
+    expect(page.locator(".doc-head .doc-stage")).to_have_text("Relu, à télécharger")
     page.click("button.chip:has-text('Toutes')")
     tags = page.locator(".mini .row .tag:first-child")
     expect(tags).to_have_count(4)
@@ -235,11 +248,11 @@ def test_swipe_decides(page, live, tmp_path):
 def test_bulk_selection_and_status_panel(page, live, tmp_path):
     login(page)
     upload_and_generate(page, live, tmp_path, "BULK", "launch.pdf")
-    page.click(".section-nav a:has-text('Cartes')")
+    section(page, "Cartes")
     page.click("button:has-text('Tout sélectionner')")
     expect(page.locator(".bulk-bar")).to_contain_text("4 cartes sélectionnées")
     page.click(".bulk-bar button:has-text('Rejeter')")
-    expect(page.locator(".doc-side .eyebrow")).to_have_text("Relu")
+    expect(page.locator(".doc-head .doc-stage")).to_have_text("Relu")
     page.click("button.chip:has-text('Rejetées')")
     expect(page.locator(".mini")).to_have_count(4)
 
@@ -317,7 +330,7 @@ def test_send_reviewed_cards_to_anki(ui_browser, live_anki, tmp_path):
     page.wait_for_selector("h1:has-text('Relecture terminée')")
     page.click("button:has-text('Retour au document')")
     page.click("button:has-text('Envoyer 2 cartes vers Anki')")
-    expect(page.locator(".doc-side .eyebrow")).to_have_text("Dans Anki")
+    expect(page.locator(".doc-head .doc-stage")).to_have_text("Dans Anki")
     expect(page.locator(".mini .tag.anki")).to_have_count(2)
 
     desktop.sync()
@@ -452,7 +465,7 @@ def test_preparation(page, live, tmp_path):
     # large format: the same pages and tools across the screen, from the page enlarged
     page.click("button[aria-label='Agrandir la page 3']")
     expect(page.locator("body")).to_have_class(re.compile("prep-wide"))
-    expect(page.locator(".doc-side > .fiche")).to_be_hidden()  # the large format keeps only the table of contents
+    expect(page.locator(".doc-head")).to_be_hidden()  # the large format keeps only the table of contents
     expect(page.locator(".toc")).to_be_visible()
     expect(page.locator(".prep-page").nth(2).locator(".prep-head")).to_be_in_viewport()
     expect(page.locator(".prep-page img").first).to_have_attribute("src", re.compile(r"w=1440"))
@@ -624,7 +637,7 @@ def test_a_scanned_pdf(page, live, tmp_path):
     doc.save(tmp_path / "scan.pdf")
     page.set_input_files("#file-input", str(tmp_path / "scan.pdf"))
     page.wait_for_selector(".prep-page", timeout=30000)
-    expect(page.locator(".doc-side .eyebrow")).to_have_text("Texte à lire")  # not "ready": there is no text yet
+    expect(page.locator(".doc-head .doc-stage")).to_have_text("Texte à lire")  # not "ready": there is no text yet
     expect(page.locator("#reading-panel")).to_contain_text("Ce document est scanné")
     expect(page.locator(".prep-sheet.out")).to_have_count(0)  # to read, not excluded
     # already on the preparation: "Préparer le texte" goes back to its top
@@ -727,9 +740,9 @@ def test_read_scanned_pages(page, live, tmp_path):
         assert page.evaluate("document.documentElement.scrollWidth") <= 390
         page.set_viewport_size({"width": 1280, "height": 800})
 
-    page.click(".section-nav a:has-text('Génération')")
+    section(page, "Génération")
     expect(page.locator(".warn", has_text="1 texte lu à valider")).to_be_visible(timeout=15000)
-    page.click(".section-nav a:has-text('Texte découpé')")
+    section(page, "Texte découpé")
     expect(page.locator("summary .tag")).to_have_text("lu par le modèle : p. 1")
     assert "CORRIGE" in page.locator(".chunk-text").first.text_content()
 
@@ -822,7 +835,7 @@ def test_describe_a_figure(page, live, tmp_path):
         page.screenshot(path=f"{shots}/figure.png")
     page.click(".figure button:has-text('Valider ce texte')")
     expect(page.locator(".figure .tag")).to_have_text("validé")
-    page.click(".section-nav a:has-text('Texte découpé')")
+    section(page, "Texte découpé")
     expect(page.locator(".chunk-text", has_text="hauteur : 2600 FT")).to_have_count(1, timeout=15000)
     text = page.locator(".chunk-text").first.text_content()
     assert "TEXTE" in text and "[Figure] Deux cylindres" in text
@@ -842,12 +855,12 @@ def test_download_the_cards_without_a_sync_server(page, live, tmp_path):
     page.keyboard.press("g")
     page.wait_for_selector("h1:has-text('Relecture terminée')")
     page.click("button:has-text('Retour au document')")
-    expect(page.locator(".doc-side .eyebrow")).to_have_text("Relu, à télécharger")
+    expect(page.locator(".doc-head .doc-stage")).to_have_text("Relu, à télécharger")
     expect(page.locator("button:has-text('vers Anki')")).to_have_count(0)  # no server to send to
     with page.expect_download() as info:
         page.click("button.primary:has-text('Télécharger pour Anki')")
     assert info.value.suggested_filename.endswith(".apkg")
-    expect(page.locator(".doc-side .eyebrow")).to_have_text("Exporté")
+    expect(page.locator(".doc-head .doc-stage")).to_have_text("Exporté")
     expect(page.locator(".mini .tag.anki")).to_have_count(4)
     if shots := os.environ.get("UI_SHOTS"):
         page.screenshot(path=f"{shots}/apkg.png")
@@ -884,7 +897,7 @@ def test_choose_the_deck(page, live, tmp_path):
     page.fill("#doc-deck", f"Mer:: {XSS}")
     if shots:
         page.screenshot(path=f"{shots}/deck-edit.png")
-    page.click(".doc-side button:has-text('Enregistrer')")
+    page.click(".doc-head button:has-text('Enregistrer')")
     expect(page.locator(".deck-line strong")).to_have_text(f"Mer::{XSS}")
     assert page.evaluate("window.__xss") is None and page.errors == []
 
@@ -911,7 +924,7 @@ def test_similar_cards_are_flagged(page, live, tmp_path):
             httpx.post(f"{live}/api/worker/jobs/{job['id']}/result", headers=AUTH,
                        json={"embeddings": [vector(t) for t in job["request"]["body"]["input"]]}).raise_for_status()
     page.reload()
-    page.click(".section-nav a:has-text('Cartes')")
+    section(page, "Cartes")
     page.click("button.chip:has-text('Doublons possibles 4')")
     expect(page.locator(".mini .similar")).to_have_count(4)
     if shots := os.environ.get("UI_SHOTS"):
@@ -938,7 +951,7 @@ def test_highlighted_passages_are_shown(page, live, tmp_path):
     page.set_input_files("#file-input", str(path))
     page.wait_for_url(re.compile(r"#/doc/\d+$"))
     expect(page.locator("button:has-text('Générer les cartes')").first).to_be_visible(timeout=30000)
-    page.click(".section-nav a:has-text('Texte découpé')")
+    section(page, "Texte découpé")
     expect(page.locator("summary .warn-tag")).to_have_text("passages surlignés")
     page.locator(".panel summary").first.click()
     expect(page.locator(".chunk-text mark.learner")).to_have_text("800 feet")
@@ -1011,12 +1024,12 @@ def test_hide_the_labels_of_a_figure(page, live, tmp_path):
     expect(masks).to_have_count(2)
 
     # changes not saved survive a visit to another section
-    page.click(".section-nav a:has-text('Avancé')")
-    page.click(".section-nav a:has-text('Préparation')")
+    section(page, "Avancé")
+    section(page, "Préparation")
     expect(masks).to_have_count(2)
     page.click(".occlusion button:has-text('Valider : 2 cartes')")
     expect(page.locator(".occlusion .tag").first).to_have_text("validé : 2 cartes")
-    expect(page.locator(".doc-side .deck-line")).to_be_visible()  # the deck can be chosen
+    expect(page.locator(".doc-head .deck-line")).to_be_visible()  # the deck can be chosen
 
     with page.expect_download() as info:
         page.click("button:has-text('Télécharger pour Anki')")
@@ -1061,7 +1074,7 @@ def test_the_cards_on_the_page_they_come_from(page, live, tmp_path):
     viewer.locator("button:has-text('Largeur')").click()
     page.keyboard.press("Escape")
     expect(page.locator("dialog.viewer")).to_have_count(0)
-    expect(page.locator(".section-nav a.active")).to_contain_text("Cartes")
+    expect(page.locator(".doc-tabs a.active")).to_contain_text("Cartes")
     expect(page.locator("button.chip[aria-pressed=true]").first).to_have_text("Toutes 4")
     lines, pop = page.locator(".prep-line.card"), page.locator(".card-pop")
     expect(lines.first).to_have_class(re.compile("to_review"))
@@ -1091,7 +1104,7 @@ def test_the_cards_on_the_page_they_come_from(page, live, tmp_path):
     expect(first).to_contain_text("corrigée <img")
     pop.locator(".pop-card").nth(1).locator("button:has-text('Rejeter')").click()
     expect(pop.locator(".card-tag").nth(1)).to_have_text("Rejetée")
-    expect(page.locator(".doc-side")).to_contain_text("Relecture (2 / 4)")
+    expect(page.locator(".doc-head")).to_contain_text("Relecture : 2 / 4 cartes")
     expect(lines.first).to_have_class(re.compile("to_review"))  # the third one still waits
     pop.locator(".pop-card").nth(2).locator("button:has-text('Garder')").click()
     expect(lines.first).to_have_class(re.compile("edited"))
@@ -1120,7 +1133,7 @@ def test_the_cards_on_the_page_they_come_from(page, live, tmp_path):
     page.locator(".card-pop-close").click()
     page.click("a.chip:has-text('Liste')")
     expect(page.locator(".mini")).to_have_count(1)  # the list opens on those to review
-    page.click(".section-nav a:has-text('Préparation')")  # for the text only
+    section(page, "Préparation")  # for the text only
     page.wait_for_selector(".prep-page")
     expect(lines).to_have_count(0)
     page.click("a:has-text('Voir les cartes sur le document')")
@@ -1131,12 +1144,12 @@ def test_the_cards_on_the_page_they_come_from(page, live, tmp_path):
 def test_changing_the_text_after_the_generation(page, live, tmp_path):
     login(page)
     upload_and_generate(page, live, tmp_path, "CHANGE")
-    page.click(".section-nav a:has-text('Cartes')")
+    section(page, "Cartes")
     page.locator(".mini input[type=checkbox]").first.check()
     page.click(".bulk-bar button:has-text('Garder')")
-    expect(page.locator(".doc-side")).to_contain_text("Relecture (1 / 4)")
+    expect(page.locator(".doc-head")).to_contain_text("Relecture : 1 / 4 cartes")
 
-    page.click(".section-nav a:has-text('Préparation')")
+    section(page, "Préparation")
     expect(page.locator(".doc-main")).to_contain_text("Des cartes existent déjà")
     page.click("button.chip:has-text('Exclure une zone')")
     line = page.locator(".prep-sheet").first
@@ -1158,11 +1171,11 @@ def test_changing_the_text_after_the_generation(page, live, tmp_path):
     page.once("dialog", lambda d: (asked.append(d.message), d.dismiss()))
     panel.locator("button").click()
     assert asked == ["3 cartes pas encore relues viennent de l'ancien texte et seront supprimées. Continuer ?"]
-    expect(page.locator(".doc-side")).to_contain_text("4 cartes générées")  # refused: nothing happened
+    expect(page.locator(".doc-head .doc-meta")).to_contain_text("4 cartes")  # refused: nothing happened
     page.once("dialog", lambda d: d.accept())
     panel.locator("button:has-text('Générer 1 morceau modifié')").click()
     expect(panel).to_have_count(0)
-    page.click(".section-nav a:has-text('Cartes')")
+    section(page, "Cartes")
     page.click("button.chip:has-text('Toutes')")
     expect(page.locator(".mini:has-text('ancien texte')")).to_have_count(1)
     assert page.errors == []
@@ -1176,8 +1189,8 @@ def test_parts_of_a_document(page, live, tmp_path):
     path.write_bytes(to_bytes(build([p1, p2])))
     page.set_input_files("#file-input", str(path))
     page.wait_for_url(re.compile(r"#/doc/\d+$"))
-    expect(page.locator(".part-card")).to_have_count(2, timeout=30000)  # several parts: the document opens on them
-    page.click(".section-nav a:has-text('Préparation')")
+    expect(page.locator(".part-item")).to_have_count(2, timeout=30000)  # several parts: the document opens on them
+    section(page, "Préparation")
     page.wait_for_selector(".prep-page")
     labels = page.locator(".part-label")
     expect(labels).to_have_count(2)
@@ -1225,7 +1238,7 @@ def test_parts_prepared_and_generated_one_by_one(page, live, tmp_path):
     path.write_bytes(to_bytes(build(pages)))
     page.set_input_files("#file-input", str(path))
     page.wait_for_url(re.compile(r"#/doc/\d+$"))
-    cards = page.locator(".part-card")
+    cards = page.locator(".part-item")
     expect(cards).to_have_count(3, timeout=30000)
     expect(cards.nth(0)).to_contain_text("Prête à générer")
     expect(cards.nth(2)).to_contain_text("3. Fuel")
@@ -1237,7 +1250,8 @@ def test_parts_prepared_and_generated_one_by_one(page, live, tmp_path):
     expect(cards.nth(0)).to_contain_text("Génération en cours")
 
     # meanwhile: the last part is prepared, the one next to the part being generated is locked
-    cards.nth(2).locator("a:has-text('Préparer')").click()
+    cards.nth(2).locator(".part-menu summary").click()
+    cards.nth(2).locator(".menu a:has-text('Préparer')").click()
     page.wait_for_url(re.compile(r"#/doc/\d+/prepare/part/2$"))
     expect(page.locator(".prep-page")).to_have_count(1)
     expect(page.locator(".part-nav")).to_contain_text("partie 3 / 3")
@@ -1247,7 +1261,7 @@ def test_parts_prepared_and_generated_one_by_one(page, live, tmp_path):
     page.locator(".part-nav a:has-text('3. Fuel')").click()
     page.locator(".prep-page[aria-label='Page 3'] button:has-text('Exclure la page')").click()
     page.click("button:has-text('Enregistrer et redécouper')")
-    page.click(".section-nav a:has-text('Parties')")
+    section(page, "Parties")
     expect(cards).to_have_count(2, timeout=15000)  # part 3 excluded, part 1 still being generated
     expect(cards.nth(0)).to_contain_text("Génération en cours")
     if shots := os.environ.get("UI_SHOTS"):
@@ -1255,39 +1269,41 @@ def test_parts_prepared_and_generated_one_by_one(page, live, tmp_path):
 
     worker_answers(live, cards_answer())
     expect(cards.nth(0)).to_contain_text("À relire", timeout=15000)
-    expect(cards.nth(0).locator(".big")).to_have_text(re.compile(r"^4\s*cartes à relire$"))
+    expect(cards.nth(0).locator(".part-act")).to_have_text("Relire 4")
     cards.nth(1).locator("button:has-text('Générer')").click()
     expect(cards.nth(1).locator(".part-form")).to_be_visible()
     expect(page.locator("#part-deck-1")).to_have_count(0)  # the document has its deck
     cards.nth(1).locator(".part-form button.primary").click()
     expect(cards.nth(1)).to_contain_text("Génération en cours")
     worker_answers(live, cards_answer())
-    expect(cards.nth(1).locator(".big")).to_have_text(re.compile(r"^4\s*cartes à relire$"), timeout=15000)
+    expect(cards.nth(1).locator(".part-act")).to_have_text("Relire 4", timeout=15000)
 
     cards.nth(1).locator("button:has-text('Relire')").click()
     expect(page.locator(".review-head")).to_contain_text("Partie : 2. Radio")
     expect(counter(page)).to_have_text("Relecture · carte 1 sur 4")
+    expect(page.locator(".review-card")).to_be_visible()  # the card loaded, its keys ready
     page.keyboard.press("g")  # keep
     expect(counter(page)).to_have_text("Relecture · carte 2 sur 4")
     page.locator(".review-head a.back").click()
     expect(cards).to_have_count(2)
 
-    cards.nth(1).locator("button:has-text('Régénérer')").click()
+    cards.nth(1).locator(".part-menu summary").click()
+    cards.nth(1).locator(".menu button:has-text('Régénérer')").click()
     expect(cards.nth(1)).to_contain_text("3 cartes pas encore relues seront supprimées. 1 carte déjà relue reste")
     if shots := os.environ.get("UI_SHOTS"):
         page.screenshot(path=f"{shots}/parts-regenerate.png")
     cards.nth(1).locator("button:has-text('Régénérer et remplacer 3 cartes')").click()
     expect(cards.nth(1)).to_contain_text("Génération en cours")
     worker_answers(live, cards_answer())
-    expect(cards.nth(1).locator(".big")).to_have_text(re.compile(r"^4\s*cartes à relire$"), timeout=15000)
+    expect(cards.nth(1).locator(".part-act")).to_have_text("Relire 4", timeout=15000)
     expect(cards.nth(1)).to_contain_text("5 cartes")
-    expect(cards.nth(0).locator(".big")).to_have_text(re.compile(r"^4\s*cartes à relire$"))  # the other part did not move
+    expect(cards.nth(0).locator(".part-act")).to_have_text("Relire 4")  # the other part did not move
     page.check("#subdecks")
     expect(page.locator("#subdecks")).to_be_checked()
     doc = json.loads(page.evaluate("async () => JSON.stringify(await (await fetch('/api/documents/1')).json())"))
     assert doc["subdecks"] is True
     page.click("a:has-text('← Vos documents')")
-    expect(page.locator(".doc-card:not(.part-card)")).to_contain_text("2 parties")
+    expect(page.locator(".doc-card")).to_contain_text("2 parties")
     assert page.errors == []
 
 
@@ -1303,8 +1319,8 @@ def test_cut_every_n_pages(page, live, tmp_path):
     page.click("button:has-text('Ajouter les coupures')")
     expect(page.locator(".part-cut.pending")).to_have_count(2)
     page.click("button:has-text('Enregistrer et redécouper')")
-    page.click(".section-nav a:has-text('Parties')", timeout=20000)
-    cards = page.locator(".part-card")
+    section(page, "Parties", timeout=20000)
+    cards = page.locator(".part-item")
     expect(cards).to_have_count(3)
     for i, (name, pages_) in enumerate((("Pages 1–2", "p. 1–2"), ("Pages 3–4", "p. 3–4"), ("Page 5", "p. 5"))):
         expect(cards.nth(i)).to_contain_text(name)
@@ -1460,7 +1476,7 @@ def test_export_and_import(page, live, tmp_path):
     upload_and_generate(page, live, tmp_path, "EXP")
     doc_url = page.url
     # the document, from "Avancé"
-    page.click(".section-nav a:has-text('Avancé')")
+    section(page, "Avancé")
     with page.expect_download() as info:
         page.click("button:has-text('Exporter le document')")
     exported = tmp_path / info.value.suggested_filename
@@ -1473,7 +1489,7 @@ def test_export_and_import(page, live, tmp_path):
     page.wait_for_url(re.compile(r"#/doc/\d+$"))
     assert page.url != doc_url
     expect(page.locator(".doc-title")).to_contain_text("(copie)")
-    expect(page.locator(".steps")).to_contain_text("cartes générées")
+    expect(page.locator(".doc-head .doc-meta")).to_contain_text("cartes")
 
     # a profile: exported, imported again under another name
     page.goto(f"{live}/#/profiles")
@@ -1627,8 +1643,8 @@ def test_table_of_contents_of_the_preparation(page, live, tmp_path):
     login(page)
     page.set_input_files("#file-input", str(chapters_pdf(tmp_path)))
     page.wait_for_url(re.compile(r"#/doc/\d+$"))
-    expect(page.locator(".part-card")).to_have_count(3, timeout=30000)
-    page.click(".section-nav a:has-text('Préparation')")
+    expect(page.locator(".part-item")).to_have_count(3, timeout=30000)
+    section(page, "Préparation")
     toc = page.locator(".toc")
     expect(toc.locator(".toc-part")).to_have_count(3)
     expect(toc.locator(".toc-part").nth(1)).to_contain_text("2. Radio")
@@ -1654,12 +1670,13 @@ def test_table_of_contents_of_the_preparation(page, live, tmp_path):
     expect(page.locator(".part-cut.pending")).to_have_count(1)
     page.click("button:has-text('Enregistrer et redécouper')")
     expect(toc.locator(".toc-part")).to_have_count(4, timeout=20000)
-    page.click(".section-nav a:has-text('Parties')")
-    expect(page.locator(".part-card")).to_have_count(4)
-    expect(page.locator(".part-card").nth(2)).to_contain_text("2.1 Radio checks")
+    section(page, "Parties")
+    expect(page.locator(".part-item")).to_have_count(4)
+    expect(page.locator(".part-item").nth(2)).to_contain_text("2.1 Radio checks")
 
     # the table of contents of one part's preparation: another part's heading opens that part, at that place
-    page.locator(".part-card").nth(0).locator("a:has-text('Préparer')").click()
+    page.locator(".part-item").nth(0).locator(".part-menu summary").click()
+    page.locator(".part-item").nth(0).locator(".menu a:has-text('Préparer')").click()
     page.wait_for_url(re.compile(r"/prepare/part/0$"))
     expect(page.locator(".prep-page")).to_have_count(1)
     toc.locator(".toc-go", has_text="3.1 Fuel checks").click()
@@ -1672,7 +1689,7 @@ def test_add_a_part_from_the_parts_view(page, live, tmp_path):
     login(page)
     page.set_input_files("#file-input", str(chapters_pdf(tmp_path)))
     page.wait_for_url(re.compile(r"#/doc/\d+$"))
-    cards = page.locator(".part-card")
+    cards = page.locator(".part-item")
     expect(cards).to_have_count(3, timeout=30000)
     page.click("#add-part")
     page.fill("#new-part-page", "2")
@@ -1695,8 +1712,8 @@ def test_add_a_part_at_a_page(page, live, tmp_path):
     page.set_input_files("#file-input", str(path))
     page.wait_for_url(re.compile(r"#/doc/\d+$"))
     page.wait_for_selector(".prep-page", timeout=30000)
-    page.click(".section-nav a:has-text('Génération')")  # one part: no Parties view; from the preparation's table of contents
-    page.click(".section-nav a:has-text('Préparation')")
+    section(page, "Génération")  # one part: no Parties view; from the preparation's table of contents
+    section(page, "Préparation")
     page.click("button.chip:has-text('Parties')")
     sheet = page.locator(".prep-page").nth(2).locator(".prep-overlay")
     sheet.evaluate("el => window.scrollBy(0, el.getBoundingClientRect().top - 300)")
@@ -1704,8 +1721,8 @@ def test_add_a_part_at_a_page(page, live, tmp_path):
     page.mouse.click(b["x"] + b["width"] / 2, b["y"] + 5)  # the top of page 3
     expect(page.locator(".toc .toc-new")).to_contain_text("p. 3")
     page.click("button:has-text('Enregistrer et redécouper')")
-    page.click(".section-nav a:has-text('Parties')", timeout=20000)
-    cards = page.locator(".part-card")
+    section(page, "Parties", timeout=20000)
+    cards = page.locator(".part-item")
     expect(cards).to_have_count(2)
     page.click("#add-part")
     page.fill("#new-part-page", "4")
@@ -1724,7 +1741,7 @@ def test_the_plan_of_the_parts(page, live, tmp_path):
     path = tmp_path / "plan.pdf"
     path.write_bytes(to_bytes(build(pages)))
     page.set_input_files("#file-input", str(path))
-    cards = page.locator(".part-card")
+    cards = page.locator(".part-item")
     expect(cards).to_have_count(2, timeout=30000)  # the headings' parts
     page.click("#plan-parts")
     rows = page.locator(".plan-row")
@@ -1742,21 +1759,38 @@ def test_the_plan_of_the_parts(page, live, tmp_path):
     page.click("button:has-text('Enregistrer le plan')")
     expect(cards).to_have_count(4, timeout=20000)
     assert said[0].startswith("2 sujets, 2 plages hors plan.")
-    expect(cards.locator(".title")).to_have_text(["Hors plan, p. 1–2", "Météo", "Navigation", "Hors plan, p. 7–8"])
-    expect(cards.nth(0).locator(".eyebrow")).to_have_text("Partie 1 · Hors plan")
-    expect(cards.nth(0).locator(".big")).to_contain_text("pages hors plan")
-    expect(page.locator("button", has_text="Générer les 2 parties prêtes")).to_have_count(0)  # the first generation: a form per part
+    in_plan = page.locator(".part-list[aria-label='Parties dans le plan'] .part-item")
+    expect(in_plan.locator(".pl-name")).to_have_text(["Météo", "Navigation"])
+    aside = page.locator(".aside-parts")
+    expect(aside.locator("> summary")).to_have_text("2 parties hors plan · 4 pages")  # folded
+    aside.locator("> summary").click()
+    expect(aside.locator(".pl-name")).to_have_text(["Hors plan, p. 1–2", "Hors plan, p. 7–8"])
+    expect(aside.locator(".part-state").first).to_have_text("Hors plan")
+
+    # two parts chosen: one form for both, with the deck of the document (its first generation)
+    page.click("button:has-text('Choisir les 2 prêtes')")
+    bar = page.locator(".parts-bar")
+    expect(bar).to_contain_text("2 parties choisies")
+    bar.locator("button:has-text('Générer')").click()
+    expect(page.locator("#parts-deck")).to_be_visible()
+    expect(page.locator(".part-form")).to_contain_text("Météo, Navigation (4 pages)")
     if shots := os.environ.get("UI_SHOTS"):
         page.screenshot(path=f"{shots}/plan-parts.png", full_page=True)
+    page.click(".part-form button:has-text('Annuler')")
+    bar.locator("button:has-text('Annuler')").click()
+    expect(bar).to_be_hidden()
 
     # a part put back in the plan, then out again
-    cards.nth(3).locator("button:has-text('Mettre dans le plan')").click()
-    expect(cards.nth(3).locator(".eyebrow")).to_have_text(re.compile("Prête à générer"), timeout=20000)
-    cards.nth(3).locator("button:has-text('Mettre hors plan')").click()
-    expect(cards.nth(3).locator(".eyebrow")).to_have_text(re.compile("Hors plan"), timeout=20000)
+    aside.locator(".part-item").nth(1).locator(".part-menu summary").click()
+    aside.locator(".part-item").nth(1).locator(".menu button:has-text('Mettre dans le plan')").click()
+    expect(in_plan).to_have_count(3, timeout=20000)
+    expect(in_plan.nth(2)).to_contain_text("Prête à générer")
+    in_plan.nth(2).locator(".part-menu summary").click()
+    in_plan.nth(2).locator(".menu button:has-text('Mettre hors plan')").click()
+    expect(in_plan).to_have_count(2, timeout=20000)
 
     # the preparation: the table of contents says it, the headings no longer start parts
-    page.click(".section-nav a:has-text('Préparation')")
+    section(page, "Préparation")
     expect(page.locator(".toc .toc-aside")).to_have_count(2)
     expect(page.locator("#auto-parts")).not_to_be_checked()
     page.click("#prep-plan")
@@ -1774,7 +1808,7 @@ def test_the_reader(page, live, tmp_path):
     page.set_input_files("#file-input", str(path))
     page.wait_for_url(re.compile(r"#/doc/\d+$"))
     doc_id = int(re.search(r"#/doc/(\d+)", page.url).group(1))
-    page.click(".section-nav a:has-text('Lire')")
+    section(page, "Lire")
     page.wait_for_url(re.compile(r"/read/1$"))
     expect(page.locator("#reader-page")).to_have_value("1")
     page.keyboard.press("ArrowRight")
@@ -1828,7 +1862,7 @@ def test_the_reader(page, live, tmp_path):
     page.goto(f"{live}/#/")
     page.set_input_files("#file-input", str(img))
     page.wait_for_selector(".prep-page", timeout=30000)
-    page.click(".section-nav a:has-text('Lire')")
+    section(page, "Lire")
     expect(page.locator(".reader")).to_contain_text("Page sans texte")
     page.click(".reader-tools button.chip:has-text('Garder')")
     sheet = page.locator(".reader-overlay")

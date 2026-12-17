@@ -4,6 +4,16 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+### Changed
+- **The parts as a table of contents**: a line per part (its name, pages, state and one action, the rest in a menu)
+  instead of a grid of cards with a big button each. Tick several parts to generate them, or put them out of the plan,
+  at once ("Choisir les N prêtes"); filters (À faire, À relire, Terminées); the parts out of the plan are folded below.
+- **A document's page, simpler**: a head with its progress part by part and **one next step** (one sentence, one button),
+  then four tabs: Lire, Parties, Cartes, Réglages (Préparation, Génération, Texte découpé, Avancé). The side column is
+  gone, except for the preparation's table of contents.
+- **The documents list**: each document shows a bar of its parts (à préparer, prêtes, à relire, relues, dans Anki, hors
+  plan); no more chunks nor file names.
+
 ## [0.9.0] — 2026-12-17
 
 The plan of the parts by pages, a reader to circle what matters, and the readings that failed explained. **Upgrading

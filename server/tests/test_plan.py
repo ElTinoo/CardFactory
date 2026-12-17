@@ -38,6 +38,8 @@ def test_the_plan_of_the_parts(app_client):  # noqa: F811
     assert r.status_code == 200 and r.json()["jobs"] == 2 and r.json()["chunks_total"] == 2, r.text
     run_worker(app_client, lambda stage: single_cards())
     assert d.states() == ["aside", "review", "review", "aside"]
+    listed = next(x for x in app_client.get("/api/documents").json() if x["id"] == d.id)
+    assert listed["progress"] == {"prepare": 0, "ready": 0, "running": 0, "review": 2, "reviewed": 0, "anki": 0, "aside": 2}
     assert d.get("/generation")["changes"] is None  # nothing to update: the parts aside are not "changed"
     assert d.generate(3).status_code == 200
     run_worker(app_client, lambda stage: single_cards())

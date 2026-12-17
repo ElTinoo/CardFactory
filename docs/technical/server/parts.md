@@ -74,7 +74,7 @@ counts for both) and `state`, the first that holds:
 |---|---|---|
 | `generating` | a chunk being generated | progress bar |
 | `failed` | a chunk failed | Relancer |
-| `aside` | out of the plan, nothing generated in it | Générer quand même |
+| `aside` | out of the plan, nothing generated in it | Générer |
 | `prepare` | pages to read, being read, or texts to validate | Préparer / Vérifier le texte |
 | `ready` | chunks never generated, and nothing generated before in the part | Générer |
 | `changed` | chunks without job or cards of passages gone, in a part generated before | Mettre à jour |
@@ -84,8 +84,10 @@ counts for both) and `state`, the first that holds:
 | `done` | cards, all reviewed, none kept | — |
 | `empty` | no text | Préparer |
 
-The documents list adds `part_count` (parts with text) and `parts_in_anki` (parts with cards in Anki and none to review
-or to send). Sending to Anki and the `.apkg` stay per document.
+The documents list adds `part_count` (parts with text), `parts_in_anki` (parts with cards in Anki and none to review
+or to send) and `progress` (`parts.progress`): how many parts are at each step (`PHASES`: `prepare`; `ready` with
+`changed`; `running` = `generating` and `failed`; `review`; `reviewed` = `send` and `done`; `anki`; `aside`), the bar of
+the home page and of the document's head; the empty parts count nowhere. Sending to Anki and the `.apkg` stay per document.
 
 ## UI
 See [Web UI](web-ui.md#parts-view-partssection): the Parties view, the preparation of one part
