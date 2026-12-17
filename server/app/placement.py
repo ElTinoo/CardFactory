@@ -4,19 +4,17 @@ the text read by the vision model, or in the description of a figure. Nothing is
 
 import json
 import sqlite3
-import unicodedata
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import Any
 
-from app import reading
+from app import highlights, reading
 from app.config import Settings
 from app.pipeline.extractor import layout_path
 from app.pipeline.generation import ELLIPSIS
 
 MIN_PIECE = 6  # letters and digits
 MIN_SHARE = 0.5  # of an excerpt the model did not quote exactly
-TAGS = ("<mark>", "</mark>")
 
 
 @dataclass
@@ -34,21 +32,7 @@ class _Text:
     owner: list[tuple[int, int]] = field(default_factory=list)  # per letter of `key`: (segment, position in its text)
 
 
-def _letters(text: str) -> tuple[str, list[int]]:
-    """Letters and digits only, without case nor accents, and where each one comes from: spaces, punctuation, list markers,
-    hyphens at the end of a line and <mark> tags differ between the page and the quote."""
-    out, at, i = [], [], 0
-    while i < len(text):
-        tag = next((t for t in TAGS if text.startswith(t, i)), None)
-        if tag:
-            i += len(tag)
-            continue
-        for c in unicodedata.normalize("NFKD", text[i]).casefold():
-            if c.isalnum():
-                out.append(c)
-                at.append(i)
-        i += 1
-    return "".join(out), at
+_letters = highlights.letters
 
 
 def _index(segments: list[_Segment]) -> _Text:
@@ -91,7 +75,8 @@ def locate(conn: sqlite3.Connection, settings: Settings, doc: sqlite3.Row) -> di
     layout = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
     texts = reading.validated(conn, doc["id"])["texts"]
     zones: dict[int, list[tuple[int, str]]] = {}
-    for r in conn.execute("SELECT id, page_no, text FROM page_zones WHERE document_id = ? AND validated = 1 ORDER BY y0, x0, id",
+    for r in conn.execute("SELECT id, page_no, text FROM page_zones WHERE document_id = ? AND validated = 1"
+                          " AND kind != 'important' ORDER BY y0, x0, id",  # an important passage is in the page's text
                           (doc["id"],)):
         zones.setdefault(r["page_no"], []).append((r["id"], r["text"]))
 

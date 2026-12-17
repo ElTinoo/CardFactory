@@ -88,6 +88,22 @@ in page order ("N lectures en échec : voir où et pourquoi"): a click scrolls t
 pages again. The documents list and the part cards count them, with a link that opens the list (`failuresOpen`; a part
 card also scrolls to its first failure, `prepScroll`).
 
+### The reader (`readerSection`)
+`#/doc/<id>/read[/<page>]`, the section "Lire": the document a page at a time, at the width of the column (JPEG, 1440
+pixels; the next page loaded ahead). ← → (and Page Up/Down, Space, Shift+Space), the buttons, a slider, the page field,
+and on a phone a swipe when no tool draws turn the page; the address follows (`history.replaceState`, no new view) and
+the page is saved (`PUT /reader`, at most every 600 ms): the documents list offers "Reprendre la lecture p. N". The bar
+(sticky) shows the part of the page (`layout.parts`), "hors plan", and "Seulement ce que j'entoure" (`marked_only`, on
+the rule where the part starts, made if none). One tool: "Entourer" Garder / Important / Aucun (by default, Garder in a
+part where only the circled counts, Important elsewhere; Aucun on a touch screen). A zone drawn on a page with its own
+text is a rule (`keep` / `important`); on a page read by the model, or without text, it is a zone of its own
+(`POST /zones {kind}`), read by the model, shown under the page with its state, the text to validate (Garder) or whether it
+is found in the page's text (Important). "Nouvelle partie ici" (a cut at the top of the page, named), "Exclure la page".
+The rules are saved by themselves 1.5 s after the last change, when the page is turned and when the view is left; the
+layout is read again a moment later (the parts as cut again). A page of a part being generated is read only. On the
+last page of a part, "Générer cette partie" (`generateForm`, with the part's fresh state). The preparation shows these
+zones too (`interestPanel`, a passage kept validated with `textEditor`), and the lines `unmarked`.
+
 ### Navigation and late answers
 Each navigation has a number (`routeSeq`, `here()`): a view still loading from before, such as a refresh of a document
 being generated answered after another document was opened, draws nothing (`documentsView`, `documentView`,
@@ -113,6 +129,16 @@ how many cards will be deleted and which stay. The header counts pages, parts an
 parties prêtes". "Séparer les parties" shows on a document without strict parts. The sub-deck checkbox
 (`PATCH {subdecks}`) is under the grid. While a part is generated, the view follows it (`refreshGenerating` →
 `refreshParts`, not while a form is open). The documents list shows "N parties · M dans Anki".
+
+**Plan des parties** (`planForm`, also in the preparation's Parties tool): a line per subject, "Pages a à b, name", filled
+with the current parts, or pasted as a list (`parsePlan`: `15-17 Météo`, `18 à 21 : Navigation`, `22 Immatriculation`).
+`planRules` checks the ranges (in the document, not overlapping) and writes the cuts: one at the top of each range's
+first page (`y` 10 on a page read by the model), one `aside` at the top of each gap ("Hors plan, p. a–b"), the page-0 rule
+for the first part, and `auto_parts: false`; a confirmation says how many subjects and gaps, and that cards not reviewed
+of the passages that move will be generated again. A part out of the plan shows "Hors plan", its pages, "Générer quand
+même" (`generateForm`) and "Mettre dans le plan"; a part without cards "Mettre hors plan" (`setPartFlag`, on the rule where
+the part starts, made if it has none). In the preparation, the part markers and the table of contents say "hors plan"
+and toggle it; the Parties tool has "Les grands titres créent des parties" (`auto_parts`).
 
 A document of one part keeps the panel above its cards (`partsPanel`): "Relire" and "Régénérer". A select filters the list
 of cards by part.

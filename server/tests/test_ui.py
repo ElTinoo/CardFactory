@@ -1716,3 +1716,131 @@ def test_add_a_part_at_a_page(page, live, tmp_path):
     expect(cards.nth(2)).to_contain_text("p. 4")
     expect(cards.nth(1)).to_contain_text("p. 3")
     assert page.errors == []
+
+
+def test_the_plan_of_the_parts(page, live, tmp_path):
+    login(page)
+    pages = [(PageSpec().heading(f"{n}. Chapitre", 18) if n in (1, 5) else PageSpec()).paragraph(6, tag=f"P{n}") for n in range(1, 9)]
+    path = tmp_path / "plan.pdf"
+    path.write_bytes(to_bytes(build(pages)))
+    page.set_input_files("#file-input", str(path))
+    cards = page.locator(".part-card")
+    expect(cards).to_have_count(2, timeout=30000)  # the headings' parts
+    page.click("#plan-parts")
+    rows = page.locator(".plan-row")
+    expect(rows).to_have_count(2)  # the current parts
+    page.click("button:has-text('Coller une liste')")
+    page.fill("#plan-paste", "3-4 Météo\n5 à 6 : Navigation\nbad line")
+    page.click("button:has-text('Utiliser cette liste')")
+    expect(page.locator(".toast", has_text="Ligne illisible")).to_be_visible()
+    page.fill("#plan-paste", "3-4 Météo\n5 à 6 : Navigation")
+    page.click("button:has-text('Utiliser cette liste')")
+    expect(rows).to_have_count(2)
+    expect(rows.nth(1).locator(".plan-name")).to_have_value("Navigation")
+    said = []
+    page.once("dialog", lambda d: (said.append(d.message), d.accept()))
+    page.click("button:has-text('Enregistrer le plan')")
+    expect(cards).to_have_count(4, timeout=20000)
+    assert said[0].startswith("2 sujets, 2 plages hors plan.")
+    expect(cards.locator(".title")).to_have_text(["Hors plan, p. 1–2", "Météo", "Navigation", "Hors plan, p. 7–8"])
+    expect(cards.nth(0).locator(".eyebrow")).to_have_text("Partie 1 · Hors plan")
+    expect(cards.nth(0).locator(".big")).to_contain_text("pages hors plan")
+    expect(page.locator("button", has_text="Générer les 2 parties prêtes")).to_have_count(0)  # the first generation: a form per part
+    if shots := os.environ.get("UI_SHOTS"):
+        page.screenshot(path=f"{shots}/plan-parts.png", full_page=True)
+
+    # a part put back in the plan, then out again
+    cards.nth(3).locator("button:has-text('Mettre dans le plan')").click()
+    expect(cards.nth(3).locator(".eyebrow")).to_have_text(re.compile("Prête à générer"), timeout=20000)
+    cards.nth(3).locator("button:has-text('Mettre hors plan')").click()
+    expect(cards.nth(3).locator(".eyebrow")).to_have_text(re.compile("Hors plan"), timeout=20000)
+
+    # the preparation: the table of contents says it, the headings no longer start parts
+    page.click(".section-nav a:has-text('Préparation')")
+    expect(page.locator(".toc .toc-aside")).to_have_count(2)
+    expect(page.locator("#auto-parts")).not_to_be_checked()
+    page.click("#prep-plan")
+    expect(page.locator(".plan-row")).to_have_count(2)
+    assert page.errors == []
+
+
+def test_the_reader(page, live, tmp_path):
+    from tests.test_reading import image
+
+    login(page)
+    pages = [PageSpec().heading("1. Météo", 18).paragraph(5, tag="UN"), PageSpec().paragraph(5, tag="DEUX"), PageSpec().paragraph(5, tag="TROIS")]
+    path = tmp_path / "reader.pdf"
+    path.write_bytes(to_bytes(build(pages)))
+    page.set_input_files("#file-input", str(path))
+    page.wait_for_url(re.compile(r"#/doc/\d+$"))
+    doc_id = int(re.search(r"#/doc/(\d+)", page.url).group(1))
+    page.click(".section-nav a:has-text('Lire')")
+    page.wait_for_url(re.compile(r"/read/1$"))
+    expect(page.locator("#reader-page")).to_have_value("1")
+    page.keyboard.press("ArrowRight")
+    expect(page.locator("#reader-page")).to_have_value("2")
+    page.wait_for_url(re.compile(r"/read/2$"))
+
+    # page 2 has its own text: a zone "Important" is a rule, saved by itself
+    page.click(".reader-tools button.chip:has-text('Important')")
+    sheet = page.locator(".reader-overlay")
+    b = sheet.bounding_box()
+    page.mouse.move(b["x"] + 20, b["y"] + 40)
+    page.mouse.down()
+    page.mouse.move(b["x"] + b["width"] - 20, b["y"] + b["height"] / 3, steps=5)
+    page.mouse.up()
+    expect(sheet.locator(".prep-zone.important")).to_have_count(1)
+    expect(page.locator(".reader-saved")).to_have_text("Enregistré", timeout=10000)
+    layout = page.evaluate(f"async () => (await (await fetch('/api/documents/{doc_id}/layout')).json()).rules")
+    assert layout["zones"][0]["mode"] == "important" and layout["zones"][0]["page"] == 2
+
+    # a new part from page 3, where only what is circled counts
+    page.keyboard.press("ArrowRight")
+    page.once("dialog", lambda d: d.accept("Suite"))
+    page.click("button:has-text('Nouvelle partie ici')")
+    expect(page.locator(".reader-saved")).to_have_text("Enregistré", timeout=10000)
+    expect(page.locator(".reader-part strong")).to_have_text("Suite", timeout=10000)
+    page.check("#marked-only")
+    expect(page.locator(".reader-tools button.chip[aria-pressed=true]")).to_have_text("Important")  # chosen before: kept
+    page.click(".reader-tools button.chip:has-text('Garder')")
+    expect(page.locator(".reader-saved")).to_have_text("Enregistré", timeout=10000)
+    expect(page.locator(".reader-end")).to_contain_text("Fin de « Suite »")
+    page.click(".reader-end button:has-text('Générer cette partie')")
+    expect(page.locator(".toast", has_text="Suite")).to_be_visible(timeout=10000)  # nothing circled: no text to generate
+    if shots := os.environ.get("UI_SHOTS"):
+        page.screenshot(path=f"{shots}/reader.png")
+        page.emulate_media(color_scheme="dark")
+        page.screenshot(path=f"{shots}/reader-dark.png")
+        page.emulate_media(color_scheme="light")
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.screenshot(path=f"{shots}/reader-phone.png")
+        assert page.evaluate("document.documentElement.scrollWidth") <= 390
+        page.set_viewport_size({"width": 1280, "height": 800})
+
+    # back on the home page: the reading goes on where it stopped
+    page.goto(f"{live}/#/")
+    page.click("a:has-text('Reprendre la lecture p. 3')")
+    expect(page.locator("#reader-page")).to_have_value("3")
+
+    # a scan: a zone "Garder" is read by the model, its text checked in the reader
+    img = tmp_path / "scan.jpg"
+    img.write_bytes(image("scan"))
+    page.goto(f"{live}/#/")
+    page.set_input_files("#file-input", str(img))
+    page.wait_for_selector(".prep-page", timeout=30000)
+    page.click(".section-nav a:has-text('Lire')")
+    expect(page.locator(".reader")).to_contain_text("Page sans texte")
+    page.click(".reader-tools button.chip:has-text('Garder')")
+    sheet = page.locator(".reader-overlay")
+    b = sheet.bounding_box()
+    page.mouse.move(b["x"] + 10, b["y"] + 10)
+    page.mouse.down()
+    page.mouse.move(b["x"] + b["width"] / 2, b["y"] + b["height"] / 4, steps=5)
+    page.mouse.up()
+    expect(page.locator(".interest")).to_contain_text("lecture en attente")
+    worker_answers(live, raw({"blocks": [{"type": "paragraph", "level": 0, "text": f"Passage gardé {XSS}"}]}))
+    area = page.locator(".interest textarea")
+    expect(area).to_have_value(f"Passage gardé {XSS}", timeout=10000)
+    page.click(".interest button:has-text('Valider ce texte')")
+    expect(page.locator(".interest .tag", has_text="validée")).to_be_visible()
+    assert page.errors == []

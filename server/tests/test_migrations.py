@@ -140,3 +140,13 @@ def test_0025_documents_keep_their_order(tmp_path):
                      (f"{name}.pdf", name))
     migrate(conn)
     assert [r[0] for r in conn.execute("SELECT filename FROM documents ORDER BY position")] == ["c.pdf", "b.pdf", "a.pdf"]
+
+
+def test_0026_zones_are_figures(tmp_path):
+    conn = connect(tmp_path / "app.db")
+    migrate(conn, [m for m in available_migrations() if m.version < 26])
+    conn.execute("INSERT INTO documents (filename, sha256, size_bytes, status, created_at) VALUES ('a.pdf', 'a', 1, 'chunked', 0)")
+    conn.execute("INSERT INTO page_zones (document_id, page_no, x0, y0, x1, y1, updated_at) VALUES (1, 1, 0, 0, 10, 10, 0)")
+    migrate(conn)
+    assert conn.execute("SELECT kind FROM page_zones").fetchone()[0] == "figure"
+    assert conn.execute("SELECT reader_page FROM documents").fetchone()[0] is None

@@ -73,6 +73,8 @@ class Line:
     cut: bool | None = None  # the user's choice: a part starts here (True), or not (False); None: level-1 headings do
     part_name: str = ""  # the user's name for the part starting here
     cut_at: tuple[int, float] | None = None  # the user's cut it received, when made higher up (a page without text)
+    part_rule: "Cut | None" = None  # the user's cut (or name) of the part starting here: aside, marked_only
+    circled: bool = False  # in a zone the user circled to keep ("keep" rule, or a passage kept of a page read by the model)
 
 
 @dataclass
@@ -117,6 +119,13 @@ class Part:
     y: float
     auto: bool | None
     top: bool = False  # nothing of its page comes before it: the previous part ends on the page before
+    aside: bool = False  # out of the user's plan: not generated unless asked for (Cut.aside)
+    marked_only: bool = False  # only what the user circled ("keep" zones) is kept (Cut.marked_only)
+
+    def follow(self, rule: "Cut | None") -> "Part":
+        if rule is not None:
+            self.aside, self.marked_only = rule.aside, rule.marked_only
+        return self
 
 
 @dataclass
@@ -138,7 +147,7 @@ class Extraction:
 
 # --- user rules (preparation) -----------------------------------------------------------------
 
-ZONE_MODES = ("exclude", "keep", "restore")
+ZONE_MODES = ("exclude", "keep", "restore", "important")
 MAX_ZONES = 500
 MAX_CUTS = 500
 MAX_PART_NAME = 100
@@ -147,7 +156,8 @@ MAX_PART_NAME = 100
 @dataclass(frozen=True)
 class Zone:
     page: int
-    mode: str  # exclude: drop what is inside; keep: on this page keep only what is inside; restore: keep even if auto-removed
+    mode: str  # exclude: drop what is inside; keep: on this page keep only what is inside; restore: keep even if auto-removed;
+    # important: highlighted, like a highlight of the PDF (app/highlights.py)
     x0: float
     y0: float
     x1: float
@@ -167,6 +177,8 @@ class Rules:
     cuts: tuple["Cut", ...] = ()
     # Every part kept is a strict border of the chunks: a part can then change, or be generated, without touching another.
     strict_parts: bool = False
+    # Level-1 headings start parts (off once the user wrote the plan of the parts: only the user's cuts do).
+    auto_parts: bool = True
 
     @classmethod
     def parse(cls, data) -> "Rules":
@@ -203,13 +215,13 @@ class Rules:
         for c in raw_cuts:
             try:
                 cut = Cut(int(c["page"]), float(c["y"]), bool(c["cut"]) if c.get("cut") is not None else None,
-                          " ".join(str(c.get("name") or "").split()))
+                          " ".join(str(c.get("name") or "").split()), bool(c.get("aside")), bool(c.get("marked_only")))
             except (KeyError, TypeError, ValueError):
                 raise ValueError("partie invalide") from None
             if cut.page < 0 or (cut.page == 0 and cut.cut is not None) or len(cut.name) > MAX_PART_NAME:
                 raise ValueError("partie invalide")
             cuts.append(cut)
-        return cls(pages, tuple(zones), tuple(cuts), bool(data.get("strict_parts")))
+        return cls(pages, tuple(zones), tuple(cuts), bool(data.get("strict_parts")), data.get("auto_parts") is not False)
 
     def to_dict(self) -> dict:
         out = {"pages": {str(k): v for k, v in sorted(self.pages.items())},
@@ -218,16 +230,20 @@ class Rules:
             out["cuts"] = [asdict(c) for c in self.cuts]
         if self.strict_parts:
             out["strict_parts"] = True
+        if not self.auto_parts:
+            out["auto_parts"] = False
         return out
 
     @staticmethod
     def changed_pages(old: "Rules", new: "Rules") -> set[int] | None:
         """The pages whose text the change can touch (None: all of them). Renaming a part touches none: the text stays."""
-        if old.strict_parts != new.strict_parts:
+        if old.strict_parts != new.strict_parts or old.auto_parts != new.auto_parts:
             return None
         pages = {n for n in old.pages.keys() | new.pages.keys() if old.pages.get(n) != new.pages.get(n)}
         pages |= {z.page for z in set(old.zones) ^ set(new.zones)}
-        borders = lambda r: {(c.page, c.y): c.cut for c in r.cuts if c.page > 0 and c.cut is not None}  # noqa: E731
+        # a border, or what a part keeps (only the circled zones): aside is only a flag, like a name
+        borders = lambda r: {(c.page, c.y): (c.cut, c.marked_only) for c in r.cuts  # noqa: E731
+                             if (c.page > 0 and c.cut is not None) or c.marked_only}
         a, b = borders(old), borders(new)
         for page, _ in (k for k in a.keys() | b.keys() if a.get(k) != b.get(k)):
             pages |= {page - 1, page}  # the part before grows or shrinks too
@@ -238,6 +254,9 @@ class Rules:
 
     def first_part_name(self) -> str:
         return next((c.name for c in self.cuts if c.page == 0), "")
+
+    def first_part_rule(self) -> "Cut | None":
+        return next((c for c in self.cuts if c.page == 0), None)
 
     def mark_cuts(self, lines: list["Line"]) -> list["Cut"]:
         """Each cut belongs to the first line at or below `y` (the user clicks between two lines). A cut on a page without
@@ -260,7 +279,9 @@ class Rules:
                 taken[id(line)] = cut
             line.cut = cut.cut if cut.cut is not None else line.cut
             line.part_name = cut.name or line.part_name
-            line.cut_at = (cut.page, cut.y) if line.page != cut.page else None
+            line.part_rule = cut if cut.cut is not False else None
+            # a part of the user's starts where the cut is (the preparation finds its rule there), below a page without text
+            line.cut_at = (cut.page, cut.y) if line.page != cut.page or cut.cut is True else None
         return alone
 
 
@@ -273,6 +294,8 @@ class Cut:
     y: float
     cut: bool | None
     name: str = ""
+    aside: bool = False  # the part starting here is out of the plan: not generated unless asked for
+    marked_only: bool = False  # in the part starting here, only the "keep" zones are kept
 
 
 def part_name(text: str) -> str:
@@ -612,8 +635,11 @@ def _starts_paragraph(prev: Line, line: Line) -> bool:
 
 
 def build_sections(
-    lines: list[Line], body: tuple[float, str], page_count: int
+    lines: list[Line], body: tuple[float, str], page_count: int, auto_parts: bool = True,
+    first_rule: "Cut | None" = None, dropped: list[Line] | None = None,
 ) -> tuple[list[Section], list[Heading], list[Part]]:
+    """`dropped` receives the lines left out of a part where only the circled zones count (Part.marked_only); its
+    headings stay, for the path of what is kept."""
     block_sizes = collections.Counter((line.page, line.block) for line in lines)
     flags = [line.read is None and is_heading_candidate(line, body, block_sizes[(line.page, line.block)])
              for line in lines]
@@ -625,7 +651,8 @@ def build_sections(
     stack: list[tuple[int, str]] = []
     pending: list[Line] = []
     cand_i = 0
-    parts = [Part("", 0, 0, None)]
+    parts = [Part("", 0, 0, None).follow(first_rule)]
+    holds: set[int] = set()  # parts with text left out (marked_only): they exist, even without a paragraph
     named_by: list[Line | None] = [None]  # the heading that gave the part its name (a wrapped one grows)
     hard = [0]
 
@@ -643,17 +670,27 @@ def build_sections(
 
     def start_part(line: Line, level: int | None) -> bool:
         """Before `line` (a heading of this level, or None): a new part if it is the user's choice or a level-1 heading."""
-        if not (line.cut if line.cut is not None else level == 1):
+        if not (line.cut if line.cut is not None else level == 1 and auto_parts):
             return False
         flush_paragraph()
         hard[0] += line.cut is True
         page, y = line.cut_at or (line.page, (line.y0 + line.y1) / 2)
-        part = Part(part_name(line.part_name or line.text), page, y, line.cut is None)
-        if not any(s.paragraphs for s in sections if s.part == len(parts) - 1):
+        part = Part(part_name(line.part_name or line.text), page, y, line.cut is None).follow(line.part_rule)
+        if not any(s.paragraphs for s in sections if s.part == len(parts) - 1) and len(parts) - 1 not in holds:
+            if line.part_rule is None:  # the rule of the part it replaces still holds (a page-0 rule, a heading at the top)
+                part.aside, part.marked_only = parts[-1].aside, parts[-1].marked_only
             parts[-1], named_by[-1] = part, None if line.part_name or level is None else line  # nothing yet: same part
         else:
             parts.append(part)
             named_by.append(None if line.part_name or level is None else line)
+        return True
+
+    def left_out(line: Line) -> bool:
+        if not parts[-1].marked_only or line.circled:
+            return False
+        holds.add(len(parts) - 1)
+        if dropped is not None:
+            dropped.append(line)
         return True
 
     prev: Line | None = None
@@ -665,7 +702,7 @@ def build_sections(
                 sections.append(Section(list(sections[-1].path), sections[-1].level, [], len(parts) - 1, hard[0]))
             if line.read:
                 open_section(line.read, line.text, line.page)
-            else:
+            elif not left_out(line):
                 sections[-1].paragraphs.append((line.page, line.text))
             prev, prev_was_heading = None, False
             continue
@@ -707,11 +744,13 @@ def build_sections(
                 sections.append(Section(list(sections[-1].path), sections[-1].level, [], len(parts) - 1, hard[0]))
             elif prev is not None and (prev_was_heading or _starts_paragraph(prev, line) or line.text.startswith("• ")):
                 flush_paragraph()
-            pending.append(line)
+            if not left_out(line):
+                pending.append(line)
             prev_was_heading = False
         prev = line
     flush_paragraph()
-    return [s for s in sections if s.paragraphs or s.path], headings, parts
+    # a heading alone is text, except where only what is circled counts
+    return [s for s in sections if s.paragraphs or (s.path and not parts[s.part].marked_only)], headings, parts
 
 
 def _split_long(paragraph: str, max_chars: int) -> list[str]:
@@ -863,9 +902,13 @@ def _with_empty_parts(chunks: list[Chunk], parts: list[Part], used: list[int], a
     if 0 not in used and (not used or parts[used[0]].auto is False):
         out.append((parts[0], None))  # nothing read before the user's first cut (a tiny first part merged stays merged)
     starts = {(p.page, p.y) for p, _ in out}
+    for i, p in enumerate(parts):  # a part of the user's without text kept (only circled zones count, none yet)
+        if i not in used and p.auto is False and (p.page, p.y) not in starts:
+            out.append((p, None))
+            starts.add((p.page, p.y))
     for cut in alone:
         if (cut.page, cut.y) not in starts:
-            out.append((Part(part_name(cut.name or f"Pages à partir de {cut.page}"), cut.page, cut.y, False), None))
+            out.append((Part(part_name(cut.name or f"Pages à partir de {cut.page}"), cut.page, cut.y, False).follow(cut), None))
             starts.add((cut.page, cut.y))
     out.sort(key=lambda x: (x[0].page if x[0].auto is not None else 0, x[0].y if x[0].auto is not None else -1))
     if out and out[0][0].auto is False and any(n < out[0][0].page for n in unread):
@@ -910,13 +953,16 @@ def guess_title(doc: pymupdf.Document, first_page_lines: list[Line], fallback: s
 
 def extract(doc: pymupdf.Document, *, target_tokens: int, fallback_title: str = "Document",
             rules: Rules | None = None, texts: dict[int, str] | None = None,
-            figures: dict[int, list[str]] | None = None) -> Extraction:
+            figures: dict[int, list[str]] | None = None, kept_passages: dict[int, list[str]] | None = None,
+            marked: dict[int, list[str]] | None = None) -> Extraction:
+    """`kept_passages`: per page, the passages kept alone (zones circled on a page read by the model, validated);
+    `marked`: the important passages, highlighted in the page's text."""
     if doc.needs_pass:
         raise ExtractionError("PDF protégé par mot de passe")
     if not doc.is_pdf:
         raise ExtractionError("ce fichier n'est pas un PDF")
 
-    rules, texts, figures = rules or Rules(), texts or {}, figures or {}
+    rules, texts, figures, kept_texts, marked = rules or Rules(), texts or {}, figures or {}, kept_passages or {}, marked or {}
     raw: dict[int, list[Line]] = {}
     infos: dict[int, PageInfo] = {}
     sizes: dict[int, tuple[float, float]] = {}
@@ -932,7 +978,7 @@ def extract(doc: pymupdf.Document, *, target_tokens: int, fallback_title: str = 
     decisions: dict[int, list[tuple[Line, str]]] = {}
     for n, lines in raw.items():
         keep_zones, exclude_zones = rules.zones_on(n, "keep"), rules.zones_on(n, "exclude")
-        restore_zones = rules.zones_on(n, "restore")
+        restore_zones, important_zones = rules.zones_on(n, "restore"), rules.zones_on(n, "important")
         page_decisions: list[tuple[Line, str]] = []
         not_repeated, page_lines = [], []
         for line in lines:
@@ -950,6 +996,9 @@ def extract(doc: pymupdf.Document, *, target_tokens: int, fallback_title: str = 
                 removed["(numéros de page)"] += 1
                 page_decisions.append((line, "page_number"))
                 continue
+            line.circled = bool(keep_zones)
+            if any(z.contains(line) for z in important_zones):
+                line.marks = [(0, len(line.text))]  # like a highlight of the PDF (app/highlights.py)
             page_lines.append(line)
             page_decisions.append((line, "kept"))
         info = infos[n]
@@ -957,9 +1006,17 @@ def extract(doc: pymupdf.Document, *, target_tokens: int, fallback_title: str = 
         forced = rules.pages.get(n)
         if forced == "exclude":
             info.excluded = "user"
-        elif n in texts:
+        elif n in texts or n in kept_texts:
             info.read = True
-            blocks = read_blocks(texts[n], n)
+            if n in kept_texts:  # only the passages the user circled, read by the model, in their order
+                blocks = read_blocks("\n\n".join(kept_texts[n]), n)
+                for b in blocks:
+                    b.circled = True
+            else:
+                text = texts[n]
+                for passage in marked.get(n, ()):
+                    text = highlights.mark_passage(text, passage) or text
+                blocks = read_blocks(text, n)
             info.char_count = sum(len(b.text) for b in blocks)
             kept.extend(blocks)
             kept.extend(figure_lines(figures.get(n, ()), n))
@@ -983,7 +1040,11 @@ def extract(doc: pymupdf.Document, *, target_tokens: int, fallback_title: str = 
 
     body = body_style([line for line in kept if line.read is None])
     alone = rules.mark_cuts(kept)
-    sections, headings, parts = build_sections(kept, body, doc.page_count)
+    dropped: list[Line] = []
+    sections, headings, parts = build_sections(kept, body, doc.page_count, rules.auto_parts, rules.first_part_rule(), dropped)
+    if dropped:  # shown in the preparation: out of the zones circled
+        out = {id(line) for line in dropped}
+        decisions = {n: [(line, "unmarked" if id(line) in out else d) for line, d in ds] for n, ds in decisions.items()}
     title = guess_title(doc, raw.get(1, []), next((b.text for b in kept if b.read), fallback_title))
     if parts[0].auto is None:  # the first part, before any cut
         first = next((s for s in sections if s.part == 0 and s.path), None)
@@ -994,6 +1055,9 @@ def extract(doc: pymupdf.Document, *, target_tokens: int, fallback_title: str = 
         chunks, used = _strict_chunks(sections, target_tokens, parts, used)
     unread = {n for n, i in infos.items() if i.needs_ocr}
     chunks, parts = _with_empty_parts(chunks, parts, used, alone, kept, unread, rules.first_part_name() or title)
+    for p in parts:
+        if p.auto is None:  # the first part: the user's page-0 rule
+            p.follow(rules.first_part_rule())
     heading_level = {(h.page, h.text): h.level for h in headings}
     layout = [layout_page(n, sizes[n], infos[n], decisions[n], heading_level, chunks, parts) for n in raw]
     return Extraction(
@@ -1032,7 +1096,8 @@ def layout_page(n: int, size: tuple[float, float], info: PageInfo, decisions: li
 
 def extract_file(path: str, *, target_tokens: int, max_pages: int, fallback_title: str = "Document",
                  rules: Rules | None = None, texts: dict[int, str] | None = None,
-            figures: dict[int, list[str]] | None = None) -> Extraction:
+            figures: dict[int, list[str]] | None = None, kept_passages: dict[int, list[str]] | None = None,
+                 marked: dict[int, list[str]] | None = None) -> Extraction:
     try:
         doc = pymupdf.open(path, filetype="pdf")
     except Exception as exc:  # pymupdf raises several exception types on broken files
@@ -1043,4 +1108,4 @@ def extract_file(path: str, *, target_tokens: int, max_pages: int, fallback_titl
         if doc.page_count == 0:
             raise ExtractionError("PDF vide")
         return extract(doc, target_tokens=target_tokens, fallback_title=fallback_title, rules=rules, texts=texts,
-                       figures=figures)
+                       figures=figures, kept_passages=kept_passages, marked=marked)

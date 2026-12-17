@@ -56,19 +56,25 @@ Refused if the part is being generated, if pages of the part are being read, or 
 document without strict parts. The document becomes `generating`; `refresh_document_status` brings it back when no job
 is left.
 
+**Parts out of the plan** (`aside`, [Extraction](extraction.md#parts)): `generation.left_out` gives those never
+generated (no job on any of their chunks). `start_generation` and `generate_changes` leave their chunks out, and
+`progress` (`chunks_total`, `changes`) does not count them; `generate_part` does them on request, after which they are
+parts like the others.
+
 `regenerate_part`, `generate_changes` and `retry_failed` accept a strict document being generated (`_generated`): they
 only touch chunks without an active job; `regenerate_part` refuses a busy part.
 
 ## The state of a part — `parts.overview`
 `GET /api/documents/{id}/parts` → every part, empty ones included, with `generation.parts` (chunks, `busy`, `failed`,
 `not_started`, cards by status, `replace`) plus `pages`, `to_read`, `to_validate`, `reading` (pages and figures of the
-range), `to_send`, `in_anki`, `replace_gone` (cards not reviewed of chunks gone from its pages; a page shared by two parts
+range), `read_failed` (pages of its readings that failed), `aside`, `marked_only`, `to_send`, `in_anki`, `replace_gone` (cards not reviewed of chunks gone from its pages; a page shared by two parts
 counts for both) and `state`, the first that holds:
 
 | `state` | When | UI action |
 |---|---|---|
 | `generating` | a chunk being generated | progress bar |
 | `failed` | a chunk failed | Relancer |
+| `aside` | out of the plan, nothing generated in it | Générer quand même |
 | `prepare` | pages to read, being read, or texts to validate | Préparer / Vérifier le texte |
 | `ready` | chunks never generated, and nothing generated before in the part | Générer |
 | `changed` | chunks without job or cards of passages gone, in a part generated before | Mettre à jour |

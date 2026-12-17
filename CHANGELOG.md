@@ -8,6 +8,17 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 - **See why a reading by the model failed**: the preparation lists the pages and figures whose reading failed, a click
   leads to each one, which shows the error, the number of attempts, what it likely means, and the last answer of the
   model; "Relire les N pages en échec" tries again. The document's card and its part cards count them and lead there.
+- **The plan of the parts**: when you already know the subjects and their pages ("15-17 Convention de Chicago,
+  18-21 Navigabilité"), write them, or paste them as a list, in "Plan des parties" (Parties view, or the preparation's
+  Parties tool). Each subject becomes a part from the top of its first page; the headings no longer start parts (a
+  checkbox turns them back on). The pages outside your ranges are kept in parts **out of the plan**: "Générer tout"
+  and the updates leave them alone, "Générer quand même" generates one, and any part can be put in or out of the plan.
+- **A reader** (section "Lire"): the document a page at a time, large; turn the pages with the arrows (or a swipe on a
+  phone) and circle what matters as you read. "Garder": only what you circle counts on the page; "Important": everything
+  stays, and the cards cover the circled passage first. On a scanned page, the model reads only the zone you circled.
+  "Seulement ce que j'entoure" makes it the rule of a whole part. "Nouvelle partie ici", "Exclure la page", and at the
+  end of a part "Générer cette partie". The changes are saved by themselves, and the documents list offers to go on
+  reading where you stopped (on any device).
 
 ## [0.8.0] — 2026-12-12
 

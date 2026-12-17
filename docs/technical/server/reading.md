@@ -40,6 +40,21 @@ A validated description is added at the end of its page (`[Figure] …`), also o
 page without text count as readable. Text printed inside the figure stays in the page's own text: exclude it with a
 zone rule if it disturbs.
 
+## Zones of interest (the reader)
+`page_zones.kind` (v26): `figure` (above), `keep` or `important`, circled in the reader on a page read by the model (or to
+be read: its zones do not need the whole page). Those two are **transcribed** like a page: the `ocr` prompt and schema on
+the clipped image. `handle_result` stores the Markdown in `page_zones.text`:
+- `keep`: to validate, like a page; once validated, the passages kept of a page **replace its text** at the chunking
+  (`validated()["kept"]`, `pdf.extract(kept_passages=…)`, in their vertical order), and the page no longer needs to be
+  read. Placed like the text of a page (`placement`).
+- `important`: validated at once (it is not the document's text, only a way to find a passage in it) and the document is
+  chunked again. At the chunking, `highlights.mark_passage` finds it in the page's validated text, letter by letter
+  (case, accents, spaces and punctuation aside; else the longest common run, if it is 80 % of the passage), and puts it
+  between `<mark>` tags: it is then a highlighted passage (`app/highlights.py`). The page's text itself is not changed;
+  removing the zone removes the highlight. `state()` says for each one whether it is `found` (None: the page is not read).
+
+Not a figure: no proposal to cards (`figures.suggest`), not offered under a card's answer (`figures.for_document`).
+
 ## Validation and chunking
 Only **validated** texts are used: `pdf.extract(texts=…)` replaces the page's own lines (see
 [Extraction](extraction.md)). Validating, correcting or removing a validated text sends the document back to `uploaded`.

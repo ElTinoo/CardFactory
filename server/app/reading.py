@@ -17,7 +17,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from app import documents, queue
+from app import documents, highlights, queue
 from app.config import Settings
 from app.llm import ollama
 from app.llm.request import LLMRequest, Message
@@ -116,21 +116,24 @@ def _page_context(conn: sqlite3.Connection, settings: Settings, doc: sqlite3.Row
     return "\n".join(x["text"] for x in lines if x["decision"] not in ("repeated", "page_number"))[:ZONE_CONTEXT_CHARS]
 
 
+ZONE_KINDS = ("figure", "keep", "important")
+
+
 def add_zone(conn: sqlite3.Connection, doc_id: int, page: int, box: tuple[float, float, float, float],
-             settings: Settings, now: int) -> int:
-    """Create a zone and queue its description."""
-    prompt("zone")  # fails before anything is written
+             settings: Settings, now: int, kind: str = "figure") -> int:
+    """Create a zone and queue its reading: a figure is described; a passage to keep alone ("keep") or an important one
+    is transcribed, like a page."""
+    prompt("zone" if kind == "figure" else "ocr")  # fails before anything is written
     if conn.execute("SELECT COUNT(*) FROM page_zones WHERE document_id = ?", (doc_id,)).fetchone()[0] >= MAX_ZONES:
-        raise ReadingError(f"trop de zones décrites (au plus {MAX_ZONES})")
-    zone_id = conn.execute("INSERT INTO page_zones (document_id, page_no, x0, y0, x1, y1, updated_at)"
-                           " VALUES (?, ?, ?, ?, ?, ?, ?)", (doc_id, page, *box, now)).lastrowid
+        raise ReadingError(f"trop de zones (au plus {MAX_ZONES})")
+    zone_id = conn.execute("INSERT INTO page_zones (document_id, page_no, x0, y0, x1, y1, kind, updated_at)"
+                           " VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (doc_id, page, *box, kind, now)).lastrowid
     describe_zone(conn, doc_id, zone_id, settings, now)
     return zone_id
 
 
 def describe_zone(conn: sqlite3.Connection, doc_id: int, zone_id: int, settings: Settings, now: int) -> int:
-    """Queue the description of a zone (0: already queued)."""
-    version, system = prompt("zone")
+    """Queue the reading of a zone (0: already queued)."""
     doc = documents.get(conn, doc_id)
     with queue.immediate(conn):
         zone = conn.execute("SELECT * FROM page_zones WHERE document_id = ? AND id = ?", (doc_id, zone_id)).fetchone()
@@ -138,12 +141,18 @@ def describe_zone(conn: sqlite3.Connection, doc_id: int, zone_id: int, settings:
             raise LookupError(zone_id)
         if conn.execute("SELECT 1 FROM jobs WHERE zone_id = ? AND " + ACTIVE, (zone_id,)).fetchone():
             return 0
-        context = _page_context(conn, settings, doc, zone["page_no"])
-        user = (f"<page_text>\n{context}\n</page_text>\n\n" if context else "") + "Describe the figure in the image."
+        if zone["kind"] == "figure":
+            version, system = prompt("zone")
+            context = _page_context(conn, settings, doc, zone["page_no"])
+            user = (f"<page_text>\n{context}\n</page_text>\n\n" if context else "") + "Describe the figure in the image."
+            schema, max_tokens = ZONE_SCHEMA, ZONE_MAX_TOKENS
+        else:  # a passage: transcribed like a page (a piece of it)
+            version, system = prompt("ocr")
+            user, schema, max_tokens = "Transcribe this page.", SCHEMA, MAX_TOKENS
         request = LLMRequest(
             messages=[Message(role="system", content=system), Message(role="user", content=user, images=[f"zone:{zone_id}"])],
-            output_schema=ZONE_SCHEMA, num_ctx=min(NUM_CTX, settings.generation_max_ctx),
-            temperature=0, think=False, max_tokens=ZONE_MAX_TOKENS)
+            output_schema=schema, num_ctx=min(NUM_CTX, settings.generation_max_ctx),
+            temperature=0, think=False, max_tokens=max_tokens)
         job_id = queue.enqueue(conn, "ocr", settings.generation_model, request, now, context={"prompt_version": version})
         conn.execute("UPDATE jobs SET document_id = ?, page_no = ?, zone_id = ? WHERE id = ?",
                      (doc_id, zone["page_no"], zone_id, job_id))
@@ -215,8 +224,12 @@ def handle_result(conn: sqlite3.Connection, job: sqlite3.Row, raw: Any, now: int
     if job["document_id"] is None:
         return  # an ocr job created by hand (tests, CLI)
     data = parse_content(raw)
-    if job["zone_id"] is None:
+    zone = None if job["zone_id"] is None else conn.execute(
+        "SELECT kind, validated FROM page_zones WHERE id = ?", (job["zone_id"],)).fetchone()
+    if zone is None or zone["kind"] != "figure":  # a page, or a passage of it
         text = to_markdown(data)
+        if zone is not None and not text.strip():
+            raise InvalidResult("aucun texte lu dans la zone")
     else:
         text = data.get("description")
         if not isinstance(text, str) or not text.strip():
@@ -226,11 +239,14 @@ def handle_result(conn: sqlite3.Connection, job: sqlite3.Row, raw: Any, now: int
         raise InvalidResult("texte lu anormalement long")
     version = conn.execute("SELECT json_extract(?, '$.prompt_version')", (job["context_json"],)).fetchone()[0]
     if job["zone_id"] is not None:
-        old = conn.execute("SELECT validated FROM page_zones WHERE id = ?", (job["zone_id"],)).fetchone()
-        conn.execute("UPDATE page_zones SET text = ?, validated = 0, edited = 0, model = ?, prompt_version = ?,"
-                     " updated_at = ? WHERE id = ?", (text, job["model"], version or "?", now, job["zone_id"]))
+        if zone is None:
+            return  # removed meanwhile
+        # an important passage only finds its place in the page's text: used at once, nothing to validate
+        important = zone["kind"] == "important"
+        conn.execute("UPDATE page_zones SET text = ?, validated = ?, edited = 0, model = ?, prompt_version = ?,"
+                     " updated_at = ? WHERE id = ?", (text, int(important), job["model"], version or "?", now, job["zone_id"]))
         conn.execute("UPDATE card_drafts SET suggested_zone_id = NULL WHERE suggested_zone_id = ?", (job["zone_id"],))
-        if old is not None and old["validated"]:
+        if zone["validated"] or important:
             _rechunk(conn, job["document_id"])
         return
     old = conn.execute("SELECT validated FROM page_texts WHERE document_id = ? AND page_no = ?",
@@ -258,14 +274,16 @@ def _rechunk(conn: sqlite3.Connection, doc_id: int) -> None:
 
 
 def validated(conn: sqlite3.Connection, doc_id: int) -> dict[str, dict]:
-    """What the extraction uses: {"texts": {page: markdown}, "figures": {page: [markdown, …]}}."""
+    """What the extraction uses: {"texts": {page: markdown}, "figures"|"kept"|"marked": {page: [markdown, …]}} (the zones
+    by kind: figures described, passages kept alone, important passages)."""
     texts = {r["page_no"]: r["text"] for r in conn.execute(
         "SELECT page_no, text FROM page_texts WHERE document_id = ? AND validated = 1 ORDER BY page_no", (doc_id,))}
-    figures: dict[int, list[str]] = {}
-    for r in conn.execute("SELECT page_no, text FROM page_zones WHERE document_id = ? AND validated = 1"
+    out: dict[str, dict] = {"texts": texts, "figures": {}, "kept": {}, "marked": {}}
+    key = {"figure": "figures", "keep": "kept", "important": "marked"}
+    for r in conn.execute("SELECT page_no, text, kind FROM page_zones WHERE document_id = ? AND validated = 1"
                           " ORDER BY page_no, y0, x0, id", (doc_id,)):
-        figures.setdefault(r["page_no"], []).append(r["text"])
-    return {"texts": texts, "figures": figures}
+        out[key[r["kind"]]].setdefault(r["page_no"], []).append(r["text"])
+    return out
 
 
 def rechunk_if_changed(conn: sqlite3.Connection, doc_id: int, used: dict[str, dict]) -> bool:
@@ -309,7 +327,7 @@ def validate_all(conn: sqlite3.Connection, doc_id: int, now: int,
     """(texts validated, the zones among them). `pages`: only those of this range (a part)."""
     a, b = pages or (0, 1 << 30)
     with queue.immediate(conn):
-        zones = [r[0] for r in conn.execute("SELECT id FROM page_zones WHERE document_id = ? AND validated = 0"
+        zones = [r[0] for r in conn.execute("SELECT id FROM page_zones WHERE document_id = ? AND validated = 0 AND kind = 'figure'"
                                             " AND text IS NOT NULL AND page_no BETWEEN ? AND ? ORDER BY id", (doc_id, a, b))]
         n = sum(conn.execute(f"UPDATE {table} SET validated = 1, updated_at = ? WHERE document_id = ? AND validated = 0"
                              " AND text IS NOT NULL AND page_no BETWEEN ? AND ?", (now, doc_id, a, b)).rowcount
@@ -365,8 +383,15 @@ def state(conn: sqlite3.Connection, doc_id: int) -> dict[str, Any]:
     rows = {r["page_no"]: r for r in conn.execute("SELECT * FROM page_texts WHERE document_id = ?", (doc_id,))}
     read = set(rows) | {p for (p, z), j in jobs.items() if z is None and j["status"] in _JOB_STATES}
     pages = {str(n): with_job(entry(rows.get(n)), jobs.get((n, None))) for n in sorted(read)}
-    zones = [with_job({**entry(r), **{k: r[k] for k in ("id", "x0", "y0", "x1", "y1")}, "page": r["page_no"]},
-                       jobs.get((r["page_no"], r["id"])))
+    def found(r: sqlite3.Row) -> bool | None:
+        """An important passage: found in the text read of its page (None: nothing to look in yet)."""
+        page = rows.get(r["page_no"])
+        if r["kind"] != "important" or not r["text"] or page is None:
+            return None
+        return highlights.mark_passage(page["text"], r["text"]) is not None
+
+    zones = [with_job({**entry(r), **{k: r[k] for k in ("id", "x0", "y0", "x1", "y1", "kind")}, "page": r["page_no"],
+                       "found": found(r)}, jobs.get((r["page_no"], r["id"])))
              for r in conn.execute("SELECT * FROM page_zones WHERE document_id = ? ORDER BY page_no, y0, x0, id", (doc_id,))]
     everything = [*pages.values(), *zones]
     return {

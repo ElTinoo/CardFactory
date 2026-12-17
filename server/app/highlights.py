@@ -9,6 +9,7 @@ The rest of the page follows the usual rules.
 """
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
@@ -28,6 +29,43 @@ CUTS = re.compile(r"\[\s*(?:…|\.{3})\s*\]|\(\s*(?:…|\.{3})\s*\)|…|\.{3}")
 
 def strip(text: str) -> str:
     return TAG.sub("", text)
+
+
+def letters(text: str) -> tuple[str, list[int]]:
+    """Letters and digits only, without case nor accents, and where each one comes from: spaces, punctuation, list markers,
+    hyphens at the end of a line and <mark> tags differ between two readings of the same words."""
+    out, at, i = [], [], 0
+    while i < len(text):
+        tag = next((t for t in (OPEN, CLOSE) if text.startswith(t, i)), None)
+        if tag:
+            i += len(tag)
+            continue
+        for c in unicodedata.normalize("NFKD", text[i]).casefold():
+            if c.isalnum():
+                out.append(c)
+                at.append(i)
+        i += 1
+    return "".join(out), at
+
+
+FIND_SHARE = 0.8  # of an important passage that must be found in the page's text
+
+
+def mark_passage(text: str, passage: str) -> str | None:
+    """The page's text (Markdown read by the model) with `passage` (the same words, read again from a zone the user
+    circled) between <mark> and </mark>; None when it is not there."""
+    key, at = letters(text)
+    want = letters(passage)[0]
+    if len(want) < 2 or not key:
+        return None
+    start, size = key.find(want), len(want)
+    if start < 0:
+        m = SequenceMatcher(None, key, want, autojunk=False).find_longest_match()
+        if m.size < FIND_SHARE * len(want):
+            return None
+        start, size = m.a, m.size
+    a, b = at[start], at[start + size - 1] + 1
+    return f"{text[:a]}{OPEN}{text[a:b]}{CLOSE}{text[b:]}"
 
 
 @dataclass(frozen=True)

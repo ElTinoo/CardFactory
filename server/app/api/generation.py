@@ -131,7 +131,7 @@ def generate(doc_id: int, body: GenerateBody, request: Request, conn: Conn, sett
                                            body.deck)
     except generation.GenerationError as exc:
         raise HTTPException(409, str(exc)) from None
-    return {"jobs": jobs, **generation.progress(conn, doc_id)}
+    return {"jobs": jobs, **generation.progress(conn, doc_id, generation.left_out(conn, settings, doc_id))}
 
 
 class ChangesBody(BaseModel):
@@ -149,7 +149,7 @@ def generate_changes(doc_id: int, body: ChangesBody, request: Request, conn: Con
     except generation.GenerationError as exc:
         raise HTTPException(409, str(exc)) from None
     review.refresh_status(conn, doc_id, clock(), settings.purge_after_days)
-    return {"jobs": jobs, "deleted": deleted, **generation.progress(conn, doc_id)}
+    return {"jobs": jobs, "deleted": deleted, **generation.progress(conn, doc_id, generation.left_out(conn, settings, doc_id))}
 
 
 class RegenerateBody(BaseModel):
@@ -184,7 +184,7 @@ def generate_part(doc_id: int, part_no: int, body: PartGenerateBody, request: Re
                                                  lambda: available_note_types(request), settings, clock())
     except generation.GenerationError as exc:
         raise HTTPException(409, str(exc)) from None
-    return {"jobs": jobs, "deleted": deleted, **generation.progress(conn, doc_id)}
+    return {"jobs": jobs, "deleted": deleted, **generation.progress(conn, doc_id, generation.left_out(conn, settings, doc_id))}
 
 
 @protected.post("/documents/{doc_id}/parts/{part_no}/regenerate", tags=["generation"])
@@ -198,7 +198,7 @@ def regenerate_part(doc_id: int, part_no: int, body: RegenerateBody, request: Re
                                                    lambda: available_note_types(request), settings, clock())
     except generation.GenerationError as exc:
         raise HTTPException(409, str(exc)) from None
-    return {"jobs": jobs, "deleted": deleted, **generation.progress(conn, doc_id)}
+    return {"jobs": jobs, "deleted": deleted, **generation.progress(conn, doc_id, generation.left_out(conn, settings, doc_id))}
 
 
 @protected.post("/documents/{doc_id}/retry-failed", tags=["generation"])
@@ -209,16 +209,16 @@ def retry_failed(doc_id: int, request: Request, conn: Conn, settings: AppSetting
         jobs = generation.retry_failed(conn, doc_id, available_note_types(request), settings, clock())
     except generation.GenerationError as exc:
         raise HTTPException(409, str(exc)) from None
-    return {"jobs": jobs, **generation.progress(conn, doc_id)}
+    return {"jobs": jobs, **generation.progress(conn, doc_id, generation.left_out(conn, settings, doc_id))}
 
 
 @protected.get("/documents/{doc_id}/generation", tags=["generation"])
-def generation_progress(doc_id: int, conn: Conn) -> dict:
+def generation_progress(doc_id: int, conn: Conn, settings: AppSettings) -> dict:
     doc = documents.get(conn, doc_id)
     if doc is None:
         raise HTTPException(404, "document not found")
     generation.refresh_document_status(conn, doc_id)  # covers jobs failed by lease expiry
-    return {"status": documents.get(conn, doc_id)["status"], **generation.progress(conn, doc_id)}
+    return {"status": documents.get(conn, doc_id)["status"], **generation.progress(conn, doc_id, generation.left_out(conn, settings, doc_id))}
 
 
 @protected.get("/documents/{doc_id}/drafts", tags=["generation"])

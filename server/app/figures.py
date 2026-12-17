@@ -46,7 +46,7 @@ class FigureError(Exception):
 
 def for_document(conn: sqlite3.Connection, doc_id: int) -> list[dict[str, Any]]:
     """The described figures a card of this document can show."""
-    rows = conn.execute("SELECT id, page_no, text FROM page_zones WHERE document_id = ? AND validated = 1"
+    rows = conn.execute("SELECT id, page_no, text FROM page_zones WHERE document_id = ? AND validated = 1 AND kind = 'figure'"
                         " ORDER BY page_no, y0, x0, id", (doc_id,)).fetchall()
     return [{"id": r["id"], "page": r["page_no"], "text": r["text"]} for r in rows]
 
@@ -109,7 +109,7 @@ def suggest(conn: sqlite3.Connection, settings: Settings, zone_id: int, now: int
         if zone is None:
             return 0
         _cancel_matches(conn, zone_id)
-        if not zone["validated"] or not (zone["text"] or "").strip():
+        if zone["kind"] != "figure" or not zone["validated"] or not (zone["text"] or "").strip():
             return 0
         cards = candidates(conn, zone)
         if len(cards) > MATCH_MAX_CARDS:

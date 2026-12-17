@@ -20,11 +20,15 @@ from app.pipeline.extractor import layout_path
 ACTIVE = "status IN ('pending', 'leased')"
 
 
-def strict(doc: sqlite3.Row) -> bool:
+def _rules(doc: sqlite3.Row) -> pdf.Rules:
     try:
-        return pdf.Rules.parse(json.loads(doc["prep_rules_json"]) if doc["prep_rules_json"] else None).strict_parts
+        return pdf.Rules.parse(json.loads(doc["prep_rules_json"]) if doc["prep_rules_json"] else None)
     except ValueError:
-        return False
+        return pdf.Rules()
+
+
+def strict(doc: sqlite3.Row) -> bool:
+    return _rules(doc).strict_parts
 
 
 def _layout(settings: Settings, doc: sqlite3.Row) -> list[dict]:
@@ -47,9 +51,18 @@ def ranges(conn: sqlite3.Connection, settings: Settings, doc: sqlite3.Row) -> li
     starts = [found.get(n) or {"no": n, "name": names.get(n, ""), "page": 1 if n == 0 else 0, "top": True}
               for n in range(count)]
     starts[0] = {**starts[0], "page": 1}
+    if 0 not in found:  # the first part starts with the document (page 0): not on a page of the layout
+        first = _rules(doc).first_part_rule()
+        starts[0].update(aside=bool(first and first.aside), marked_only=bool(first and first.marked_only))
     spans = pdf.part_ranges(starts, len(layout))
     return [{"no": s["no"], "name": names.get(s["no"]) or s.get("name") or doc["title"] or doc["filename"],
-             "pages": list(span)} for s, span in zip(starts, spans)]
+             "pages": list(span), "aside": bool(s.get("aside")), "marked_only": bool(s.get("marked_only"))}
+            for s, span in zip(starts, spans)]
+
+
+def aside(conn: sqlite3.Connection, settings: Settings, doc: sqlite3.Row) -> set[int]:
+    """The parts out of the user's plan: "generate all" leaves them out (generate_part does them, when asked)."""
+    return {p["no"] for p in ranges(conn, settings, doc) if p["aside"]}
 
 
 def busy(conn: sqlite3.Connection, doc_id: int) -> set[int]:
@@ -111,13 +124,14 @@ def overview(conn: sqlite3.Connection, settings: Settings, doc: sqlite3.Row,
         " WHERE c.document_id = ? AND c.state != 'current' AND d.status = 'to_review' AND d.anki_state = 'none'"
         " GROUP BY c.id", (doc_id,)).fetchall()
     out = []
-    for part in ranges(conn, settings, doc) or [{"no": p["no"], "name": p["name"], "pages": p["pages"]} for p in stats]:
+    for part in ranges(conn, settings, doc) or [{"no": p["no"], "name": p["name"], "pages": p["pages"], "aside": False, "marked_only": False} for p in stats]:
         a, b = part["pages"]
         inside = lambda pages: sum(a <= n <= b for n in pages)  # noqa: E731
         s = by_no.get(part["no"], {"chunks": 0, "cards": {}, "replace": 0, "busy": 0, "failed": 0, "not_started": 0})
         c = cards.get(part["no"])
         p = {**s, **part,
-             "to_read": inside(to_read), "to_validate": inside(unvalidated), "reading": inside(reading_now),
+             # only the zones circled count: its pages are not read whole
+             "to_read": 0 if part["marked_only"] else inside(to_read), "to_validate": inside(unvalidated), "reading": inside(reading_now),
              "read_failed": [n for n in failed if a <= n <= b],  # the pages of the readings that failed, once per reading
              "to_send": c["to_send"] if c else 0, "in_anki": c["in_anki"] if c else 0,
              # cards not reviewed of passages gone from this part: deleted when it is generated again
@@ -129,6 +143,7 @@ def overview(conn: sqlite3.Connection, settings: Settings, doc: sqlite3.Row,
         p["state"] = (
             "generating" if p["busy"] else
             "failed" if p["failed"] else
+            "aside" if p["aside"] and not before else  # out of the plan, never generated: left alone
             "prepare" if p["to_read"] or p["to_validate"] or p["reading"] else
             "ready" if p["not_started"] and not before else
             "changed" if p["not_started"] or p["replace_gone"] else

@@ -12,12 +12,13 @@ const pills = document.getElementById("status-pills");
 let pollTimer = null;
 let keyHandler = null;
 
-// --- routing: #/  #/doc/12[/parts|/generation|/text|/advanced|/prepare[/part/2]]  #/review/12  #/settings[/worker|…] ----
+// --- routing: #/  #/doc/12[/parts|/read[/7]|/generation|/text|/advanced|/prepare[/part/2]]  #/review/12  #/settings[/worker|…] ----
 
 const routes = [
   [/^#?\/?$/, () => documentsView()],
   [/^#\/doc\/(\d+)(?:\/(parts|cards|document|prepare|generation|text|advanced))?(?:\/part\/(\d+))?$/,
     (id, section, part) => documentView(Number(id), section || null, part == null ? null : Number(part))],
+  [/^#\/doc\/(\d+)\/read(?:\/(\d+))?$/, (id, page) => documentView(Number(id), "read", null, page == null ? null : Number(page))],
   [/^#\/review\/(\d+)(?:\/part\/(\d+))?$/, (id, part) => reviewView(Number(id), part == null ? null : Number(part))],
   [/^#\/settings(?:\/([a-z]+))?$/, (section) => settingsView(section)],
   [/^#\/profiles$/, () => profilesView()],
@@ -346,6 +347,7 @@ function docCard(d, gen) {
     meta ? el("span", { class: "small muted" }, meta) : null,
     d.readings_failed ? el("a", { class: "small warn", href: `#/doc/${d.id}/prepare`, onclick: () => { failuresOpen = true; } },
       plural(d.readings_failed, "lecture en échec", "lectures en échec")) : null,
+    d.reader_page ? el("a", { class: "small", href: `#/doc/${d.id}/read/${d.reader_page}` }, `Reprendre la lecture p. ${d.reader_page}`) : null,
     el("div", { class: "grow" }),
     el("div", { class: "big" }, el("strong", {}, String(big[0])), el("span", { class: "small muted" }, big[1])),
     bar, action));
@@ -546,11 +548,11 @@ document.addEventListener("drop", (e) => {
 
 // --- one document -------------------------------------------------------------------------------
 
-const SECTIONS = [["cards", "Cartes"], ["prepare", "Préparation"], ["generation", "Génération"], ["text", "Texte découpé"], ["advanced", "Avancé"]];
+const SECTIONS = [["cards", "Cartes"], ["read", "Lire"], ["prepare", "Préparation"], ["generation", "Génération"], ["text", "Texte découpé"], ["advanced", "Avancé"]];
 const REST = ["in_review", "validated", "in_anki"];  // generated, nothing running
 const BEFORE_CARDS = ["uploaded", "extracting", "chunked", "error"];
 
-async function documentView(id, section, part = null) {
+async function documentView(id, section, part = null, page = null) {
   const stillHere = here();
   const asked = section;  // none: chosen once the document is chunked
   const [doc, gen, review, overview, similar, reading] = await Promise.all([
@@ -567,7 +569,7 @@ async function documentView(id, section, part = null) {
   if (section !== "prepare") part = null;
   const title = doc.title || doc.filename;
   const total = review.drafts.length;
-  const ctx = { id, doc, gen, review, overview, status, title, total, parts, part };
+  const ctx = { id, doc, gen, review, overview, status, title, total, parts, part, page };
   // The figures with hidden labels count as kept cards, one per mask, once validated.
   const countCards = (occlusions) => {
     const cards = (test) => occlusions.filter((o) => o.validated && test(o)).reduce((n, o) => n + o.masks.length, 0);
@@ -600,8 +602,9 @@ async function documentView(id, section, part = null) {
     el("div", { class: "doc-layout" }, el("aside", { class: "doc-side" }, docFiche(ctx), nav), panel));
   await renderSection(section, ctx, panel);
   if (!stillHere()) return;
-  if (["uploaded", "extracting"].includes(status)) poll(() => documentView(id, asked, part), 2000);
-  if (status === "generating") poll(() => refreshGenerating(ctx, section, panel));
+  // the reader works on the layout of the last cut, and waits by itself for the first one
+  if (["uploaded", "extracting"].includes(status) && section !== "read") poll(() => documentView(id, asked, part), 2000);
+  if (status === "generating" && section !== "read") poll(() => refreshGenerating(ctx, section, panel));  // the reader keeps its page
   else if (section === "parts" && parts.some((p) => p.reading)) poll(() => refreshParts(ctx, panel), 4000);
 }
 
@@ -739,6 +742,7 @@ async function renderSection(section, c, panel) {
   if (section === "document") return clear(panel, await documentSection(c));
   if (section === "text") return clear(panel, await textSection(c));
   if (section === "prepare") return clear(panel, await prepareSection(c));
+  if (section === "read") return clear(panel, await readerSection(c));
   if (section === "advanced") return clear(panel, advancedSection(c));
   return clear(panel, cardsSection(c));
 }
@@ -818,6 +822,7 @@ const PART_STATE = {
   generating: ["Génération en cours", "stage-running"], failed: ["En échec", "stage-error"], prepare: ["À préparer", ""],
   ready: ["Prête à générer", ""], changed: ["Texte modifié", "stage-review"], review: ["À relire", "stage-review"],
   send: ["Relue, à envoyer", "stage-ready"], anki: ["Dans Anki", "stage-anki"], done: ["Relue", "stage-anki"], empty: ["Sans texte", ""],
+  aside: ["Hors plan", ""],
 };
 const pagesOf = (p) => `p. ${p.pages[0]}${p.pages[1] !== p.pages[0] ? `–${p.pages[1]}` : ""}`;
 
@@ -842,6 +847,7 @@ async function partsSection(c) {
       if (jobs) toast(`Génération lancée : ${plural(jobs, "morceau", "morceaux")}.`);
       route();
     } }, `Générer les ${ready.length} parties prêtes`) : null,
+    c.doc.purged_at ? null : el("button", { type: "button", id: "plan-parts", onclick: () => { planForm(c, adding); } }, "Plan des parties"),
     c.doc.purged_at ? null : el("button", { type: "button", id: "add-part", onclick: () => { addPartForm(c, adding); } }, "+ Ajouter une partie"));
   const grid = el("div", { class: "doc-grid parts-grid" }, parts.map((p) => partCard(c, p, profiles, parts)));
   const strict = c.doc.strict_parts ? null : el("div", { class: "panel stack-tight", id: "strict-panel" },
@@ -865,7 +871,8 @@ async function partsSection(c) {
     } }), `Un sous-paquet Anki par partie (${c.doc.deck}::${parts[0].name}…)`,
     inAnkiAlready ? el("span", { class: "muted" }, " — les cartes déjà envoyées ou exportées ne bougent pas") : null) : null;
   return [head, adding, strict, grid, subdecks,
-    el("p", { class: "tiny muted" }, "Les parties suivent les grands titres ; ajoutez, fusionnez ou renommez-les dans la préparation, outil « Parties ». "
+    el("p", { class: "tiny muted" }, "Les parties suivent les grands titres, ou le plan que vous écrivez (« Plan des parties » : de telle page à telle page, tel sujet). "
+      + "Une partie hors plan n'est générée que si vous le demandez. Ajoutez, fusionnez ou renommez-les aussi dans la préparation, outil « Parties ». "
       + "Pendant qu'une partie est générée, seules ses pages (et celles qui la touchent) sont verrouillées.")];
 }
 
@@ -886,7 +893,7 @@ function partCard(c, p, profiles, parts) {
   const done = p.chunks - p.busy - p.failed - p.not_started;
   const prepHash = `#/doc/${c.id}/prepare/part/${p.no}`;
   const go = (text, hash, primary = true) => el("button", { type: "button", class: primary ? "primary" : "", onclick: () => { location.hash = hash; } }, text);
-  const box = el("div", { class: "doc-card part-card", "data-part": p.no });
+  const box = el("div", { class: `doc-card part-card${p.aside ? " aside" : ""}`, "data-part": p.no });
   let big, action = null, bar = null;
   switch (p.state) {
     case "generating":
@@ -928,21 +935,31 @@ function partCard(c, p, profiles, parts) {
     case "done":
       big = [total, total === 1 ? "carte" : "cartes"];
       break;
+    case "aside":
+      big = [p.pages[1] - p.pages[0] + 1, p.pages[1] === p.pages[0] ? "page hors plan" : "pages hors plan"];
+      action = el("button", { type: "button", onclick: () => generateForm(c, p, profiles, box, false) }, "Générer quand même");
+      break;
     default:
       big = ["0", "morceau de texte"];
       action = go("Préparer", prepHash);
   }
+  const flag = (label, value) => el("button", { type: "button", class: "link small", onclick: async (e) => {
+    e.target.disabled = true;
+    try { await setPartFlag(c, p, "aside", value); toast("Plan modifié : redécoupage en cours."); route(); }
+    catch (err) { toast(err.message, "error"); e.target.disabled = false; }
+  } }, label);
   const more = [
     p.state !== "prepare" && p.state !== "empty" ? el("a", { href: prepHash, class: "small" }, "Préparer") : null,
     total && p.state !== "review" ? el("a", { href: `#/review/${c.id}/part/${p.no}`, class: "small" }, waiting ? `Relire ${waiting}` : "Voir les cartes") : null,
     total && !p.busy && REST.concat("generating").includes(c.status) && c.doc.profile_id != null && (c.doc.strict_parts || REST.includes(c.status))
       ? el("button", { type: "button", class: "link small", onclick: () => generateForm(c, p, profiles, box, true) }, "Régénérer") : null,
+    c.doc.purged_at || p.busy ? null : p.aside ? flag("Mettre dans le plan", false) : total ? null : flag("Mettre hors plan", true),
   ].filter(Boolean);
   const failedAt = p.read_failed?.length ? el("a", { href: prepHash, class: "small warn", onclick: () => {
     failuresOpen = true;
     prepScroll = { doc: c.id, page: p.read_failed[0], y: -1 };
   } }, plural(p.read_failed.length, "lecture en échec", "lectures en échec")) : null;
-  const pending = [p.to_read && p.state !== "prepare" ? plural(p.to_read, "page à lire", "pages à lire") : null,
+  const pending = p.state === "aside" ? "" : [p.to_read && p.state !== "prepare" ? plural(p.to_read, "page à lire", "pages à lire") : null,
     p.to_validate && p.state !== "prepare" ? plural(p.to_validate, "texte à valider", "textes à valider") : null].filter(Boolean).join(" · ");
   const index = parts.indexOf(p) + 1;
   box.append(fiche(band,
@@ -955,6 +972,119 @@ function partCard(c, p, profiles, parts) {
     el("div", { class: "big" }, el("strong", {}, String(big[0])), el("span", { class: "small muted" }, big[1])),
     bar, action, more.length ? el("div", { class: "row part-more" }, ...more) : null));
   return box;
+}
+
+// A flag of a part (aside: out of the plan): on the user's rule where it starts, made if it has none (a heading's part, the first).
+async function setPartFlag(c, p, key, value) {
+  const layout = await get(`/documents/${c.id}/layout`);
+  const cuts = (layout.rules.cuts || []).map((x) => ({ ...x }));
+  const start = layout.pages.flatMap((q) => q.parts || []).find((x) => x.no === p.no);
+  let rule = !start || start.auto === null ? cuts.find((x) => x.page === 0)
+    : cuts.find((x) => x.page === start.page && Math.abs(x.y - start.y) <= 1 && x.cut !== false);
+  if (!rule) {
+    rule = !start || start.auto === null ? { page: 0, y: 0, cut: null, name: "" } : { page: start.page, y: start.y, cut: null, name: "" };
+    cuts.push(rule);
+  }
+  rule[key] = value;
+  await api("PUT", `/documents/${c.id}/preparation`, { ...layout.rules, cuts });
+}
+
+// "15-17 Convention de Chicago", "18 à 21 : Navigabilité", "22 Immatriculation": a subject per line.
+const PLAN_LINE = /^\s*(\d+)\s*(?:(?:-|–|—|à|a)\s*(\d+))?\s*[:.–—-]?\s*(.*)$/i;
+function parsePlan(text) {
+  const out = [];
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    const m = PLAN_LINE.exec(line);
+    if (!m) return { error: `Ligne illisible : « ${line.trim()} » (attendu : « 15-17 Nom du sujet »).` };
+    out.push({ first: Number(m[1]), last: Number(m[2] || m[1]), name: m[3].trim() });
+  }
+  return { rows: out };
+}
+const pagesName = (a, b) => (a === b ? `p. ${a}` : `p. ${a}–${b}`);
+
+// The cuts of a plan: a part per subject, from the top of its first page; the pages between (or before, after) make
+// parts out of the plan. Level-1 headings no longer start parts. Error message, or the rules to save.
+function planRules(rows, layout, pages) {
+  const sorted = [...rows].sort((a, b) => a.first - b.first);
+  for (const [i, r] of sorted.entries()) {
+    if (!(r.first >= 1 && r.last >= r.first && r.last <= pages)) return { error: `Plage invalide : ${r.first}–${r.last} (le document a ${pages} pages).` };
+    if (i && r.first <= sorted[i - 1].last) return { error: `Les plages ${pagesName(sorted[i - 1].first, sorted[i - 1].last)} et ${pagesName(r.first, r.last)} se chevauchent.` };
+  }
+  if (!sorted.length) return { error: "Ajoutez au moins un sujet." };
+  const top = (page) => (layout.pages[page - 1]?.read ? 10 : 0);
+  const name = (r) => (r.name || `Pages ${r.first}–${r.last}`).replace(/\s+/g, " ").slice(0, 100);
+  const out = (a, b) => `Hors plan, ${pagesName(a, b)}`;
+  const cuts = [sorted[0].first === 1 ? { page: 0, y: 0, cut: null, name: name(sorted[0]) }
+    : { page: 0, y: 0, cut: null, name: out(1, sorted[0].first - 1), aside: true }];
+  let aside = 0;
+  for (const [i, r] of sorted.entries()) {
+    if (r.first > 1) cuts.push({ page: r.first, y: top(r.first), cut: true, name: name(r) });
+    const next = sorted[i + 1]?.first ?? pages + 1;
+    if (r.last + 1 < next) {
+      cuts.push({ page: r.last + 1, y: top(r.last + 1), cut: true, name: out(r.last + 1, next - 1), aside: true });
+      aside += 1;
+    }
+  }
+  if (sorted[0].first > 1) aside += 1;
+  return { rules: { ...layout.rules, cuts, auto_parts: false }, subjects: sorted.length, aside };
+}
+
+// The plan of the parts, written by the user: "de la page… à la page…, tel sujet", or pasted as a list.
+function planForm(c, box) {
+  const rows = el("div", { class: "stack-tight plan-rows" });
+  const row = (r = {}) => {
+    const first = el("input", { type: "number", class: "page-input plan-first", min: 1, max: c.doc.pages, value: r.first ?? "", "aria-label": "De la page" });
+    const last = el("input", { type: "number", class: "page-input plan-last", min: 1, max: c.doc.pages, value: r.last ?? "", "aria-label": "À la page" });
+    const name = el("input", { class: "plan-name", maxlength: 100, value: r.name ?? "", placeholder: "ex. Convention de Chicago", autocomplete: "off", "aria-label": "Sujet" });
+    const line = el("div", { class: "row small plan-row" }, el("span", {}, "Pages"), first, el("span", {}, "à"), last, name,
+      el("button", { type: "button", class: "small quiet", "aria-label": "Retirer ce sujet", onclick: () => line.remove() }, "×"));
+    first.addEventListener("change", () => { if (!last.value) last.value = first.value; });
+    rows.append(line);
+    return first;
+  };
+  const read = () => [...rows.querySelectorAll(".plan-row")].map((x) => ({
+    first: Math.floor(Number(x.querySelector(".plan-first").value)), last: Math.floor(Number(x.querySelector(".plan-last").value || x.querySelector(".plan-first").value)),
+    name: x.querySelector(".plan-name").value.trim() })).filter((r) => r.first || r.last || r.name);
+  const fill = (list) => { clear(rows); list.forEach((r) => row(r)); if (!list.length) row(); };
+  fill(c.parts.filter((p) => !p.aside && c.parts.length > 1).map((p) => ({ first: p.pages[0], last: p.pages[1], name: p.name })));
+
+  const paste = el("textarea", { id: "plan-paste", rows: 6, placeholder: "15-17 Convention de Chicago\n18-21 Navigabilité\n22-30 Immatriculation", "aria-label": "Liste des sujets" });
+  const pasteBox = el("div", { class: "stack-tight", hidden: true }, el("label", { for: "plan-paste", class: "small" }, "Une ligne par sujet : ses pages, puis son nom."), paste,
+    el("div", { class: "row" }, el("button", { type: "button", class: "small", onclick: () => {
+      const r = parsePlan(paste.value);
+      if (r.error) return toast(r.error, "error");
+      fill(r.rows);
+      pasteBox.hidden = true;
+    } }, "Utiliser cette liste")));
+  const form = el("form", { class: "panel stack-tight part-form plan-form" },
+    el("strong", {}, "Plan des parties"),
+    el("p", { class: "small muted" }, "Une partie par sujet, de sa première à sa dernière page. Les pages hors de ces plages sont gardées à part, dans des parties « hors plan » qui ne sont générées que si vous le demandez. "
+      + "Les grands titres ne créent plus de parties ; vous ajustez ensuite dans la préparation."),
+    rows,
+    el("div", { class: "row" },
+      el("button", { type: "button", class: "small", onclick: () => row().focus() }, "+ Ajouter un sujet"),
+      el("button", { type: "button", class: "small quiet", onclick: () => { pasteBox.hidden = !pasteBox.hidden; if (!pasteBox.hidden) paste.focus(); } }, "Coller une liste")),
+    pasteBox,
+    el("div", { class: "row" }, el("button", { class: "small primary" }, "Enregistrer le plan"),
+      el("button", { type: "button", class: "small quiet", onclick: () => { box.hidden = true; } }, "Annuler")));
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const layout = await get(`/documents/${c.id}/layout`);
+      const plan = planRules(read(), layout, c.doc.pages);
+      if (plan.error) return toast(plan.error, "error");
+      const cards = c.parts.some((p) => Object.values(p.cards).some(Boolean));
+      if (!confirm(`${plural(plan.subjects, "sujet", "sujets")}${plan.aside ? `, ${plural(plan.aside, "plage hors plan", "plages hors plan")}` : ""}. Les parties actuelles sont remplacées.`
+        + (cards ? " Les cartes pas encore relues des passages qui changent de partie seront régénérées à la mise à jour ; les cartes relues restent." : ""))) return;
+      await api("PUT", `/documents/${c.id}/preparation`, plan.rules);
+      toast("Plan enregistré : redécoupage en cours.");
+      route();
+    } catch (err) { toast(err.message, "error"); }
+  });
+  clear(box, form);
+  box.hidden = false;
+  rows.querySelector("input")?.focus();
 }
 
 // A new part from the top of a page (read or not), named by the user; or placed exactly in the preparation.
@@ -1473,6 +1603,309 @@ function box(node, b, p) {  // position in % of the page, through the CSSOM (no 
   return node;
 }
 
+// The reader: the document a page at a time, large, to read it and circle what matters as you go (docs/design.md §7).
+// "Garder": only what is circled counts on the page; "Important": everything stays, the circled passage is covered first.
+// A page with its own text gets a rule zone (applied at once); a page read by the model, or to be read, gets a zone of
+// its own that the model transcribes (`kind` keep or important). Rules are saved by themselves, a moment after the
+// last change or when the page is turned.
+let readerTool = matchMedia("(pointer: coarse)").matches ? "none" : null;  // null: by the part (keep where only the circled counts)
+const READER_TOOLS = [["keep", "Garder"], ["important", "Important"], ["none", "Aucun"]];
+const INTEREST = { keep: "gardée", important: "importante" };
+
+async function readerSection(c) {
+  const stillHere = here();
+  let [data, reading] = await Promise.all([get(`/documents/${c.id}/layout`), get(`/documents/${c.id}/reading`)]);
+  if (!stillHere()) return [];
+  const total = data.pages.length;
+  if (!total) {
+    poll(async () => route(), 2000);
+    return [el("p", { class: "muted" }, "Le document est en cours de découpage…")];
+  }
+  const rules = data.rules;
+  rules.pages ||= {}; rules.zones ||= []; rules.cuts ||= [];
+  let n = Math.min(total, Math.max(1, c.page || c.doc.reader_page || 1));
+  let saveTimer = null, saving = false, pending = false, placeTimer = null;
+  const root = el("div", { class: "reader" });
+  const status = el("span", { class: "small muted reader-saved", role: "status" });
+
+  const lockedAt = (k) => (data.busy_pages || {})[String(k)] || (data.purged ? "le PDF d'origine a été purgé" : null);
+  const partOf = (k) => (data.parts || []).find((p) => k >= p.pages[0] && k <= p.pages[1]) || null;
+  const startOf = (part) => data.pages.flatMap((q) => q.parts || []).find((x) => x.no === part.no) || null;
+  // The user's rule where a part starts (page 0: the first part), made if it has none.
+  function partRule(part, make = false) {
+    const start = startOf(part);
+    const first = !start || start.auto === null;
+    let rule = first ? rules.cuts.find((x) => x.page === 0)
+      : rules.cuts.find((x) => x.page === start.page && Math.abs(x.y - start.y) <= 1 && x.cut !== false);
+    if (!rule && make) {
+      rule = first ? { page: 0, y: 0, cut: null, name: "" } : { page: start.page, y: start.y, cut: null, name: "" };
+      rules.cuts.push(rule);
+    }
+    return rule;
+  }
+  const markedOnly = (part) => !!(part && (partRule(part)?.marked_only ?? part.marked_only));
+  const tool = () => readerTool || (markedOnly(partOf(n)) ? "keep" : "important");
+  // a page whose text comes from the model (read, or to be read): its zones are read by the model too
+  const byModel = (p) => p.needs_ocr || p.read || reading.pages[p.page]?.text != null;
+
+  async function saveNow() {
+    clearTimeout(saveTimer);
+    if (!pending || saving) return;
+    saving = true; pending = false;
+    status.textContent = "Enregistrement…";
+    try {
+      await api("PUT", `/documents/${c.id}/preparation`, rules);
+      status.textContent = "Enregistré";
+      setTimeout(refreshLayout, 2500);  // the parts as cut again
+    } catch (e) {
+      toast(e.message, "error");
+      status.textContent = "Non enregistré";
+    } finally {
+      saving = false;
+      if (pending) saveNow();
+    }
+  }
+  const changed = () => { pending = true; status.textContent = "Modifié"; clearTimeout(saveTimer); saveTimer = setTimeout(saveNow, 1500); draw(); };
+  window.addEventListener("hashchange", () => { saveNow(); }, { once: true });
+
+  async function refreshLayout() {
+    if (!root.isConnected || pending || saving) return;
+    const fresh = await get(`/documents/${c.id}/layout`).catch(() => null);
+    if (!fresh || !root.isConnected || pending || saving) return;
+    if (["uploaded", "extracting"].includes(fresh.status)) { setTimeout(refreshLayout, 2000); return; }
+    Object.assign(data, { pages: fresh.pages, parts: fresh.parts, busy_pages: fresh.busy_pages });
+    draw();
+  }
+  async function refreshReading() {
+    const next = await get(`/documents/${c.id}/reading`).catch(() => null);
+    if (!next || !root.isConnected) return;
+    reading = next;
+    draw();
+    if (reading.active) poll(refreshReading, 3000);
+    else setTimeout(refreshLayout, 2500);  // a passage kept or found: the document is cut again
+  }
+
+  function go(k) {
+    k = Math.min(total, Math.max(1, k));
+    if (k === n) return;
+    saveNow();
+    n = k;
+    history.replaceState(null, "", `#/doc/${c.id}/read/${n}`);
+    clearTimeout(placeTimer);
+    placeTimer = setTimeout(() => put(`/documents/${c.id}/reader`, { page: n }).catch(() => {}), 600);
+    draw();
+    const top = root.getBoundingClientRect().top + window.scrollY - 80;  // the page from its top, under the header
+    if (window.scrollY > top) window.scrollTo({ top });
+  }
+  const src = (k) => `/api/documents/${c.id}/pages/${k}/image?w=1440&f=jpg`;
+
+  async function addZone(p, z) {
+    const kind = tool();
+    if (!byModel(p)) {  // the page's own text: a rule, applied at the next cut
+      rules.zones.push({ page: p.page, mode: kind, x0: z.x0, y0: z.y0, x1: z.x1, y1: z.y1 });
+      changed();
+      return;
+    }
+    try {
+      await post(`/documents/${c.id}/zones`, { page: p.page, kind, ...z });
+      await refreshReading();
+    } catch (e) { toast(e.message, "error"); }
+  }
+
+  function drawing(overlay, p) {
+    let start = null, temp = null;
+    const at = (e) => {
+      const r = overlay.getBoundingClientRect();
+      return [Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * p.width, Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)) * p.height];
+    };
+    overlay.addEventListener("pointerdown", (e) => {
+      if (tool() === "none" || lockedAt(p.page) || e.button !== 0 || e.target.closest("button")) return;
+      e.preventDefault();
+      start = at(e);
+      temp = el("div", { class: `prep-zone ${tool()} drawing` });
+      overlay.append(temp);
+      overlay.setPointerCapture(e.pointerId);
+    });
+    overlay.addEventListener("pointermove", (e) => {
+      if (!start) return;
+      const [x, y] = at(e);
+      box(temp, { x0: Math.min(start[0], x), y0: Math.min(start[1], y), x1: Math.max(start[0], x), y1: Math.max(start[1], y) }, p);
+    });
+    overlay.addEventListener("pointerup", (e) => {
+      if (!start) return;
+      const [x, y] = at(e);
+      const z = { x0: Math.min(start[0], x), y0: Math.min(start[1], y), x1: Math.max(start[0], x), y1: Math.max(start[1], y) };
+      start = null;
+      temp.remove();
+      if (z.x1 - z.x0 < 4 || z.y1 - z.y0 < 4) return;  // a click
+      for (const k of Object.keys(z)) z[k] = Math.round(z[k] * 10) / 10;
+      addZone(p, z);
+    });
+    overlay.addEventListener("pointercancel", () => { temp?.remove(); start = null; });
+    // a swipe turns the page, when no tool draws
+    let swipe = null;
+    overlay.addEventListener("touchstart", (e) => { swipe = tool() === "none" && e.touches.length === 1 ? [e.touches[0].clientX, e.touches[0].clientY] : null; }, { passive: true });
+    overlay.addEventListener("touchend", (e) => {
+      if (!swipe) return;
+      const dx = e.changedTouches[0].clientX - swipe[0], dy = e.changedTouches[0].clientY - swipe[1];
+      if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) go(n + (dx < 0 ? 1 : -1));
+      swipe = null;
+    });
+  }
+
+  // The zones read by the model on this page (passages kept, important ones): their state, and the text to check.
+  function interestPanel(z, i) {
+    const name = `Zone ${INTEREST[z.kind]} ${i + 1}`;
+    const url = `/documents/${c.id}/zones/${z.id}`;
+    const busy = ["waiting", "running"].includes(z.job);
+    const head = el("div", { class: "row" }, el("strong", {}, name),
+      busy ? el("span", { class: "tag" }, z.job === "waiting" ? "lecture en attente" : "lecture en cours…") : null,
+      z.kind === "keep" && z.text != null ? el("span", { class: `tag${z.validated ? "" : " warn-tag"}` }, z.validated ? "validée" : "à valider") : null,
+      z.kind === "important" && z.found === true ? el("span", { class: "tag" }, "retrouvée dans le texte de la page") : null,
+      z.kind === "important" && z.found === false ? el("span", { class: "tag warn-tag" }, "introuvable dans le texte de la page") : null,
+      el("span", { class: "spacer" }),
+      lockedAt(z.page) ? null : el("button", { type: "button", class: "small quiet danger", onclick: async () => {
+        try { await del(url); await refreshReading(); } catch (e) { toast(e.message, "error"); }
+      } }, "Retirer"));
+    const out = el("div", { class: "panel stack-tight interest", role: "group", "aria-label": `${name}, page ${z.page}` }, head,
+      z.job === "failed" ? failureNote(z, "La lecture") : null);
+    if (z.kind === "important" && z.found == null && z.text != null) {
+      out.append(el("p", { class: "small muted" }, "La page n'est pas encore lue : une fois son texte lu et validé, ce passage y sera surligné."));
+    }
+    if (z.kind === "keep" && z.text != null && !lockedAt(z.page)) {
+      const area = el("textarea", { class: "read-text", "aria-label": `Texte lu de la ${name.toLowerCase()}`, spellcheck: "true" });
+      area.value = z.text;
+      out.append(area, el("div", { class: "row" },
+        el("button", { type: "button", class: "small primary", onclick: async () => {
+          try { await api("PUT", `${url}/text`, { text: area.value, validated: true }); toast("Passage validé : il rejoint le texte du document."); await refreshReading(); }
+          catch (e) { toast(e.message, "error"); }
+        } }, z.validated ? "Enregistrer la correction" : "Valider ce texte"),
+        el("span", { class: "tiny muted" }, "Comparez avec l'image, surtout les chiffres.")));
+    }
+    return out;
+  }
+
+  async function endOfPart(part, slot) {
+    const fresh = (await get(`/documents/${c.id}/parts`).catch(() => [])).find((x) => x.no === part.no);
+    if (!fresh) return toast("Le document est en cours de découpage : réessayez dans un instant.", "error");
+    if (fresh.state === "prepare") return toast(fresh.to_validate ? `Il reste ${plural(fresh.to_validate, "texte lu", "textes lus")} à valider dans cette partie.` : "Des pages de cette partie sont encore en lecture.", "error");
+    if (!["ready", "changed", "aside"].includes(fresh.state)) return toast(`« ${fresh.name} » : ${(PART_STATE[fresh.state] || [fresh.state])[0].toLowerCase()}.`);
+    generateForm(c, fresh, await get("/profiles").catch(() => []), slot, false);
+  }
+
+  function draw() {
+    const p = data.pages[n - 1];
+    const part = partOf(n);
+    const locked = lockedAt(n);
+    const read = reading.pages[n];
+    const only = markedOnly(part);
+    const ruleZones = rules.zones.filter((z) => z.page === n);
+    const modelZones = reading.zones.filter((z) => z.page === n && z.kind !== "figure");
+    const figures = reading.zones.filter((z) => z.page === n && z.kind === "figure");
+    const excluded = rules.pages[n] === "exclude";
+
+    const overlay = el("div", { class: "prep-overlay reader-overlay" });
+    ruleZones.forEach((z) => {
+      if (!["keep", "important", "exclude"].includes(z.mode)) return;
+      overlay.append(box(el("div", { class: `prep-zone ${z.mode}` },
+        el("span", { class: "zone-label" }, { keep: "gardée", important: "importante", exclude: "exclue" }[z.mode]),
+        locked ? null : el("button", { type: "button", class: "zone-remove", "aria-label": "Retirer la zone", onclick: (e) => {
+          e.stopPropagation(); rules.zones.splice(rules.zones.indexOf(z), 1); changed();
+        } }, "×")), z, p));
+    });
+    modelZones.forEach((z, i) => overlay.append(box(el("div", { class: `prep-zone ${z.kind}` },
+      el("span", { class: "zone-label" }, `${INTEREST[z.kind]} ${i + 1}`)), z, p)));
+    figures.forEach((z, i) => overlay.append(box(el("div", { class: "prep-zone describe" }, el("span", { class: "zone-label" }, `schéma ${i + 1}`)), z, p)));
+    drawing(overlay, p);
+    document.body.classList.toggle("prep-drawing", tool() !== "none" && !locked);
+
+    const pageInput = el("input", { type: "number", id: "reader-page", class: "page-input", min: 1, max: total, value: n, "aria-label": "Page",
+      onchange: (e) => go(Math.floor(Number(e.target.value)) || n) });
+    const slider = el("input", { type: "range", class: "reader-slider", min: 1, max: total, value: n, "aria-label": "Aller à la page",
+      onchange: (e) => go(Number(e.target.value)) });
+    const nav = el("div", { class: "row reader-nav" },
+      el("button", { type: "button", id: "reader-prev", disabled: n === 1, onclick: () => go(n - 1), "aria-label": "Page précédente" }, "←"),
+      el("span", { class: "small" }, "Page"), pageInput, el("span", { class: "small muted" }, `/ ${total}`),
+      el("button", { type: "button", id: "reader-next", disabled: n === total, onclick: () => go(n + 1), "aria-label": "Page suivante" }, "→"),
+      slider, status);
+
+    const tools = el("div", { class: "row reader-tools" },
+      el("span", { class: "small" }, "Entourer :"),
+      el("div", { class: "chips", role: "group", "aria-label": "Ce que fait une zone entourée" }, READER_TOOLS.map(([key, label]) =>
+        el("button", { type: "button", class: `chip${tool() === key ? " active-chip" : ""}`, "aria-pressed": String(tool() === key),
+          title: { keep: "Seul ce qui est entouré compte sur la page", important: "Tout reste ; l'entouré est couvert en priorité par les cartes", none: "Lire seulement (sur téléphone, glissez pour tourner la page)" }[key],
+          onclick: () => { readerTool = key; draw(); } }, label))),
+      el("span", { class: "spacer" }),
+      locked ? null : el("button", { type: "button", class: "small", onclick: () => {
+        const y = p.read ? 10 : 0;
+        if (rules.cuts.some((x) => x.page === n && x.cut && x.y <= y + 1) || (p.parts || []).some((x) => x.top)) return toast(`Une partie commence déjà en haut de la page ${n}.`, "error");
+        const name = prompt("Nom de la nouvelle partie (et de son sous-paquet) :", "");
+        if (name == null) return;
+        rules.cuts.push({ page: n, y, cut: true, name: name.trim().replace(/\s+/g, " ").slice(0, 100), marked_only: only || undefined });
+        toast(`Nouvelle partie à partir de la page ${n}.`);
+        changed();
+      } }, "Nouvelle partie ici"),
+      locked ? null : el("button", { type: "button", class: "small quiet", onclick: () => {
+        if (excluded) delete rules.pages[n]; else rules.pages[n] = "exclude";
+        changed();
+      } }, excluded ? "Réintégrer la page" : "Exclure la page"));
+
+    const partLine = part ? el("div", { class: "row reader-part" },
+      el("strong", {}, part.name), el("span", { class: "small muted" }, pagesOf(part)),
+      part.aside ? el("span", { class: "tag" }, "hors plan") : null,
+      el("label", { class: "row small check" }, el("input", { type: "checkbox", id: "marked-only", checked: only, disabled: !!locked, onchange: (e) => {
+        partRule(part, true).marked_only = e.target.checked;
+        changed();
+      } }), "Seulement ce que j'entoure")) : null;
+
+    const notes = [
+      locked ? el("p", { class: "small warn" }, `Page en lecture seule : ${locked}.`) : null,
+      excluded ? el("p", { class: "small warn" }, "Page exclue : rien n'en sort.") : null,
+      only && !excluded ? el("p", { class: "small muted" }, "Dans cette partie, seul ce que vous entourez avec « Garder » donne des cartes.") : null,
+      p.needs_ocr && !only && !excluded && read?.text == null && !["waiting", "running"].includes(read?.job)
+        ? el("div", { class: "row small" }, el("span", {}, "Page sans texte : le modèle doit la lire pour qu'elle compte (ou entourez ce qui vous intéresse)."),
+          locked ? null : el("button", { type: "button", class: "small", onclick: async () => {
+            try { await post(`/documents/${c.id}/reading`, { pages: [n] }); await refreshReading(); } catch (e) { toast(e.message, "error"); }
+          } }, "Lire avec le modèle")) : null,
+      ["waiting", "running"].includes(read?.job) ? el("p", { class: "small muted" }, read.job === "waiting" ? "Lecture de la page en attente…" : "Lecture de la page en cours…") : null,
+      read?.text != null && !read.validated ? el("p", { class: "small" }, "Texte lu par le modèle à valider : ",
+        el("a", { href: `#/doc/${c.id}/prepare${part ? `/part/${part.no}` : ""}` }, "le vérifier dans la préparation")) : null,
+    ];
+    const last = part && n === part.pages[1];
+    const slot = el("div", { class: "part-add" });
+    const end = last ? el("div", { class: "panel row reader-end" },
+      el("span", {}, "Fin de « ", el("strong", {}, part.name), " »."),
+      el("span", { class: "spacer" }),
+      el("button", { type: "button", class: "primary small", onclick: () => endOfPart(part, slot) }, "Générer cette partie")) : null;
+
+    clear(root,
+      el("div", { class: "reader-bar panel stack-tight" }, nav, partLine, tools),
+      ...notes,
+      el("div", { class: `prep-sheet reader-sheet${excluded ? " out" : ""}` },
+        el("img", { src: src(n), alt: `Page ${n}`, class: "prep-img", width: 1440, height: Math.round(1440 * p.height / p.width) }), overlay),
+      ...modelZones.map(interestPanel),
+      end, slot,
+      el("div", { class: "row reader-foot" },
+        el("button", { type: "button", disabled: n === 1, onclick: () => go(n - 1) }, "← Page précédente"),
+        el("span", { class: "spacer" }),
+        el("button", { type: "button", class: "primary", disabled: n === total, onclick: () => go(n + 1) }, "Page suivante →")));
+    if (n < total) new Image().src = src(n + 1);  // ready when the page is turned
+  }
+
+  keyHandler = (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) return;
+    if (e.key === "ArrowRight" || e.key === "PageDown" || (e.key === " " && !e.shiftKey)) go(n + 1);
+    else if (e.key === "ArrowLeft" || e.key === "PageUp" || (e.key === " " && e.shiftKey)) go(n - 1);
+    else return;
+    e.preventDefault();
+  };
+  document.addEventListener("keydown", keyHandler);
+  draw();
+  if (reading.active) poll(refreshReading, 3000);
+  if (c.page == null) history.replaceState(null, "", `#/doc/${c.id}/read/${n}`);
+  return [el("h2", { id: "reader-title" }, "Lire"), root];
+}
+
 // Preparation: the pages as images, what the extraction did drawn over them, and the user's corrections
 // (exclude or force in a page; draw zones to exclude, to keep only, or to restore). Saved rules re-chunk.
 let prepTool = null;  // the tool the preparation opens with (from "Ajouter une partie")
@@ -1516,7 +1949,8 @@ function failureNote(e, what) {
       f.answer.trim() ? el("pre", {}, f.answer) : el("p", { class: "muted" }, "Réponse vide.")) : null);
 }
 let failuresOpen = false;  // the list of the readings that failed, open (from a card that links to it)
-const DECISION_LABEL = { repeated: "en-tête ou pied de page répété", page_number: "numéro de page", user: "zone exclue par vous" };
+const DECISION_LABEL = { repeated: "en-tête ou pied de page répété", page_number: "numéro de page", user: "zone exclue par vous",
+  unmarked: "hors des zones gardées (seul ce que vous entourez compte dans cette partie)" };
 
 async function prepareSection(c) {
   if (["uploaded", "extracting"].includes(c.status)) {
@@ -1668,6 +2102,18 @@ async function prepareSection(c) {
       refreshBar();
       toast(added ? `${plural(added, "coupure ajoutée", "coupures ajoutées")} : enregistrez pour redécouper.` : "Aucune coupure à ajouter.");
     } }, "Ajouter les coupures"));
+  const autoParts = el("label", { class: "row small check" }, el("input", { type: "checkbox", id: "auto-parts", checked: rules.auto_parts !== false,
+    disabled: !!locked, onchange: (e) => {
+      if (e.target.checked && JSON.parse(saved).auto_parts === undefined) delete rules.auto_parts;
+      else rules.auto_parts = e.target.checked;
+      refreshBar();
+    } }), "Les grands titres créent des parties (enregistrez pour redécouper)");
+  const planBox = el("div", { class: "part-add", hidden: true });
+  const planRow = el("div", { class: "row small" }, el("span", {}, "Vous connaissez déjà les sujets et leurs pages ?"),
+    el("button", { type: "button", class: "small", id: "prep-plan", disabled: !!locked, onclick: () => {
+      if (dirty()) return toast("Enregistrez ou annulez d'abord vos changements.", "error");
+      planForm(c, planBox);
+    } }, "Plan des parties"));
 
   function pageState(p) {
     const rule = rules.pages[p.page];
@@ -1706,7 +2152,7 @@ async function prepareSection(c) {
     rules.zones.forEach((z, i) => {
       if (z.page !== n) return;
       const zone = box(el("div", { class: `prep-zone ${z.mode}` },
-        el("span", { class: "zone-label" }, { exclude: "exclue", keep: "gardée seule", restore: "réintégrée" }[z.mode]),
+        el("span", { class: "zone-label" }, { exclude: "exclue", keep: "gardée seule", restore: "réintégrée", important: "importante" }[z.mode]),
         locked ? null : el("button", { type: "button", class: "zone-remove", "aria-label": "Supprimer la zone", onclick: (e) => {
           e.stopPropagation(); rules.zones.splice(i, 1); drawPage(n); refreshBar();
         } }, "×")), z, p);
@@ -1715,6 +2161,8 @@ async function prepareSection(c) {
     for (const marker of partMarkers(p)) overlay.append(marker);
     const figures = zonesOn(reading, n);
     figures.forEach((z, i) => overlay.append(box(el("div", { class: "prep-zone describe" }, el("span", { class: "zone-label" }, `schéma ${i + 1}`)), z, p)));
+    const interest = interestOn(reading, n);
+    interest.forEach((z, i) => overlay.append(box(el("div", { class: `prep-zone ${z.kind}` }, el("span", { class: "zone-label" }, `${INTEREST[z.kind]} ${i + 1}`)), z, p)));
     const hidden = occlusionsOn(reading, n);
     hidden.forEach((o, i) => overlay.append(box(el("div", { class: "prep-zone occlude" }, el("span", { class: "zone-label" }, `étiquettes cachées ${i + 1}`)), o, p)));
     drawing(overlay, p, n);
@@ -1731,7 +2179,7 @@ async function prepareSection(c) {
       el("div", { class: hasText ? "prep-read" : "" },
         el("div", { class: "prep-view" }, el("div", { class: `prep-sheet${state.out && !hasText && !state.unread ? " out" : ""}` }, img, overlay)),
         hasText ? pageEditor(n, read) : null),
-      ...figures.map(figurePanel), ...hidden.map(occlusionPanel));
+      ...figures.map(figurePanel), ...interest.map(interestPanel), ...hidden.map(occlusionPanel));
   }
 
   // Parts: where they start (level-1 headings, or the user's cuts), saved or not yet. A cut points at the first line at or
@@ -1744,7 +2192,11 @@ async function prepareSection(c) {
     const first = part.auto === null;
     const rule = first ? rules.cuts.find((x) => x.page === 0) : ruleAt(page, part.y);
     return {
-      first, rule, name: rule?.name || part.name, merged: rule?.cut === false, user: part.auto === false,
+      first, rule, name: rule?.name || part.name, merged: rule?.cut === false, user: part.auto === false, aside: !!rule?.aside,
+      setAside: (v) => {
+        if (rule) rule.aside = v;
+        else rules.cuts.push(first ? { page: 0, y: 0, cut: null, name: "", aside: v } : { page, y: part.y, cut: null, name: "", aside: v });
+      },
       setName: (v) => {
         if (first) { if (rule) rule.name = v; else rules.cuts.push({ page: 0, y: 0, cut: null, name: v }); }
         else if (rule) rule.name = v;
@@ -1793,14 +2245,17 @@ async function prepareSection(c) {
     const remove = (title, fn) => locked ? null : el("button", { type: "button", class: "part-action", "aria-label": title, title, onclick: (e) => {
       e.stopPropagation(); fn(); drawPage(p.page); refreshBar();
     } }, "×");
+    const asideButton = (ops) => locked ? null : el("button", { type: "button", class: "part-action", onclick: (e) => {
+      e.stopPropagation(); ops.setAside(!ops.aside); drawPage(p.page); refreshBar();
+    } }, ops.aside ? "Dans le plan" : "Hors plan");
     for (const part of p.parts || []) {
       const ops = partOps(part, p.page);
       if (ops.merged) {
         out.push(marker(part.y, `Fusionnée avec la partie précédente : ${part.name}`, "merged", [remove("Garder cette partie", ops.unmerge)]));
         continue;
       }
-      out.push(marker(part.y, `Partie ${partNo(part)} : ${ops.name}`, ops.user ? "user" : "", [rename(ops.name, ops.setName),
-        ops.first ? null : remove("Fusionner avec la partie précédente", ops.merge)]));
+      out.push(marker(part.y, `Partie ${partNo(part)} : ${ops.name}${ops.aside ? " (hors plan)" : ""}`, `${ops.user ? "user" : ""}${ops.aside ? " aside" : ""}`,
+        [rename(ops.name, ops.setName), asideButton(ops), ops.first ? null : remove("Fusionner avec la partie précédente", ops.merge)]));
     }
     for (const rule of pendingCuts(p)) {
       out.push(marker(rule.y, `Nouvelle partie${rule.name ? ` : ${rule.name}` : ""} (après enregistrement)`, "pending",
@@ -1854,7 +2309,31 @@ async function prepareSection(c) {
     removeLabel: "Retirer ce texte", removeAsk: "Retirer le texte lu de cette page ?", done: `Page ${n} validée : son texte rejoint le document.` });
 
   // Figures: zones drawn by the user, described by the model; the description is added to the page's text.
-  const zonesOn = (r, n) => r.zones.filter((z) => z.page === n);
+  const zonesOn = (r, n) => r.zones.filter((z) => z.page === n && (z.kind || "figure") === "figure");
+  // Zones circled in the reader on a page read by the model: a passage kept alone (its text checked like a page's), or an
+  // important one (found in the page's text, nothing to check).
+  const interestOn = (r, n) => r.zones.filter((z) => z.page === n && z.kind && z.kind !== "figure");
+  function interestPanel(z, i) {
+    const name = `Zone ${INTEREST[z.kind]} ${i + 1}`;
+    const url = `/documents/${c.id}/zones/${z.id}`;
+    const locked = lockedAt(z.page);
+    const panel = el("div", { class: "panel stack-tight interest", "aria-label": `${name}, page ${z.page}`, role: "group" },
+      el("div", { class: "row" }, el("strong", {}, name),
+        z.job ? el("span", { class: `tag${z.job === "failed" ? " warn-tag" : ""}` }, READ_JOB[z.job]) : null,
+        z.kind === "important" && z.found != null ? el("span", { class: `tag${z.found ? "" : " warn-tag"}` },
+          z.found ? "retrouvée dans le texte de la page" : "introuvable dans le texte de la page") : null,
+        el("span", { class: "spacer" }),
+        locked ? null : el("button", { type: "button", class: "small quiet danger", onclick: async () => {
+          try { await del(url); await refreshReading(); } catch (e) { toast(e.message, "error"); }
+        } }, "Retirer")),
+      z.job === "failed" ? failureNote(z, "La lecture") : null);
+    if (z.kind === "keep" && z.text != null) {
+      panel.append(textEditor(`z${z.id}`, z, { url: `${url}/text`, remove: url, label: `Texte lu de la ${name.toLowerCase()}, page ${z.page}`,
+        hint: "Seuls les passages gardés de cette page rejoignent le document. Comparez avec l'image, surtout les chiffres.",
+        removeLabel: "Retirer cette zone", removeAsk: "Retirer cette zone et son texte ?", done: `${name} validée : son texte rejoint le document.` }));
+    }
+    return panel;
+  }
 
   async function addFigure(z) {
     try {
@@ -1968,7 +2447,7 @@ async function prepareSection(c) {
     reading = await get(`/documents/${c.id}/reading`);
     if (!list.isConnected) return;
     for (const n of pageNodes.keys()) {
-      const part = (r) => JSON.stringify([r.pages[n], zonesOn(r, n), occlusionsOn(r, n)]);
+      const part = (r) => JSON.stringify([r.pages[n], r.zones.filter((z) => z.page === n), occlusionsOn(r, n)]);
       if (part(before) !== part(reading)) drawPage(n);
     }
     drawReading();
@@ -1982,6 +2461,8 @@ async function prepareSection(c) {
       .map(([n, e]) => ({ page: Number(n), name: `Page ${n}`, e }));
     for (const n of new Set([...reading.zones, ...reading.occlusions].map((z) => z.page))) {
       zonesOn(reading, n).forEach((z, i) => z.job === "failed" && out.push({ page: n, name: `Schéma ${i + 1}, page ${n}`, e: z, panel: ".figure" }));
+      interestOn(reading, n).forEach((z, i) => z.job === "failed"
+        && out.push({ page: n, name: `Zone ${INTEREST[z.kind]} ${i + 1}, page ${n}`, e: z, panel: ".interest" }));
       occlusionsOn(reading, n).forEach((o, i) => o.job === "failed"
         && out.push({ page: n, name: `Étiquettes cachées ${i + 1}, page ${n}`, e: o, panel: ".occlusion" }));
     }
@@ -2174,7 +2655,7 @@ async function prepareSection(c) {
           no += 1;
           const name = ops ? ops.name : (e.rule.name || "nouvelle partie");
           at.append(el("span", { class: "toc-no" }, e.kind === "new" ? "+" : String(no)), el("span", {}, name),
-            el("span", { class: "tiny muted" }, ` p. ${e.page}${e.kind === "new" ? " · à enregistrer" : ""}`));
+            el("span", { class: "tiny muted" }, ` p. ${e.page}${ops?.aside ? " · hors plan" : ""}${e.kind === "new" ? " · à enregistrer" : ""}`));
           const toggle = el("button", { type: "button", class: "toc-fold", "aria-expanded": String(!fold), "aria-label": `${fold ? "Déplier" : "Replier"} ${name}`,
             onclick: () => { if (folded.has(key)) folded.delete(key); else folded.add(key); drawToc(); } }, fold ? "▸" : "▾");
           const rename = locked ? null : el("button", { type: "button", class: "toc-act", title: "Renommer", "aria-label": `Renommer ${name}`, onclick: () => {
@@ -2188,7 +2669,7 @@ async function prepareSection(c) {
               if (ops) ops.merge(); else rules.cuts.splice(rules.cuts.indexOf(e.rule), 1);
               drawPage(e.page); refreshBar();
             } }, "×");
-          li = el("li", { class: `toc-part${e.kind === "new" ? " toc-new" : ""}` }, toggle, at, rename, remove);
+          li = el("li", { class: `toc-part${e.kind === "new" ? " toc-new" : ""}${ops?.aside ? " toc-aside" : ""}` }, toggle, at, rename, remove);
         }
       } else {
         if (fold) continue;
@@ -2274,7 +2755,7 @@ async function prepareSection(c) {
       c.total ? ["Des cartes existent déjà : vous pouvez quand même changer le texte. Seuls les morceaux modifiés seront à générer, quand vous le déciderez, et les cartes déjà relues restent. ",
         el("a", { href: `#/doc/${c.id}/document` }, "Voir les cartes sur le document"), ". "] : null,
       "Ce que l'outil retire est surligné en rouge, les titres repérés en bleu. Excluez des pages, ou choisissez un outil puis dessinez une zone sur la page. Les règles s'appliquent au prochain découpage. Pour un schéma, une carte ou une photo utile, « Décrire un schéma » demande au modèle un texte, que vous vérifiez ; « Cacher les étiquettes » en fait des cartes où il faut retrouver chaque étiquette à sa place. « Parties » découpe le document en parties, une par sous-paquet Anki si vous le voulez : cliquez juste au-dessus d'une ligne pour qu'une partie commence là, × pour fusionner une partie avec la précédente."),
-    el("div", { class: "panel stack" }, locked || span ? null : range, locked || span ? null : cutEvery,
+    el("div", { class: "panel stack" }, locked || span ? null : range, locked || span ? null : planRow, locked || span ? null : planBox, locked || span ? null : cutEvery, locked || span ? null : autoParts,
       el("div", { class: "row small prep-legend" },
         el("span", { class: "legend removed" }, "retiré par l'outil"), el("span", { class: "legend heading" }, "titre"),
         el("span", { class: "legend zone-exclude" }, "zone exclue"), el("span", { class: "legend zone-keep" }, "zone gardée seule"),

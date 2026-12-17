@@ -75,6 +75,7 @@ class DocumentOut(BaseModel):
     strict_parts: bool = False  # parts prepared and generated one by one (app/parts.py)
     purge_after: int | None = None
     purged_at: int | None = None
+    reader_page: int | None = None  # where the reading stopped (the reader)
 
 
 class DocumentDetail(DocumentOut):
@@ -96,7 +97,7 @@ class ChunkOut(BaseModel):
 
 class Zone(BaseModel):
     page: int = Field(ge=1)
-    mode: str = Field(pattern="^(exclude|keep|restore)$")
+    mode: str = Field(pattern="^(exclude|keep|restore|important)$")
     x0: float
     y0: float
     x1: float
@@ -109,6 +110,8 @@ class Cut(BaseModel):
     y: float
     cut: bool | None = None
     name: str = Field(default="", max_length=pdf.MAX_PART_NAME)
+    aside: bool = False  # the part starting here is out of the plan: not generated unless asked for
+    marked_only: bool = False  # only the zones the user circled ("keep") count in the part starting here
 
 
 class PrepBody(BaseModel):
@@ -117,6 +120,7 @@ class PrepBody(BaseModel):
     zones: list[Zone] = Field(default=[], max_length=pdf.MAX_ZONES)
     cuts: list[Cut] = Field(default=[], max_length=pdf.MAX_CUTS)
     strict_parts: bool | None = None  # every part a strict border of the chunks (app/parts.py); None: unchanged
+    auto_parts: bool | None = None  # level-1 headings start parts (false once the user wrote the plan); None: unchanged
 
 
 RENDER_WIDTHS = (480, 960, 1440, 2400)  # 2400: the page viewer, zoomed in
@@ -263,6 +267,19 @@ async def upload_images(
 
 class OrderBody(BaseModel):
     ids: list[int] = Field(max_length=10000)
+
+
+class ReaderBody(BaseModel):
+    page: int = Field(ge=1)
+
+
+@protected.put("/documents/{doc_id}/reader", status_code=204, tags=["documents"])
+def reader_page(doc_id: int, body: ReaderBody, conn: Conn) -> None:
+    """Where the reading of the document stopped, to go on from there (on any device)."""
+    row = _get_or_404(conn, doc_id)
+    if row["pages"] and body.page > row["pages"]:
+        raise HTTPException(422, "page hors du document")
+    conn.execute("UPDATE documents SET reader_page = ? WHERE id = ?", (body.page, doc_id))
 
 
 @protected.put("/documents/order", status_code=204, tags=["documents"])
@@ -417,8 +434,9 @@ def set_preparation(doc_id: int, body: PrepBody, request: Request, conn: Conn, s
     try:
         old = pdf.Rules.parse(json.loads(row["prep_rules_json"]) if row["prep_rules_json"] else None)
         data = body.model_dump()
-        if data["strict_parts"] is None:
-            data["strict_parts"] = old.strict_parts
+        for key in ("strict_parts", "auto_parts"):
+            if data[key] is None:
+                data[key] = getattr(old, key)
         rules = pdf.Rules.parse(data)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
@@ -555,16 +573,18 @@ class FigureZone(BaseModel):
     y0: float
     x1: float
     y1: float
+    kind: Literal["figure", "keep", "important"] = "figure"  # a figure to describe, a passage to keep alone, an important one
 
 
 @protected.post("/documents/{doc_id}/zones", status_code=201, tags=["documents"])
 def add_zone(doc_id: int, body: FigureZone, conn: Conn, settings: AppSettings, clock: Now) -> dict:
-    """A figure drawn by the user (PDF points): the vision model describes it."""
+    """A zone drawn by the user (PDF points): the vision model describes the figure, or transcribes the passage."""
     _readable(conn, settings, doc_id, body.page)
     if body.x1 - body.x0 < 4 or body.y1 - body.y0 < 4:
         raise HTTPException(422, "zone trop petite")
     try:
-        return {"id": reading.add_zone(conn, doc_id, body.page, (body.x0, body.y0, body.x1, body.y1), settings, clock())}
+        return {"id": reading.add_zone(conn, doc_id, body.page, (body.x0, body.y0, body.x1, body.y1), settings, clock(),
+                                       body.kind)}
     except reading.ReadingError as exc:
         raise HTTPException(409, str(exc)) from None
 

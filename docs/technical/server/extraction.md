@@ -105,7 +105,20 @@ sub-deck in Anki.
   middle of it (`Part.top` false), the page before otherwise.
 - Default names: the heading's text, the line's text for a cut in the middle of a section, and for the first part its first
   heading or the document's title. A section split by a cut keeps its heading, for the model.
-- The layout lists, per page, the parts starting there (`parts`: `no`, `name`, `page`, `y`, `auto`, `top`).
+- The layout lists, per page, the parts starting there (`parts`: `no`, `name`, `page`, `y`, `auto`, `top`, `aside`,
+  `marked_only`). A part of the user's cut starts at the cut's `y` (`Line.cut_at`), where the preparation finds its rule.
+- **Zones of interest** (0.9.0): a rule zone `important` puts the lines inside it between `<mark>` tags, like a highlight
+  of the PDF; on a page read by the model, the passages circled come from `page_zones` ([Reading pages](reading.md#zones-of-interest-the-reader)):
+  `kept_passages` replace the page's text, `marked` passages are highlighted in it (`highlights.mark_passage`).
+  `Cut.marked_only` (`Part.marked_only`): in the part starting there, only what is circled counts. `build_sections` leaves
+  out the lines that are not (`Line.circled`: in a `keep` rule zone, or a passage kept), keeps the headings for the path
+  of what stays, and drops a section left with its heading alone; the lines left out are `unmarked` in the layout. Such a
+  part is kept even without text (an empty part), and its pages are not "to read" (`parts.overview`).
+- **The plan of the parts** (0.9.0): `Rules.auto_parts` false (saved only then) stops level-1 headings from starting parts;
+  only the user's cuts do. `Cut.aside` puts the part starting at that cut (page 0: the first part) **out of the plan**:
+  it is chunked like the others, but "generate all" and the updates leave it alone until it is generated on request
+  (`Part.aside`, `generation.left_out`). The UI writes a plan of ranges of pages as cuts at the top of their first pages,
+  and cuts `aside` at the top of the pages between them.
 
 ## Calibrating
 `python -m app.cli extract file.pdf --target-tokens N` prints removed lines, excluded pages, headings and chunks

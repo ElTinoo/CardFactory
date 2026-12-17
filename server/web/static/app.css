@@ -524,3 +524,27 @@ body.prep-wide .doc-side:has(.toc:not([open])) { flex-basis: auto; }
 .flash { animation: flash 1.6s ease-out; }
 @keyframes flash { from { box-shadow: 0 0 0 3px var(--stage-review); } to { box-shadow: 0 0 0 3px transparent; } }
 @media (prefers-reduced-motion: reduce) { .flash { animation: none; outline: 3px solid var(--stage-review); } }
+
+/* The plan of the parts: the parts out of it are greyed; the form, a line per subject */
+.part-card.aside .fiche { background: var(--surface-2); }
+.part-card.aside .title { color: var(--muted); }
+.part-cut.aside { border-top-color: var(--stage-neutral); }
+.part-cut.aside .part-label { background: var(--surface-2); color: var(--muted); border-color: var(--line-strong); }
+.toc-aside .toc-go { color: var(--muted); }
+.plan-row { flex-wrap: nowrap; }
+.plan-row .plan-name { flex: 1; min-width: 8em; }
+.plan-form textarea { width: 100%; font: inherit; }
+
+/* The reader: a page at a time, large; the zones circled while reading */
+.prep-zone.important { border-color: #D97706; border-style: solid; background: rgba(255, 194, 46, .22); }
+.reader { display: flex; flex-direction: column; gap: 12px; }
+.reader-bar { position: sticky; top: 72px; z-index: 5; }
+.reader-nav { flex-wrap: wrap; }
+.reader-slider { flex: 1; min-width: 120px; }
+.reader-saved { min-width: 7em; text-align: right; }
+.reader-part { gap: 6px 12px; flex-wrap: wrap; }
+.reader-tools .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.reader-sheet { width: 100%; max-width: 1100px; margin: 0 auto; }
+.reader-end { border-left: 4px solid var(--stage-ready); }
+.reader .interest .read-text { min-height: 6em; }
+@media (max-width: 700px) { .reader-bar { position: static; } }

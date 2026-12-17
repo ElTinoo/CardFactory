@@ -590,7 +590,7 @@ def chunk_figures(conn: sqlite3.Connection, chunk: sqlite3.Row) -> tuple[int | N
         return ()
     zones = conn.execute(
         "SELECT id, text FROM page_zones WHERE document_id = (SELECT document_id FROM chunks WHERE id = ?)"
-        " AND validated = 1 AND page_no BETWEEN ? AND ? ORDER BY page_no, y0, x0, id",
+        " AND validated = 1 AND kind = 'figure' AND page_no BETWEEN ? AND ? ORDER BY page_no, y0, x0, id",
         (chunk["id"], chunk["page_start"] or 0, chunk["page_end"] or 0)).fetchall()
     found, free = [], list(zones)
     flat = lambda s: " ".join(s.split())  # noqa: E731 - the chunking may join the lines of a description
@@ -677,9 +677,11 @@ def start_generation(conn, doc_id: int, profile_id: int, available: list[NoteTyp
     except profiles.ProfileError as exc:
         raise GenerationError(str(exc)) from None
     ctx = _base_context(conn, doc, profile_id, spec, available, GenParams.from_settings(settings))
-    chunk_ids = [r["id"] for r in documents.chunks(conn, doc_id)]
+    skip = left_out(conn, settings, doc_id)
+    chunk_ids = [r["id"] for r in documents.chunks(conn, doc_id) if r["part_no"] not in skip]
     if not chunk_ids:
-        raise GenerationError("le document n'a aucun morceau de texte")
+        raise GenerationError("toutes les parties sont hors plan : générez-en une depuis la vue Parties" if skip
+                              else "le document n'a aucun morceau de texte")
     with queue.immediate(conn):
         batch = None
         for chunk_id in chunk_ids:
@@ -709,12 +711,33 @@ def _generated(conn: sqlite3.Connection, doc_id: int) -> tuple[sqlite3.Row, Prof
     return doc, spec
 
 
-def changes(conn: sqlite3.Connection, doc_id: int) -> dict[str, int] | None:
-    """What the preparation changed since the cards were generated (None: never generated, or nothing to do)."""
+def left_out(conn: sqlite3.Connection, settings: Settings, doc_id: int) -> frozenset[int]:
+    """The parts out of the user's plan never generated: "generate all" and the updates leave them out
+    (generate_part does them when asked; once generated, they are updated like the others)."""
+    from app import parts
+
+    doc = documents.get(conn, doc_id)
+    aside = parts.aside(conn, settings, doc) if doc is not None else set()
+    if not aside:
+        return frozenset()
+    generated = {r[0] for r in conn.execute("SELECT DISTINCT c.part_no FROM chunks c JOIN jobs j ON j.chunk_id = c.id"
+                                            " WHERE c.document_id = ? AND c.state = 'current'", (doc_id,))}
+    return frozenset(aside - generated)
+
+
+def _not_in(parts: frozenset[int] | set[int]) -> str:
+    """SQL: chunks `c` not in these parts (numbers: no injection)."""
+    return f" AND c.part_no NOT IN ({', '.join(str(int(n)) for n in sorted(parts))})" if parts else ""
+
+
+def changes(conn: sqlite3.Connection, doc_id: int, skip: frozenset[int] = frozenset()) -> dict[str, int] | None:
+    """What the preparation changed since the cards were generated (None: never generated, or nothing to do). `skip`:
+    the parts left out (left_out)."""
     if not documents.was_generated(conn, doc_id):
         return None
     chunks = conn.execute("SELECT COUNT(*) FROM chunks c WHERE c.document_id = ? AND c.state = 'current'"
-                          " AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.chunk_id = c.id)", (doc_id,)).fetchone()[0]
+                          " AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.chunk_id = c.id)" + _not_in(skip),
+                          (doc_id,)).fetchone()[0]
     replaced, kept = conn.execute(
         "SELECT COUNT(*) FILTER (WHERE d.status = 'to_review' AND d.anki_state = 'none'), COUNT(*) FILTER (WHERE d.status != 'to_review')"
         " FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id WHERE c.document_id = ? AND c.state != 'current'",
@@ -856,7 +879,8 @@ def generate_changes(conn, doc_id: int, replace: int, available: Callable[[], li
     if conn.execute("SELECT 1 FROM jobs WHERE document_id = ? AND kind = 'ocr' AND status IN ('pending', 'leased')",
                     (doc_id,)).fetchone():
         raise GenerationError("des pages sont en cours de lecture : attendez la fin ou annulez la lecture")
-    todo = changes(conn, doc_id)
+    skip = left_out(conn, settings, doc_id)
+    todo = changes(conn, doc_id, skip)
     if todo is None:
         raise GenerationError("aucun morceau modifié")
     ctx = None
@@ -864,12 +888,13 @@ def generate_changes(conn, doc_id: int, replace: int, available: Callable[[], li
         ctx = _base_context(conn, doc, doc["profile_id"], spec, available(), GenParams.from_settings(settings))
     with queue.immediate(conn):
         _generated(conn, doc_id)  # still at rest
-        todo = changes(conn, doc_id)
+        todo = changes(conn, doc_id, skip)
         if todo is None or todo["replaced"] != replace or (todo["chunks"] and ctx is None):
             raise GenerationError("les cartes ou le texte ont changé entre-temps : rechargez la page")
         deleted = documents.delete_replaced_drafts(conn, doc_id)
         rows = conn.execute("SELECT c.id FROM chunks c WHERE c.document_id = ? AND c.state = 'current'"
-                            " AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.chunk_id = c.id) ORDER BY c.idx", (doc_id,)).fetchall()
+                            " AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.chunk_id = c.id)" + _not_in(skip) + " ORDER BY c.idx",
+                            (doc_id,)).fetchall()
         batch = None
         for r in rows:
             job = _enqueue_stage(conn, ctx, _first_stage(spec), chunk_input(conn, r["id"]), now, batch=batch)
@@ -930,7 +955,8 @@ def document_id_of_job(conn: sqlite3.Connection, job_id: int) -> int | None:
     return row[0] if row else None
 
 
-def progress(conn: sqlite3.Connection, doc_id: int) -> dict[str, int]:
+def progress(conn: sqlite3.Connection, doc_id: int, skip: frozenset[int] = frozenset()) -> dict[str, int]:
+    """`skip`: the parts left out (left_out), not counted as chunks to generate."""
     counts = dict(
         conn.execute(
             "SELECT j.status, COUNT(*) FROM jobs j JOIN chunks c ON c.id = j.chunk_id"
@@ -944,7 +970,7 @@ def progress(conn: sqlite3.Connection, doc_id: int) -> dict[str, int]:
     chunks = conn.execute(
         "SELECT c.idx, j.status, json_extract(j.context_json, '$.stage') AS stage, j.attempts FROM chunks c"
         " LEFT JOIN jobs j ON j.id = (SELECT MAX(id) FROM jobs WHERE chunk_id = c.id)"
-        " WHERE c.document_id = ? AND c.state = 'current' ORDER BY c.idx",
+        " WHERE c.document_id = ? AND c.state = 'current'" + _not_in(skip) + " ORDER BY c.idx",
         (doc_id,),
     ).fetchall()
     # A chunk is as far as its latest job: the facts job creates the cards job in the same transaction.
@@ -955,7 +981,7 @@ def progress(conn: sqlite3.Connection, doc_id: int) -> dict[str, int]:
         "jobs_done": counts.get("done", 0),
         "jobs_failed": counts.get("failed", 0),
         "drafts": drafts,
-        "changes": changes(conn, doc_id),
+        "changes": changes(conn, doc_id, skip),
         "chunks_total": len(chunks),
         "chunks": {k: per_chunk.get(k, 0) for k in ("done", "running", "waiting", "failed", "not_started")},
         # What the worker is on, and what waits: chunk number (1-based), pass, attempt.
