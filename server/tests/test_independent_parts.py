@@ -122,6 +122,13 @@ def test_a_scan_is_cut_before_its_pages_are_read(app_client):  # noqa: F811
         ("B", [3, 4], 2, "prepare"), ("C", [5, 6], 2, "prepare")]
     assert parts[0]["pages"] == [1, 2] and parts[0]["to_read"] == 2
 
+    # a reading that failed: its part says where (the card leads to it)
+    from tests.test_reading import answer, lease
+    app_client.post(f"/api/documents/{doc}/reading", json={"pages": [4]})
+    for _ in range(3):
+        answer(app_client, lease(app_client)[0], "not json")
+    assert [p["read_failed"] for p in d.parts()] == [[], [4], []]
+
 
 def test_validating_the_texts_of_one_part(app_client, db):  # noqa: F811
     from tests.test_reading import answer, lease, scanned

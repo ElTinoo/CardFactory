@@ -80,6 +80,14 @@ in, undo the rule), "Ne garder que les pages a à b". Changes stay local until "
 ([Changing the text after the generation](changes.md)). Overlay positions are set in %
 through the CSSOM.
 
+Readings that failed (`failureNote`, `failures`): a page, figure or label search whose reading failed says so above it,
+with the number of attempts, what the error likely means (lease expired, engine error, answer cut by the length limit,
+answer not in the expected form) and, folded, the last answer of the model (as text). The reading panel lists them all,
+in page order ("N lectures en échec : voir où et pourquoi"): a click scrolls to the page or the figure and flashes it
+(`goToFailure`; a page of another part opens that part's preparation), and "Relire les N pages en échec" reads the
+pages again. The documents list and the part cards count them, with a link that opens the list (`failuresOpen`; a part
+card also scrolls to its first failure, `prepScroll`).
+
 ### Navigation and late answers
 Each navigation has a number (`routeSeq`, `here()`): a view still loading from before, such as a refresh of a document
 being generated answered after another document was opened, draws nothing (`documentsView`, `documentView`,

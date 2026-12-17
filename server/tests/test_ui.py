@@ -750,6 +750,52 @@ def test_read_scanned_pages(page, live, tmp_path):
     assert page.errors == []
 
 
+def test_readings_that_failed(page, live, tmp_path):
+    from tests.test_reading import BLOCKS, image
+
+    login(page)
+    paths = []
+    for i in (1, 2, 3):
+        paths.append(tmp_path / f"scan{i}.jpg")
+        paths[-1].write_bytes(image(f"scan {i}"))
+    page.set_input_files("#file-input", [str(p) for p in paths])
+    page.wait_for_selector(".prep-page", timeout=30000)
+    pages = page.locator(".prep-page")
+    pages.nth(0).locator("button:has-text('Lire avec le modèle')").click()
+    expect(pages.nth(0).locator(".tag", has_text="lecture en attente")).to_be_visible()
+    worker_answers(live, raw(BLOCKS))
+    page.click("button:has-text('Lire les 2 pages sans texte')")
+    expect(page.locator(".tag", has_text="lecture en attente")).to_have_count(2)
+    worker_answers(live, raw(f"blocks blocks blocks {XSS}", done_reason="length"))  # cut by the length limit, 3 times
+
+    # the reading panel lists them, each one leads to its page, which says why
+    summary = page.locator("#reading-panel .failures summary")
+    expect(summary).to_have_text("2 lectures en échec : voir où et pourquoi", timeout=10000)
+    summary.click()
+    page.locator(".failure-list button", has_text="Page 3").click()
+    third = pages.nth(2)
+    expect(third).to_have_class(re.compile("flash"))
+    expect(third).to_be_in_viewport()
+    expect(third.locator(".failure")).to_contain_text("La lecture a échoué après 3 essais")
+    expect(third.locator(".failure")).to_contain_text("longueur maximale")
+    third.locator(".model-answer summary").click()
+    expect(third.locator(".model-answer pre")).to_have_text(f"blocks blocks blocks {XSS}")  # as text
+    expect(page.locator("#reading-panel button", has_text="Relire les 2 pages en échec")).to_be_visible()
+    if shots := os.environ.get("UI_SHOTS"):
+        page.screenshot(path=f"{shots}/reading-failed.png")
+        page.locator("#reading-panel").scroll_into_view_if_needed()
+        page.screenshot(path=f"{shots}/reading-failed-list.png")
+
+    # from the home page: the card counts them and opens the list
+    page.goto(f"{live}/#/")
+    page.click(".doc-card a:has-text('2 lectures en échec')")
+    expect(page.locator("#reading-panel .failures[open] .failure-list li")).to_have_count(2)
+    page.click("#reading-panel button:has-text('Relire les 2 pages en échec')")
+    expect(page.locator(".tag", has_text="lecture en attente")).to_have_count(2)
+    expect(page.locator("#reading-panel .failures")).to_have_count(0)
+    assert page.errors == []
+
+
 def test_describe_a_figure(page, live, tmp_path):
     login(page)
     pdf_path = tmp_path / "figure.pdf"

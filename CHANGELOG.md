@@ -4,6 +4,11 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+### Added
+- **See why a reading by the model failed**: the preparation lists the pages and figures whose reading failed, a click
+  leads to each one, which shows the error, the number of attempts, what it likely means, and the last answer of the
+  model; "Relire les N pages en échec" tries again. The document's card and its part cards count them and lead there.
+
 ## [0.8.0] — 2026-12-12
 
 A table of contents in the preparation, parts added from the Parties view, and the documents in your order. **Upgrading

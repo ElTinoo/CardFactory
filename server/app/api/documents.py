@@ -64,6 +64,7 @@ class DocumentOut(BaseModel):
     chunk_count: int | None = None
     ocr_pages: int | None = None
     texts_to_validate: int | None = None  # pages and figures read by the model, not validated yet
+    readings_failed: int | None = None  # pages, figures and labels whose last reading by the model failed
     drafts_total: int | None = None
     drafts_to_review: int | None = None
     drafts_kept: int | None = None  # accepted or edited
@@ -284,6 +285,7 @@ def list_documents(conn: Conn) -> list[DocumentOut]:
                 chunk_count=r["chunk_count"],
                 ocr_pages=r["ocr_pages"],
                 texts_to_validate=r["texts_to_validate"],
+                readings_failed=r["readings_failed"],
                 drafts_total=r["drafts_total"],
                 drafts_to_review=r["drafts_to_review"],
                 drafts_kept=r["drafts_kept"],

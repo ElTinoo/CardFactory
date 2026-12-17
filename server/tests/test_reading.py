@@ -177,6 +177,9 @@ def test_failures_cancel_and_refusals(app_client, db, settings):
         answer(app_client, lease(app_client)[0], "not json")
     page = app_client.get(f"{url}/reading").json()["pages"]["1"]
     assert page["job"] == "failed" and "JSON" in page["error"]
+    # why: the attempts and the last answer of the model, shown next to the page; counted on the home page
+    assert page["failure"] == {"attempts": 3, "answer": "not json", "done_reason": "stop", "output_tokens": 100}
+    assert next(d for d in app_client.get("/api/documents").json() if d["id"] == doc)["readings_failed"] == 1
 
     app_client.post(f"{url}/reading", json={})
     leased = lease(app_client, 1)[0]
@@ -301,7 +304,9 @@ def test_a_figure_on_a_page_without_text(app_client):
                 app_client.post(f"/api/worker/jobs/{job['id']}/fail", json={"error": "x", "retryable": False}, headers=AUTH)
             else:
                 described(app_client, job, " ")
-    assert app_client.get(f"{url}/reading").json()["zones"][0]["job"] == "failed"
+    state = app_client.get(f"{url}/reading").json()
+    assert state["zones"][0]["job"] == "failed" and state["zones"][0]["failure"]["attempts"] == 3
+    assert state["pages"]["1"]["failure"]["answer"] is None  # the engine failed: no answer to show
     assert app_client.put(f"{url}/zones/{zone}/text", json={"text": "x", "validated": True}).status_code == 404
     assert app_client.post(f"{url}/zones/{zone}/reading").json() == {"jobs": 1}
     described(app_client, lease(app_client)[0])

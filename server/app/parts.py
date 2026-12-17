@@ -12,7 +12,7 @@ import json
 import sqlite3
 from typing import Any
 
-from app import documents, reading
+from app import documents, occlusion, reading
 from app.config import Settings
 from app.pipeline import pdf
 from app.pipeline.extractor import layout_path
@@ -99,6 +99,8 @@ def overview(conn: sqlite3.Connection, settings: Settings, doc: sqlite3.Row,
     unvalidated += [z["page"] for z in read["zones"] if z["text"] is not None and not z["validated"]]
     reading_now = [int(n) for n, e in read["pages"].items() if e["job"] in ("waiting", "running")]
     reading_now += [z["page"] for z in read["zones"] if z["job"] in ("waiting", "running")]
+    failed = sorted([int(n) for n, e in read["pages"].items() if e["job"] == "failed"]
+                    + [z["page"] for z in read["zones"] + occlusion.state(conn, doc_id) if z["job"] == "failed"])
     cards = {r["part_no"]: r for r in conn.execute(
         "SELECT c.part_no, COUNT(*) FILTER (WHERE d.status IN ('accepted', 'edited') AND d.anki_state != 'synced') AS to_send,"
         " COUNT(*) FILTER (WHERE d.anki_state = 'synced') AS in_anki FROM card_drafts d JOIN chunks c ON c.id = d.chunk_id"
@@ -116,6 +118,7 @@ def overview(conn: sqlite3.Connection, settings: Settings, doc: sqlite3.Row,
         c = cards.get(part["no"])
         p = {**s, **part,
              "to_read": inside(to_read), "to_validate": inside(unvalidated), "reading": inside(reading_now),
+             "read_failed": [n for n in failed if a <= n <= b],  # the pages of the readings that failed, once per reading
              "to_send": c["to_send"] if c else 0, "in_anki": c["in_anki"] if c else 0,
              # cards not reviewed of passages gone from this part: deleted when it is generated again
              "replace_gone": sum(g["n"] for g in gone if g["page_start"] <= b and g["page_end"] >= a)}

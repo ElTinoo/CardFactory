@@ -77,7 +77,13 @@ def list_all(conn: sqlite3.Connection) -> list[sqlite3.Row]:
         "  WHERE c.document_id = d.id AND c.state = 'current' GROUP BY c.part_no"
         "  HAVING SUM(k.anki_state = 'synced') > 0"
         "  AND SUM(k.status = 'to_review' OR (k.status IN ('accepted', 'edited') AND k.anki_state != 'synced')) = 0))"
-        " AS parts_in_anki"
+        " AS parts_in_anki,"
+        # pages, figures and labels whose last reading by the model failed (app/reading.py)
+        " (SELECT COUNT(*) FROM jobs j WHERE j.status = 'failed' AND j.id IN (SELECT MAX(id) FROM jobs"
+        "  WHERE document_id = d.id AND kind = 'ocr' GROUP BY page_no, zone_id))"
+        "  + (SELECT COUNT(*) FROM occlusions o JOIN jobs j ON j.id = (SELECT MAX(id) FROM jobs WHERE occlusion_id = o.id)"
+        "  WHERE o.document_id = d.id AND j.status = 'failed')"
+        " AS readings_failed"
         " FROM documents d ORDER BY d.position, d.id DESC"
     ).fetchall()
 

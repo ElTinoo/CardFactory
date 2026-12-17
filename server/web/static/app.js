@@ -344,6 +344,8 @@ function docCard(d, gen) {
     el("span", { class: "eyebrow" }, stage.label),
     el("a", { class: "title", href: `#/doc/${d.id}` }, d.title || d.filename),
     meta ? el("span", { class: "small muted" }, meta) : null,
+    d.readings_failed ? el("a", { class: "small warn", href: `#/doc/${d.id}/prepare`, onclick: () => { failuresOpen = true; } },
+      plural(d.readings_failed, "lecture en échec", "lectures en échec")) : null,
     el("div", { class: "grow" }),
     el("div", { class: "big" }, el("strong", {}, String(big[0])), el("span", { class: "small muted" }, big[1])),
     bar, action));
@@ -936,6 +938,10 @@ function partCard(c, p, profiles, parts) {
     total && !p.busy && REST.concat("generating").includes(c.status) && c.doc.profile_id != null && (c.doc.strict_parts || REST.includes(c.status))
       ? el("button", { type: "button", class: "link small", onclick: () => generateForm(c, p, profiles, box, true) }, "Régénérer") : null,
   ].filter(Boolean);
+  const failedAt = p.read_failed?.length ? el("a", { href: prepHash, class: "small warn", onclick: () => {
+    failuresOpen = true;
+    prepScroll = { doc: c.id, page: p.read_failed[0], y: -1 };
+  } }, plural(p.read_failed.length, "lecture en échec", "lectures en échec")) : null;
   const pending = [p.to_read && p.state !== "prepare" ? plural(p.to_read, "page à lire", "pages à lire") : null,
     p.to_validate && p.state !== "prepare" ? plural(p.to_validate, "texte à valider", "textes à valider") : null].filter(Boolean).join(" · ");
   const index = parts.indexOf(p) + 1;
@@ -944,6 +950,7 @@ function partCard(c, p, profiles, parts) {
     el("a", { class: "title", href: total ? `#/review/${c.id}/part/${p.no}` : prepHash }, p.name),
     el("span", { class: "small muted" }, [pagesOf(p), total ? plural(total, "carte", "cartes") : null].filter(Boolean).join(" · ")),
     pending ? el("span", { class: "small warn" }, pending) : null,
+    failedAt,
     el("div", { class: "grow" }),
     el("div", { class: "big" }, el("strong", {}, String(big[0])), el("span", { class: "small muted" }, big[1])),
     bar, action, more.length ? el("div", { class: "row part-more" }, ...more) : null));
@@ -1490,6 +1497,25 @@ const PAGE_REASONS = { toc: "sommaire", blank: "page vide", user: "exclue par vo
 const READ_JOB = { waiting: "lecture en attente", running: "lecture en cours…", failed: "lecture échouée" };
 const FIGURE_JOB = { waiting: "description en attente", running: "description en cours…", failed: "description échouée" };
 const OCCLUSION_JOB = { waiting: "repérage en attente", running: "repérage en cours…", failed: "repérage échoué" };
+
+// Why a reading by the model failed (`what`: "La lecture"…): its error, the attempts, what it likely means, and the last
+// answer the model gave, as text (it comes from the model).
+function failureNote(e, what) {
+  const f = e.failure || {};
+  const error = e.error || "";
+  const why = error.startsWith("réservation expirée") ? "Le worker n'a pas rendu de résultat à temps : il s'est peut-être arrêté, ou le modèle est trop lent pour cette page."
+    : error.startsWith("moteur") ? "Le moteur du modèle a renvoyé une erreur (modèle absent, mémoire insuffisante…). Le journal du worker en dit plus."
+      : f.done_reason === "length" ? "Le modèle a atteint la longueur maximale de réponse sans finir : la page est peut-être très dense, ou il s'est mis à répéter le même passage."
+        : error.startsWith("résultat invalide") ? "Le modèle a répondu, mais pas dans la forme attendue."
+          : null;
+  return el("div", { class: "failure stack-tight" },
+    el("p", { class: "small warn" }, `${what} a échoué${f.attempts > 1 ? ` après ${f.attempts} essais` : ""} : ${error}`),
+    why ? el("p", { class: "small muted" }, why) : null,
+    f.answer != null ? el("details", { class: "small model-answer" },
+      el("summary", {}, `Dernière réponse du modèle${f.output_tokens ? ` (${f.output_tokens} tokens)` : ""}`),
+      f.answer.trim() ? el("pre", {}, f.answer) : el("p", { class: "muted" }, "Réponse vide.")) : null);
+}
+let failuresOpen = false;  // the list of the readings that failed, open (from a card that links to it)
 const DECISION_LABEL = { repeated: "en-tête ou pied de page répété", page_number: "numéro de page", user: "zone exclue par vous" };
 
 async function prepareSection(c) {
@@ -1701,7 +1727,7 @@ async function prepareSection(c) {
         p.chunks.length ? el("span", { class: "small muted" }, `morceau${p.chunks.length > 1 ? "x" : ""} ${p.chunks.map((k) => k + 1).join(", ")}`) : null,
         el("span", { class: "spacer" }), wide() ? null : el("button", { type: "button", class: "small quiet", "aria-label": `Agrandir la page ${n}`,
           onclick: () => setWide(true, n) }, "Agrandir"), readButton(n, read, rule), toggle),
-      read?.error ? el("p", { class: "small warn" }, `La lecture a échoué : ${read.error}`) : null,
+      read?.job === "failed" ? failureNote(read, "La lecture") : null,
       el("div", { class: hasText ? "prep-read" : "" },
         el("div", { class: "prep-view" }, el("div", { class: `prep-sheet${state.out && !hasText && !state.unread ? " out" : ""}` }, img, overlay)),
         hasText ? pageEditor(n, read) : null),
@@ -1856,7 +1882,7 @@ async function prepareSection(c) {
         locked || z.text != null ? null : el("button", { type: "button", class: "small quiet danger", onclick: async () => {
           try { await del(url); await refreshReading(); } catch (e) { toast(e.message, "error"); }
         } }, "Retirer")),
-      z.error ? el("p", { class: "small warn" }, `La description a échoué : ${z.error}`) : null,
+      z.job === "failed" ? failureNote(z, "La description") : null,
       z.text != null ? textEditor(`z${z.id}`, z, { url: `${url}/text`, remove: url, label: `Description du ${name.toLowerCase()}, page ${z.page}`,
         hint: "Vérifiez les valeurs et les liens entre les éléments : le modèle peut mal suivre une flèche. Ce texte s'ajoute à celui de la page.",
         removeLabel: "Retirer ce schéma", removeAsk: "Retirer ce schéma et sa description ?", done: (res) => `${name} validé : sa description s'ajoute à la page ${z.page}.`
@@ -1899,7 +1925,7 @@ async function prepareSection(c) {
       o.anki_state === "none" ? null : el("span", { class: "tag anki" }, o.anki_state === "synced" && o.media_synced ? "Dans Anki" : "Envoi en cours"),
       el("span", { class: "spacer" }), byHand, again, remove);
     const panel = el("div", { class: "panel stack-tight occlusion", "aria-label": `${name}, page ${o.page}`, role: "group" }, head,
-      o.error ? el("p", { class: "small warn" }, `Le repérage a échoué : ${o.error}`) : null);
+      o.job === "failed" ? failureNote(o, "Le repérage") : null);
     if (!o.masks) return panel;
 
     const draft = maskDrafts.get(o.id) || { masks: o.masks.map((m) => ({ ...m })), title: o.title, hide_all: o.hide_all };
@@ -1950,13 +1976,44 @@ async function prepareSection(c) {
   }
 
   const readingPanel = el("div", { class: "panel row", id: "reading-panel" });
+  // The readings that failed, in the whole document, in page order: each one leads to its page, where its note says why.
+  function failures() {
+    const out = Object.entries(reading.pages).filter(([, e]) => e.job === "failed")
+      .map(([n, e]) => ({ page: Number(n), name: `Page ${n}`, e }));
+    for (const n of new Set([...reading.zones, ...reading.occlusions].map((z) => z.page))) {
+      zonesOn(reading, n).forEach((z, i) => z.job === "failed" && out.push({ page: n, name: `Schéma ${i + 1}, page ${n}`, e: z, panel: ".figure" }));
+      occlusionsOn(reading, n).forEach((o, i) => o.job === "failed"
+        && out.push({ page: n, name: `Étiquettes cachées ${i + 1}, page ${n}`, e: o, panel: ".occlusion" }));
+    }
+    return out.sort((a, b) => a.page - b.page);
+  }
+  function goToFailure(f) {
+    const node = pageNodes.get(f.page);
+    const target = f.panel ? [...(node?.querySelectorAll(f.panel) || [])].find((x) => x.getAttribute("aria-label") === f.name) : node;
+    if (!target) return goTo(f.page, -1);  // a page of another part
+    if (f.panel) target.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    else goTo(f.page, -1);  // under the sticky tools
+    target.classList.remove("flash");
+    void target.offsetWidth;  // restart the animation
+    target.classList.add("flash");
+  }
   function drawReading() {
     const unread = shownPages.filter((p) => p.needs_ocr && rules.pages[p.page] !== "exclude" && reading.pages[p.page]?.text == null
       && !["waiting", "running"].includes(reading.pages[p.page]?.job)).map((p) => p.page);
     // the texts to validate of the pages shown, not locked by a generation
     const toValidate = [...Object.entries(reading.pages).map(([n, e]) => ({ ...e, page: Number(n) })), ...reading.zones]
       .filter((e) => e.text != null && !e.validated && pageNodes.has(e.page) && !lockedAt(e.page)).length;
-    readingPanel.hidden = (!canRead && !reading.active) || !(unread.length || reading.active || toValidate);
+    const failed = failures();
+    readingPanel.hidden = !failed.length && ((!canRead && !reading.active) || !(unread.length || reading.active || toValidate));
+    const again = failed.filter((f) => !f.panel && pageNodes.has(f.page) && !lockedAt(f.page)).map((f) => f.page);
+    const short = (t) => (t.length > 140 ? `${t.slice(0, 140)}…` : t);
+    const failList = failed.length ? el("details", { class: "failures", open: failuresOpen, ontoggle: (e) => { failuresOpen = e.target.open; } },
+      el("summary", { class: "small warn" }, `${plural(failed.length, "lecture en échec", "lectures en échec")} : voir où et pourquoi`),
+      el("ul", { class: "failure-list" }, ...failed.map((f) => el("li", {},
+        el("button", { type: "button", class: "link small", onclick: () => goToFailure(f) }, f.name),
+        el("span", { class: "small muted" }, ` · ${short(f.e.error || "")}`)))),
+      canRead && again.length ? el("button", { type: "button", class: "small", onclick: () => startReading(again) },
+        again.length === 1 ? "Relire la page en échec" : `Relire les ${again.length} pages en échec`) : null) : null;
     const scanned = unread.length && unread.length === data.pages.length && !span;
     // A big document is read a few pages at a time: the first ones still without text, in order.
     const count = el("input", { type: "number", id: "read-count", class: "page-input", min: 1, max: unread.length, value: Math.min(10, unread.length),
@@ -1992,7 +2049,8 @@ async function prepareSection(c) {
         if (unread.length > 10 && !confirm(`Lire les ${unread.length} pages ? Le modèle les lit une à une : cela peut prendre longtemps.`)) return;
         startReading(unread);
       } },
-        unread.length === 1 ? "Lire la page sans texte" : `Lire les ${unread.length} pages sans texte`) : null);
+        unread.length === 1 ? "Lire la page sans texte" : `Lire les ${unread.length} pages sans texte`) : null,
+      failList);
   }
 
 

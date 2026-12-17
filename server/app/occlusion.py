@@ -234,14 +234,16 @@ def delete(conn: sqlite3.Connection, occlusion_id: int) -> None:
 def state(conn: sqlite3.Connection, doc_id: int) -> list[dict[str, Any]]:
     """The document's figures and where the search for their labels stands."""
     rows = conn.execute(
-        "SELECT o.*, j.status AS job_status, j.error AS job_error FROM occlusions o LEFT JOIN jobs j ON j.id ="
+        "SELECT o.*, j.status AS job_status, j.error AS job_error,"
+        " j.attempts AS job_attempts, j.result_json AS job_result FROM occlusions o LEFT JOIN jobs j ON j.id ="
         " (SELECT MAX(id) FROM jobs WHERE occlusion_id = o.id) WHERE o.document_id = ? ORDER BY o.page_no, o.y0, o.x0, o.id",
         (doc_id,)).fetchall()
     return [reading.with_job({
         "id": r["id"], "page": r["page_no"], **{k: r[k] for k in ("x0", "y0", "x1", "y1", "title", "anki_state", "exported_at")},
         "masks": json.loads(r["masks_json"]) if r["masks_json"] else None, "hide_all": bool(r["hide_all"]),
         "validated": bool(r["validated"]), "media_synced": bool(r["media_synced"]),
-    }, None if r["job_status"] is None else {"status": r["job_status"], "error": r["job_error"]}) for r in rows]
+    }, None if r["job_status"] is None else {"status": r["job_status"], "error": r["job_error"],
+                                               "attempts": r["job_attempts"], "result_json": r["job_result"]}) for r in rows]
 
 
 # --- the note -------------------------------------------------------------------------------------

@@ -512,3 +512,15 @@ body.prep-wide .doc-side:has(.toc) { display: flex; flex: 0 0 250px; }
 body.prep-wide .doc-side > :not(.toc) { display: none; }
 body.prep-wide .doc-side:has(.toc:not([open])) { flex-basis: auto; }
 @media (max-width: 900px) { .toc { position: static; } .toc-list { max-height: 50vh; } }
+
+/* Readings that failed: the list in the reading panel, and the note on each page or figure */
+.failures { flex-basis: 100%; }
+.failures summary { cursor: pointer; }
+.failure-list { margin: 6px 0 8px; padding-left: 18px; max-height: 240px; overflow: auto; }
+.failure-list button.link { padding: 0; min-height: 28px; }
+.failure p { margin: 0; }
+.model-answer pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto; margin: 6px 0 0; padding: 8px 10px;
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; font-size: 12px; }
+.flash { animation: flash 1.6s ease-out; }
+@keyframes flash { from { box-shadow: 0 0 0 3px var(--stage-review); } to { box-shadow: 0 0 0 3px transparent; } }
+@media (prefers-reduced-motion: reduce) { .flash { animation: none; outline: 3px solid var(--stage-review); } }

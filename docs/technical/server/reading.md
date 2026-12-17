@@ -24,6 +24,12 @@ Prompt: the last file by name in `prompts/ocr/`; its name is recorded as `prompt
 `handle_result` turns the typed blocks into Markdown (`to_markdown`; figures become `[Figure] …`) and stores it in
 `page_texts`, not validated. A truncated or invalid answer is retried by the queue.
 
+A reading that failed (its last job `failed`: page, figure or labels) carries `failure` in `state`: the attempts and
+the last answer the model gave (`result_json` of the job, kept by the queue even when the hook refused it; at most
+`MAX_ANSWER_CHARS`), with its `done_reason` and `output_tokens`; `answer` is null when the engine failed or the lease
+expired. The interface shows it, as text, next to the page, and lists the failures (see [Web UI](web-ui.md)). The
+documents list counts them (`readings_failed`), and each part lists the pages of its own (`read_failed`).
+
 ## Figures
 `add_zone` stores a rectangle drawn by the user (`page_zones`) and queues an `ocr` job with `jobs.zone_id`; its image
 reference is `zone:<id>`, rendered with `render_child --clip` (longest side 1600 pixels, zoom at most 6). The prompt

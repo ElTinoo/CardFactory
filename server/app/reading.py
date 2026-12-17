@@ -19,6 +19,7 @@ from typing import Any
 
 from app import documents, queue
 from app.config import Settings
+from app.llm import ollama
 from app.llm.request import LLMRequest, Message
 from app.pipeline.extractor import layout_path
 from app.pipeline.generation import PROMPTS_DIR, parse_content
@@ -330,16 +331,31 @@ def delete_text(conn: sqlite3.Connection, doc_id: int, *, page: int | None = Non
 _JOB_STATES = {"pending": "waiting", "leased": "running", "failed": "failed"}
 
 
+MAX_ANSWER_CHARS = 4000
+
+
+def failure(job: sqlite3.Row | dict) -> dict[str, Any]:
+    """Why a reading failed, to show the user: the attempts, and the last answer the model gave (when it gave one)."""
+    out: dict[str, Any] = {"attempts": job["attempts"], "answer": None, "done_reason": None, "output_tokens": None}
+    try:
+        r = ollama.parse_response(json.loads(job["result_json"]))
+    except (TypeError, ValueError, ollama.InvalidLLMResponse):
+        return out  # no answer: the engine failed, or the lease expired
+    out.update(answer=r.content[:MAX_ANSWER_CHARS], done_reason=r.done_reason, output_tokens=r.output_tokens)
+    return out
+
+
 def with_job(entry: dict, job: sqlite3.Row | dict | None) -> dict:
     entry["job"] = _JOB_STATES.get(job["status"]) if job is not None else None
     entry["error"] = job["error"] if entry["job"] == "failed" else None
+    entry["failure"] = failure(job) if entry["job"] == "failed" else None
     return entry
 
 
 def state(conn: sqlite3.Connection, doc_id: int) -> dict[str, Any]:
     """Per page and per zone: the text, and where the last reading stands (waiting, running, failed)."""
     jobs = {(r["page_no"], r["zone_id"]): r for r in conn.execute(
-        "SELECT page_no, zone_id, status, error FROM jobs WHERE id IN"
+        "SELECT page_no, zone_id, status, error, attempts, result_json FROM jobs WHERE id IN"
         " (SELECT MAX(id) FROM jobs WHERE document_id = ? AND kind = 'ocr' GROUP BY page_no, zone_id)", (doc_id,))}
 
     def entry(r: sqlite3.Row | None) -> dict:
