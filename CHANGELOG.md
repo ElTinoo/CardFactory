@@ -8,6 +8,9 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 - **The parts as a table of contents**: a line per part (its name, pages, state and one action, the rest in a menu)
   instead of a grid of cards with a big button each. Tick several parts to generate them, or put them out of the plan,
   at once ("Choisir les N prêtes"); filters (À faire, À relire, Terminées); the parts out of the plan are folded below.
+- **A timeline of the parts**, above their list: the pages of the document on a line, a segment per part, the gaps out
+  of the plan. Hover to see the page; "Couper" starts a new part at a page; drag a border to move where a part starts
+  (the arrows and Enter work too); zoom in on a long manual.
 - **A document's page, simpler**: a head with its progress part by part and **one next step** (one sentence, one button),
   then four tabs: Lire, Parties, Cartes, Réglages (Préparation, Génération, Texte découpé, Avancé). The side column is
   gone, except for the preparation's table of contents.

@@ -1406,7 +1406,8 @@ def test_a_figure_described_after_the_cards(page, live, tmp_path):
     page.goto(f"{live}/#/review/1")
     proposal = page.locator(".review-card .figure-proposal")
     expect(proposal).to_be_visible()
-    assert proposal.locator("img.card-figure").evaluate("img => img.complete && img.naturalWidth") > 0
+    expect(proposal.locator("img.card-figure")).to_have_js_property("complete", True)
+    assert proposal.locator("img.card-figure").evaluate("img => img.naturalWidth") > 0
     if shots := os.environ.get("UI_SHOTS"):
         page.screenshot(path=f"{shots}/figure-proposed.png", full_page=True)
     page.click("button:has-text('Ajouter sous la réponse')")
@@ -1877,4 +1878,65 @@ def test_the_reader(page, live, tmp_path):
     expect(area).to_have_value(f"Passage gardé {XSS}", timeout=10000)
     page.click(".interest button:has-text('Valider ce texte')")
     expect(page.locator(".interest .tag", has_text="validée")).to_be_visible()
+    assert page.errors == []
+
+
+def test_the_timeline_of_the_parts(page, live, tmp_path):
+    login(page)
+    pages = [(PageSpec().heading(f"{n}. Chapitre", 18) if n in (1, 5) else PageSpec()).paragraph(6, tag=f"P{n}") for n in range(1, 9)]
+    path = tmp_path / "timeline.pdf"
+    path.write_bytes(to_bytes(build(pages)))
+    page.set_input_files("#file-input", str(path))
+    segs, names = page.locator(".tl-seg"), page.locator(".part-list .pl-name")
+    expect(segs).to_have_count(2, timeout=30000)
+
+    def x_of(border):  # the border before this page, on the track
+        t = page.locator(".tl-track").bounding_box()
+        return t["x"] + t["width"] * (border - 1) / 8, t["y"] + 20
+
+    # hover: the page and its part, with its image
+    x, y = x_of(2.5)
+    page.mouse.move(x, y)
+    expect(page.locator(".tl-tip")).to_contain_text("Page 2")
+    expect(page.locator(".tl-tip")).to_contain_text("1. Chapitre · p. 1–4")
+    expect(page.locator(".tl-tip img")).to_have_js_property("complete", True)
+
+    # cut at page 3
+    page.click("#tl-cut")
+    page.once("dialog", lambda d: d.accept("Trois"))
+    page.mouse.click(*x_of(3))
+    expect(segs).to_have_count(3, timeout=20000)
+    expect(names).to_have_text(["1. Chapitre", "Trois", "5. Chapitre"])
+    expect(page.locator(".part-list .part-line").nth(1)).to_contain_text("p. 3–4")
+
+    # a heading's part, dragged from page 5 to page 6: it keeps its name
+    handle = page.locator(".tl-handle").nth(1)
+    expect(handle).to_have_attribute("aria-valuenow", "5")
+    b = handle.bounding_box()
+    page.mouse.move(b["x"] + b["width"] / 2, b["y"] + 20)
+    page.mouse.down()
+    page.mouse.move(*x_of(6), steps=6)
+    expect(page.locator(".tl-tip")).to_contain_text("« 5. Chapitre » commencera à la page 6")
+    page.mouse.up()
+    expect(page.locator(".part-list .part-line").nth(2)).to_contain_text("p. 6–8", timeout=20000)
+    expect(names).to_have_text(["1. Chapitre", "Trois", "5. Chapitre"])
+    expect(page.locator(".part-list .part-line").nth(1)).to_contain_text("p. 3–5")
+
+    # the user's cut, moved with the keyboard
+    handle = page.locator(".tl-handle").nth(0)
+    handle.focus()
+    page.keyboard.press("ArrowLeft")
+    expect(handle).to_have_attribute("aria-valuenow", "2")
+    page.keyboard.press("Enter")
+    expect(page.locator(".part-list .part-line").nth(1)).to_contain_text("p. 2–5", timeout=20000)
+    expect(page.locator(".part-list .part-line").nth(0)).to_contain_text("p. 1")
+
+    # Shift + click: a part chosen, for the bar
+    segs.nth(2).click(modifiers=["Shift"])
+    expect(page.locator(".parts-bar")).to_contain_text("1 partie choisie")
+    if shots := os.environ.get("UI_SHOTS"):
+        page.screenshot(path=f"{shots}/timeline.png")
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.screenshot(path=f"{shots}/timeline-phone.png")
+        assert page.evaluate("document.documentElement.scrollWidth") <= 390
     assert page.errors == []

@@ -129,6 +129,18 @@ plan / dans le plan). Chips filter the lines (Toutes, À faire, À relire, Termi
 in a group under the list. **Chosen parts** (checkboxes, or "Choisir les N prêtes") get one bar at the bottom: Générer
 (`generateManyForm`: one profile, and the deck the first time, for all of them), Mettre hors plan, Mettre dans le plan
 (`setPartsFlag`: one `PUT /preparation` for all), Annuler; the choice survives the view being drawn again (`partsChosen`).
+**The timeline** (`timeline`, above the list): the document's pages on a line, a segment per part (its name, the colour of
+its step, hatched out of the plan; one starting inside a page starts half a page in), page numbers about every 70 px,
+a zoom (− / +, ×1 to ×16; by default the smallest where the usual part is 36 px wide, then the user's for the session),
+scrolling sideways. Hovering shows the page under the pointer, its part and its image (480 px); a segment and its line
+are highlighted together. A click on a segment goes to its line (it flashes), Shift + click chooses it. "✂ Couper": a
+click at a border between two pages asks a name and starts a part at the top of that page (`cutAt`). A handle at each
+part's start (seen on hovering the track; a slider for the keyboard: arrows, Page Up/Down, Enter, Escape) is dragged to
+another page, between the start of the part before and the end of its own, with the page's image and the new ranges
+shown meanwhile; a confirmation when either part has cards. `moveStart`: the user's cut is moved; a heading's part gets
+a rule `cut: false` at its heading and a cut at the top of the page, with its name and flags. The parts being generated
+keep their borders; a purged document's timeline only shows.
+
 "Générer", "Mettre à jour" and "Régénérer" of one part open a form under its line (`generateForm`): the profile, and the
 deck the first time; how many cards will be deleted and which stay. "Séparer les parties" shows on a document without
 strict parts. The sub-deck checkbox (`PATCH {subdecks}`) is under the list. While a part is generated, the view follows
