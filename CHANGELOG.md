@@ -4,6 +4,13 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+## [0.9.0] — 2026-12-17
+
+The plan of the parts by pages, a reader to circle what matters, and the readings that failed explained. **Upgrading
+from 0.8.0**: back up, set `CARDFACTORY_IMAGE_TAG=0.9.0` in `.env` and rebuild (`docs/deployment.md`, "Updates"). The
+database is migrated at the first start (schema v26: the existing zones stay figures); going back needs the backup.
+The worker of 0.8.0 keeps working.
+
 ### Added
 - **See why a reading by the model failed**: the preparation lists the pages and figures whose reading failed, a click
   leads to each one, which shows the error, the number of attempts, what it likely means, and the last answer of the
