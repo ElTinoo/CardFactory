@@ -125,7 +125,7 @@ class PrepBody(BaseModel):
     auto_parts: bool | None = None  # level-1 headings start parts (false once the user wrote the plan); None: unchanged
 
 
-RENDER_WIDTHS = (480, 960, 1440, 2400)  # 2400: the page viewer, zoomed in
+RENDER_WIDTHS = (160, 320, 480, 960, 1440, 2400)  # 160, 320: the pages of the parts view; 2400: the page viewer, zoomed in
 
 
 class DocumentPatch(BaseModel):

@@ -4,6 +4,7 @@ import os
 import secrets
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 from app.config import Settings
@@ -12,6 +13,10 @@ from app.pipeline.extractor import SERVER_DIR, cache_dir, file_path
 
 class RenderError(Exception):
     pass
+
+
+# A few renderings at once: a strip of thumbnails asks for many pages together, each one a child process.
+RENDERING = threading.BoundedSemaphore(3)
 
 
 def render_page(settings: Settings, sha256: str, page: int, width: int, *, fmt: str = "png", timeout: int = 60,
@@ -27,7 +32,10 @@ def render_page(settings: Settings, sha256: str, page: int, width: int, *, fmt: 
     if zone:
         cmd.append(f"--clip={zone}")
     try:
-        proc = subprocess.run(cmd, cwd=SERVER_DIR, capture_output=True, text=True, timeout=timeout, check=False)
+        with RENDERING:
+            if out.exists():  # made by another request meanwhile
+                return out
+            proc = subprocess.run(cmd, cwd=SERVER_DIR, capture_output=True, text=True, timeout=timeout, check=False)
         if proc.returncode != 0 or not tmp.exists():
             raise RenderError((proc.stderr.strip().splitlines() or ["rendu impossible"])[-1][:200])
         os.replace(tmp, out)

@@ -611,7 +611,7 @@ async function documentView(id, section, part = null, page = null) {
   if (section !== "prepare") part = null;
   const title = doc.title || doc.filename;
   const total = review.drafts.length;
-  const ctx = { id, doc, gen, review, overview, status, title, total, parts, part, page };
+  const ctx = { id, doc, gen, review, overview, status, title, total, parts, part, page, reading };
   // The figures with hidden labels count as kept cards, one per mask, once validated.
   const countCards = (occlusions) => {
     const cards = (test) => occlusions.filter((o) => o.validated && test(o)).reduce((n, o) => n + o.masks.length, 0);
@@ -995,193 +995,247 @@ async function refreshParts(c, panel, again = true) {
   if (again && c.parts.some((p) => p.reading)) poll(() => refreshParts(c, panel), 4000);
 }
 
-// The parts on a line of the document's pages: where each one is, how big, and the gaps out of the plan. A click goes to
-// a part's line (Shift: chooses it); "Couper" makes a new part at a page; a border is dragged to another page.
-let timelineZoom = null;  // chosen by the user; else one where the usual part is wide enough to read
-const TIMELINE_ZOOMS = [1, 2, 4, 8, 16];
+// The parts and their pages: an overview of the whole document (a segment per part, a frame where the strip below is),
+// and a strip of page thumbnails grouped by part. A border between two parts is dragged to another page; "Couper" and a
+// click on a page start a new part there; a part's name goes to its line in the list (Shift: chooses it).
+const pageImage = (c, page, w) => `/api/documents/${c.id}/pages/${page}/image?w=${w}&f=jpg`;
 
 function timeline(c, pick) {
   const n = c.doc.pages;
   const parts = c.parts.filter((p) => p.pages[0] >= 1);
   const editable = !c.doc.purged_at;
   let cutting = false;
-  const track = el("div", { class: "tl-track" });
-  const inner = el("div", { class: "tl-inner" }, track);
-  const scroll = el("div", { class: "tl-scroll" }, inner);
-  const tip = el("div", { class: "tl-tip", hidden: true, role: "status" });
-  const guide = el("div", { class: "tl-guide", hidden: true, "aria-hidden": "true" });
-  track.append(guide);
-  const at = (x) => (x - 1) / n * 100;  // the left of page x, in % of the track
+  // the pages shown in each part: a page shared by two parts (the next one starts inside it) shows in the first one
+  const shared = (p) => parts.some((q) => q !== p && q.pages[1] === p.pages[0]);
+  const shownFrom = (p) => p.pages[0] + (shared(p) ? 1 : 0);
+  const at = (x) => (x - 1) / n * 100;
   const place = (node, left, width) => { node.style.left = `${left}%`; if (width != null) node.style.width = `${width}%`; };
-  const pageAt = (clientX) => {
-    const r = track.getBoundingClientRect();
-    return Math.min(n, Math.max(1, Math.floor((clientX - r.left) / r.width * n) + 1));
-  };
-  const borderAt = (clientX) => {  // the border before page q, between q-1 and q
-    const r = track.getBoundingClientRect();
-    return Math.min(n, Math.max(2, Math.round((clientX - r.left) / r.width * n) + 1));
-  };
-  const partOf = (page) => [...parts].reverse().find((p) => p.pages[0] <= page && page <= p.pages[1]);
-  const busyAt = (p) => !!p && (p.busy || p.state === "generating");
   const row = (no) => document.querySelector(`.part-line[data-part="${no}"]`);
-  const thumb = (page) => el("img", { src: `/api/documents/${c.id}/pages/${page}/image?w=480&f=jpg`, alt: "", loading: "lazy" });
-  const showTip = (clientX, ...content) => {
-    clear(tip, ...content);
-    tip.hidden = false;
-    const r = scroll.getBoundingClientRect(), w = tip.offsetWidth;
-    tip.style.left = `${Math.min(r.width - w, Math.max(0, clientX - r.left - w / 2))}px`;
+  const busyAt = (p) => !!p && (p.busy || p.state === "generating");
+  const goLine = (p, e) => {
+    if (e?.shiftKey) return pick(p);
+    const line = row(p.no);
+    if (!line) return;
+    line.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    line.classList.remove("flash"); void line.offsetWidth; line.classList.add("flash");
   };
-  const hideTip = () => { tip.hidden = true; guide.hidden = true; };
+  const highlight = (p, on) => { row(p.no)?.classList.toggle("hl", on); };
 
-  // a segment per part
+  // the overview: the whole document, and the frame of the strip
+  const overview = el("div", { class: "tl-track", "aria-hidden": "true" });
+  for (const p of parts) {
+    const seg = el("div", { class: `tl-seg phase-${PHASE_OF[p.state] || "none"}${p.aside ? " aside" : ""}`, "data-part": p.no });
+    place(seg, at(p.pages[0] + (shared(p) ? 0.5 : 0)), (p.pages[1] - p.pages[0] + 1 - (shared(p) ? 0.5 : 0)) / n * 100);
+    overview.append(seg);
+  }
+  const frame = el("div", { class: "tl-frame" });
+  overview.append(frame);
+
+  // the strip: a group per part, its name, its pages
+  const strip = el("div", { class: "tl-strip", tabindex: "-1" });
+  const inner = el("div", { class: "tl-strip-inner" });
+  strip.append(inner);
+  const cells = new Map();  // page → its thumbnail
+  const groups = [];
   for (const p of parts) {
     const phase = PHASE_OF[p.state] || "none";
-    const mid = parts.some((q) => q !== p && q.pages[1] === p.pages[0]);  // starts inside a page shared with the previous one
-    const seg = el("button", { type: "button", class: `tl-seg phase-${phase}${p.aside ? " aside" : ""}`, "data-part": p.no,
-      "aria-label": `${p.name}, ${pagesOf(p)}`, onclick: (e) => {
-        if (cutting) return;
-        if (e.shiftKey) return pick(p);
-        const line = row(p.no);
-        if (!line) return;
-        line.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-        line.classList.remove("flash"); void line.offsetWidth; line.classList.add("flash");
-      } }, el("span", {}, p.name));
-    place(seg, at(p.pages[0] + (mid ? 0.5 : 0)), (p.pages[1] - p.pages[0] + 1 - (mid ? 0.5 : 0)) / n * 100);
-    seg.addEventListener("mouseenter", () => row(p.no)?.classList.add("hl"));
-    seg.addEventListener("mouseleave", () => row(p.no)?.classList.remove("hl"));
-    track.append(seg);
+    const pagesBox = el("div", { class: "tl-pages" });
+    for (let k = shownFrom(p); k <= p.pages[1]; k++) {
+      const cell = el("button", { type: "button", class: "tl-page", "data-page": k, "aria-label": `Page ${k} — ${p.name}`, onclick: (e) => onPage(p, k, e) },
+        el("img", { src: pageImage(c, k, 160), alt: "", loading: "lazy", decoding: "async" }), el("span", {}, String(k)));
+      cells.set(k, cell);
+      pagesBox.append(cell);
+    }
+    const group = el("div", { class: `tl-group phase-${phase}${p.aside ? " aside" : ""}`, "data-part": p.no },
+      el("button", { type: "button", class: "tl-name", title: `${p.name} · ${pagesOf(p)}`, onclick: (e) => goLine(p, e) },
+        el("span", {}, p.name), el("span", { class: "muted" }, ` ${pagesOf(p)}`)),
+      pagesBox);
+    group.addEventListener("mouseenter", () => highlight(p, true));
+    group.addEventListener("mouseleave", () => highlight(p, false));
+    groups.push(group);
+    inner.append(group);
   }
 
-  // hover: the page under the pointer, its part, its image
-  track.addEventListener("pointermove", (e) => {
-    if (dragging) return;
-    const page = cutting ? borderAt(e.clientX) : pageAt(e.clientX);
-    const p = partOf(page);
-    guide.hidden = !cutting;
-    if (cutting) place(guide, at(page));
-    showTip(e.clientX, thumb(page), el("div", { class: "small" },
-      cutting ? el("strong", {}, `Nouvelle partie à la page ${page}`) : el("strong", {}, `Page ${page}`),
-      p ? el("div", { class: "muted" }, `${p.name} · ${pagesOf(p)}`) : null));
-  });
-  track.addEventListener("pointerleave", () => { if (!dragging) hideTip(); });
-  track.addEventListener("click", async (e) => {
-    if (!cutting) return;
-    const page = borderAt(e.clientX);
-    const p = partOf(page);
+  // a click on a page: in "Couper", a new part from its top; else the reader, there
+  async function onPage(p, page, e) {
+    if (!cutting) {
+      if (e.shiftKey) return pick(p);
+      location.hash = `#/doc/${c.id}/read/${page}`;
+      return;
+    }
     if (busyAt(p)) return toast("Cette partie est en cours de génération.", "error");
-    if (parts.some((q) => q.pages[0] === page && !parts.some((o) => o !== q && o.pages[1] === page))) return toast(`Une partie commence déjà en haut de la page ${page}.`, "error");
+    if (page === p.pages[0] && !shared(p)) return toast(`Une partie commence déjà en haut de la page ${page}.`, "error");
     const name = prompt(`Nom de la partie qui commence à la page ${page} (et de son sous-paquet) :`, "");
     if (name === null) return;
-    try { await cutAt(c, page, name.trim()); cutting = false; toast("Partie ajoutée : redécoupage en cours."); route(); }
+    try { await cutAt(c, page, name.trim()); toast("Partie ajoutée : redécoupage en cours."); route(); }
     catch (err) { toast(err.message, "error"); }
-  });
+  }
 
-  // a handle at each part's start, dragged (or moved with the arrows, then Enter) to another page
-  let dragging = null;
+  // the borders: a handle before each group but the first
+  const marker = el("div", { class: "tl-marker", hidden: true, "aria-hidden": "true" });
+  inner.append(marker);
+  const nearestBorder = (clientX, min, max) => {  // the page whose left edge is nearest the pointer
+    let best = min, dist = Infinity;
+    for (let k = min; k <= max; k++) {
+      const cell = cells.get(k);
+      if (!cell) continue;
+      const d = Math.abs(cell.getBoundingClientRect().left - clientX);
+      if (d < dist) { dist = d; best = k; }
+    }
+    return best;
+  };
   parts.forEach((p, i) => {
-    if (!i || !editable) return;
+    if (!i) return;
     const prev = parts[i - 1], next = parts[i + 1];
-    const mid = prev.pages[1] === p.pages[0];
-    const min = prev.pages[0] + 1, max = next ? (parts.some((q) => q !== next && q.pages[1] === next.pages[0]) ? next.pages[0] : next.pages[0] - 1) : n;
-    const locked = busyAt(p) || busyAt(prev);
-    const handle = el("div", { class: `tl-handle${locked ? " locked" : ""}`, role: "slider", tabindex: locked ? -1 : 0,
-      "aria-label": `Début de « ${p.name} »`, "aria-valuemin": min, "aria-valuemax": max, "aria-valuenow": p.pages[0],
-      "aria-valuetext": `page ${p.pages[0]}`, title: locked ? "Partie en cours de génération" : `Début de « ${p.name} » : glissez pour le déplacer` });
-    place(handle, at(p.pages[0] + (mid ? 0.5 : 0)));
-    track.append(handle);
+    const min = shownFrom(prev) + (shared(prev) ? 0 : 1) - (shared(prev) ? 0 : 0);
+    const lo = Math.max(prev.pages[0] + 1, min);
+    const hi = next ? next.pages[0] - (shared(next) ? 0 : 1) : n;
+    const locked = !editable || busyAt(p) || busyAt(prev);
+    const from = shownFrom(p);
+    const handle = el("div", { class: `tl-border${locked ? " locked" : ""}`, role: locked ? null : "slider", tabindex: locked ? -1 : 0,
+      "aria-label": `Début de « ${p.name} »`, "aria-valuemin": lo, "aria-valuemax": hi, "aria-valuenow": from, "aria-valuetext": `page ${from}`,
+      title: locked ? (editable ? "Partie en cours de génération" : "") : `Début de « ${p.name} » : glissez pour le déplacer` });
+    groups[i].before(handle);
     if (locked) return;
-    let target = p.pages[0];
-    const show = (clientX) => {
-      place(handle, at(target));
+    let target = from, dragging = false;
+    const show = () => {
+      const cell = cells.get(target);
+      marker.hidden = !cell;
+      if (cell) marker.style.left = `${cell.offsetLeft + cell.parentElement.offsetLeft + cell.closest(".tl-group").offsetLeft - 5}px`;
       handle.setAttribute("aria-valuenow", target);
       handle.setAttribute("aria-valuetext", `page ${target}`);
-      showTip(clientX, thumb(target), el("div", { class: "small" }, el("strong", {}, `« ${p.name} » commencera à la page ${target}`),
-        el("div", { class: "muted" }, `« ${prev.name} » : ${pagesName(prev.pages[0], target - 1)}`)));
+      for (const [k, cell2] of cells) cell2.classList.toggle("moving", target < from ? k >= target && k < from : k >= from && k < target);
+      clear(note, el("strong", {}, `« ${p.name} » commencera à la page ${target}`), ` · « ${prev.name} » : ${pagesName(prev.pages[0], target - 1)}`);
+      note.hidden = target === from;
     };
+    const reset = () => { target = from; show(); marker.hidden = true; note.hidden = true; };
     const apply = async () => {
-      dragging = null;
+      dragging = false;
       handle.classList.remove("dragging");
-      if (target === p.pages[0] && !mid) { place(handle, at(p.pages[0])); return hideTip(); }
+      if (target === from) return reset();
       const cards = [p, prev].reduce((k, q) => k + Object.values(q.cards).reduce((a, b) => a + b, 0), 0);
-      if (cards && !confirm(`« ${p.name} » commencera à la page ${target}. Les cartes pas encore relues des passages qui changent de partie seront régénérées à la mise à jour. Continuer ?`)) {
-        place(handle, at(p.pages[0] + (mid ? 0.5 : 0))); return hideTip();
-      }
+      if (cards && !confirm(`« ${p.name} » commencera à la page ${target}. Les cartes pas encore relues des passages qui changent de partie seront régénérées à la mise à jour. Continuer ?`)) return reset();
       try { await moveStart(c, p, target); toast("Partie déplacée : redécoupage en cours."); route(); }
       catch (err) { toast(err.message, "error"); route(); }
     };
+    const follow = (clientX) => {
+      const r = strip.getBoundingClientRect();  // near an edge: the strip scrolls along
+      if (clientX < r.left + 40) strip.scrollLeft -= 14;
+      else if (clientX > r.right - 40) strip.scrollLeft += 14;
+      target = nearestBorder(clientX, lo, hi);
+      show();
+    };
     handle.addEventListener("pointerdown", (e) => {
       e.preventDefault();
-      e.stopPropagation();
-      dragging = p;
+      dragging = true;
       handle.classList.add("dragging");
       handle.setPointerCapture(e.pointerId);
-      target = Math.min(max, Math.max(min, borderAt(e.clientX)));
-      show(e.clientX);
+      follow(e.clientX);
     });
-    handle.addEventListener("pointermove", (e) => {
-      if (dragging !== p) return;
-      target = Math.min(max, Math.max(min, borderAt(e.clientX)));
-      show(e.clientX);
-    });
-    handle.addEventListener("pointerup", () => { if (dragging === p) apply(); });
-    handle.addEventListener("click", (e) => e.stopPropagation());
+    handle.addEventListener("pointermove", (e) => { if (dragging) follow(e.clientX); });
+    handle.addEventListener("pointerup", () => { if (dragging) apply(); });
+    handle.addEventListener("pointercancel", () => { dragging = false; handle.classList.remove("dragging"); reset(); });
     handle.addEventListener("keydown", (e) => {
       const step = { ArrowLeft: -1, ArrowRight: 1, PageDown: -10, PageUp: 10 }[e.key];
       if (step) {
         e.preventDefault();
-        target = Math.min(max, Math.max(min, target + step));
-        show(handle.getBoundingClientRect().left + 6);
+        target = Math.min(hi, Math.max(lo, target + step));
+        show();
+        cells.get(target)?.scrollIntoView({ block: "nearest", inline: "nearest" });
       } else if (e.key === "Enter") { e.preventDefault(); apply(); }
-      else if (e.key === "Escape") { target = p.pages[0]; place(handle, at(p.pages[0] + (mid ? 0.5 : 0))); hideTip(); }
+      else if (e.key === "Escape") reset();
     });
   });
 
-  // page numbers, about every 70 px
-  const ticks = el("div", { class: "tl-ticks", "aria-hidden": "true" });
-  const drawTicks = () => {
-    const width = track.getBoundingClientRect().width || 800;
-    const every = [1, 2, 5, 10, 20, 25, 50, 100, 200].find((k) => width / n * k >= 70) || 500;
-    clear(ticks, [1, ...Array.from({ length: Math.floor(n / every) }, (_, k) => (k + 1) * every).filter((x) => x > 1 && x <= n)]
-      .map((k) => { const t = el("span", {}, String(k)); place(t, at(k)); return t; }));
+  // the frame follows the strip; the overview moves the strip (a click, or dragged)
+  const visible = () => {
+    const r = strip.getBoundingClientRect();
+    let first = null, last = null;
+    for (const [k, cell] of cells) {
+      const b = cell.getBoundingClientRect();
+      if (b.right > r.left && b.left < r.right) { if (first == null) first = k; last = k; }
+    }
+    return [first ?? 1, last ?? n];
   };
-  inner.append(ticks);
-  let drawn = false;
-  const zoomTo = (z, chosen = true) => {
-    const centre = drawn ? (scroll.scrollLeft + scroll.clientWidth / 2) / (inner.offsetWidth || 1) : 0;  // the first time: from page 1
-    if (chosen) timelineZoom = z;
-    zoom = z;
-    inner.style.width = `${z * 100}%`;
-    drawTicks();
-    scroll.scrollLeft = drawn ? centre * inner.offsetWidth - scroll.clientWidth / 2 : 0;
-    drawn = true;
-    zoomOut.disabled = z === TIMELINE_ZOOMS[0];
-    zoomIn.disabled = z === TIMELINE_ZOOMS[TIMELINE_ZOOMS.length - 1];
+  const drawFrame = () => {
+    const [a, b] = visible();
+    place(frame, at(a), (b - a + 1) / n * 100);
   };
-  let zoom = 1;
-  const current = () => zoom;
-  const zoomOut = el("button", { type: "button", class: "small", "aria-label": "Dézoomer la frise", onclick: () => zoomTo(TIMELINE_ZOOMS[Math.max(0, TIMELINE_ZOOMS.indexOf(current()) - 1)]) }, "−");
-  const zoomIn = el("button", { type: "button", class: "small", "aria-label": "Zoomer la frise", onclick: () => zoomTo(TIMELINE_ZOOMS[Math.min(TIMELINE_ZOOMS.length - 1, TIMELINE_ZOOMS.indexOf(current()) + 1)]) }, "+");
+  let frameTick = 0;
+  strip.addEventListener("scroll", () => { if (!frameTick) frameTick = requestAnimationFrame(() => { frameTick = 0; drawFrame(); }); }, { passive: true });
+  const goPage = (page) => {
+    let k = page;
+    while (k > 1 && !cells.has(k)) k -= 1;
+    const cell = cells.get(k);
+    if (!cell) return;
+    const r = strip.getBoundingClientRect(), b = cell.getBoundingClientRect();
+    strip.scrollLeft += b.left + b.width / 2 - (r.left + r.width / 2);
+  };
+  const pageAt = (clientX) => {
+    const r = overview.getBoundingClientRect();
+    return Math.min(n, Math.max(1, Math.floor((clientX - r.left) / r.width * n) + 1));
+  };
+  let panning = false;
+  overview.addEventListener("pointerdown", (e) => { panning = true; overview.setPointerCapture(e.pointerId); goPage(pageAt(e.clientX)); });
+  overview.addEventListener("pointermove", (e) => { if (panning) goPage(pageAt(e.clientX)); });
+  overview.addEventListener("pointerup", () => { panning = false; });
+
+  const note = el("p", { class: "small tl-note", hidden: true, role: "status" });
   const cut = editable ? el("button", { type: "button", class: "small chip", id: "tl-cut", "aria-pressed": "false", onclick: () => {
     cutting = !cutting;
     cut.setAttribute("aria-pressed", String(cutting));
     box.classList.toggle("cutting", cutting);
-    hideTip();
+    clear(note, cutting ? "Cliquez la page où commence la nouvelle partie." : "");
+    note.hidden = !cutting;
   } }, "✂ Couper") : null;
   const box = el("section", { class: "timeline", "aria-label": "Frise des parties" },
     el("div", { class: "row tl-bar" }, el("strong", { class: "small" }, "Frise"),
-      el("span", { class: "tiny muted" }, editable ? "Cliquez une partie pour la voir, glissez une frontière pour la déplacer, « Couper » pour en créer une." : "Cliquez une partie pour la voir."),
-      el("span", { class: "spacer" }), cut, zoomOut, zoomIn),
-    el("div", { class: "tl-wrap" }, scroll, tip));
-  setTimeout(() => {
-    if (timelineZoom == null) {
-      const sizes = parts.map((p) => p.pages[1] - p.pages[0] + 1).sort((a, b) => a - b);
-      const usual = sizes[Math.floor(sizes.length / 2)] || n;
-      const perPage = (scroll.clientWidth || 800) / n;
-      return zoomTo(TIMELINE_ZOOMS.find((z) => perPage * z * usual >= 36) || TIMELINE_ZOOMS[TIMELINE_ZOOMS.length - 1], false);
-    }
-    zoomTo(timelineZoom);
-  });
+      el("span", { class: "tiny muted" }, editable
+        ? "Une page ouvre la liseuse ; glissez une frontière entre deux parties pour la déplacer ; « Couper » pour en créer une."
+        : "Une page ouvre la liseuse."),
+      el("span", { class: "spacer" }), cut),
+    overview, strip, note);
+  setTimeout(drawFrame);
   return box;
+}
+
+// The pages of one part, larger, under its line: a click opens the reader there; "✂" starts a new part at a page.
+const PAGES_SHOWN = 24;
+const partsOpen = { doc: null, nos: new Set() };
+
+function partPages(c, p, box, limit = PAGES_SHOWN) {
+  const info = new Map((c.doc.page_info || []).map((x) => [x.page_no, x]));
+  const read = c.reading?.pages || {};
+  const shared = c.parts.some((q) => q !== p && q.pages[1] === p.pages[0]);
+  const from = p.pages[0], to = p.pages[1];
+  const pages = [];
+  for (let k = from; k <= to && pages.length < limit; k++) pages.push(k);
+  const mark = (k) => {
+    const pg = info.get(k), r = read[k];
+    if (pg?.excluded) return ["exclue", "muted-tag"];
+    if (r?.job === "failed") return ["lecture en échec", "warn-tag"];
+    if (r?.job === "waiting" || r?.job === "running") return ["en lecture", ""];
+    if (r?.text != null) return r.validated ? ["lue", "ok-tag"] : ["lue, à vérifier", "warn-tag"];
+    if (pg?.needs_ocr) return ["à lire", ""];
+    return null;
+  };
+  clear(box, el("div", { class: "pp-grid" }, pages.map((k) => {
+    const m = mark(k);
+    const first = k === from && !shared;
+    return el("figure", { class: "pp-page" },
+      el("a", { href: `#/doc/${c.id}/read/${k}`, "aria-label": `Lire la page ${k}` },
+        el("img", { src: pageImage(c, k, 320), alt: "", loading: "lazy", decoding: "async" })),
+      el("figcaption", { class: "row small" }, el("span", {}, `p. ${k}`), m ? el("span", { class: `tag ${m[1]}` }, m[0]) : null,
+        el("span", { class: "spacer" }),
+        first || c.doc.purged_at || p.busy ? null : el("button", { type: "button", class: "link small pp-cut", title: `Nouvelle partie à partir de la page ${k}`,
+          "aria-label": `Nouvelle partie à partir de la page ${k}`, onclick: async () => {
+            const name = prompt(`Nom de la partie qui commence à la page ${k} (et de son sous-paquet) :`, "");
+            if (name === null) return;
+            try { await cutAt(c, k, name.trim()); toast("Partie ajoutée : redécoupage en cours."); route(); }
+            catch (err) { toast(err.message, "error"); }
+          } }, "✂")));
+  })), to - from + 1 > pages.length ? el("button", { type: "button", class: "small", onclick: () => partPages(c, p, box, limit + PAGES_SHOWN * 2) },
+    `Voir les ${Math.min(PAGES_SHOWN * 2, to - from + 1 - pages.length)} pages suivantes (${to - from + 1 - pages.length} restantes)`) : null);
 }
 
 // A new part at the top of a page (the part that holds it is cut in two).
@@ -1281,19 +1335,33 @@ function partLine(c, p, profiles, index, pick) {
   const meta = [pagesOf(p), total ? (waiting && p.state !== "review" ? `${plural(total, "carte", "cartes")}, ${waiting} à relire` : plural(total, "carte", "cartes")) : null,
     typeof info === "string" ? info : null, p.aside && p.state !== "aside" ? "hors plan" : null].filter(Boolean).join(" · ");
   const phase = PHASE_OF[p.state];
-  const seg = (on) => document.querySelector(`.tl-seg[data-part="${p.no}"]`)?.classList.toggle("hl", on);
+  const seg = (on) => {
+    document.querySelector(`.tl-seg[data-part="${p.no}"]`)?.classList.toggle("hl", on);
+    document.querySelector(`.tl-group[data-part="${p.no}"]`)?.classList.toggle("hl", on);
+  };
   item.addEventListener("mouseenter", () => seg(true));
   item.addEventListener("mouseleave", () => seg(false));
+  if (partsOpen.doc !== c.id) { partsOpen.doc = c.id; partsOpen.nos = new Set(); }
+  const pagesBox = el("div", { class: "part-pages", hidden: !partsOpen.nos.has(p.no) });
+  const fold = el("button", { type: "button", class: "part-fold", "aria-expanded": String(partsOpen.nos.has(p.no)),
+    "aria-label": `Pages de « ${p.name} »`, title: "Voir les pages", onclick: () => {
+      const open = !partsOpen.nos.has(p.no);
+      if (open) partsOpen.nos.add(p.no); else partsOpen.nos.delete(p.no);
+      fold.setAttribute("aria-expanded", String(open));
+      pagesBox.hidden = !open;
+      if (open) partPages(c, p, pagesBox); else clear(pagesBox);
+    } }, "▸");
+  if (partsOpen.nos.has(p.no)) partPages(c, p, pagesBox);
   item.append(el("div", { class: `part-line${p.state === "aside" ? " aside" : ""}`, "data-part": p.no },
     el("input", { type: "checkbox", class: "part-pick", "data-no": p.no, "aria-label": `Choisir « ${p.name} »`, onchange: (e) => pick(p, e.target.checked) }),
-    el("span", { class: "part-no" }, String(index)),
+    fold,
     el("div", { class: "part-what" },
       el("a", { class: "pl-name", href: total ? `#/review/${c.id}/part/${p.no}` : `#/doc/${c.id}/read/${p.pages[0]}` }, p.name),
       el("span", { class: "small muted" }, meta, failedAt ? " · " : null, failedAt),
       info instanceof Node ? info : null),
     el("span", { class: `part-state${phase ? ` phase-text-${phase}` : ""}` }, phase ? el("i", { class: `phase-dot phase-${phase}`, "aria-hidden": "true" }) : null, label),
     el("div", { class: "part-act" }, action),
-    more), form);
+    more), pagesBox, form);
   return item;
 }
 

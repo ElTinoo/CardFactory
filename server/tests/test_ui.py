@@ -1887,56 +1887,67 @@ def test_the_timeline_of_the_parts(page, live, tmp_path):
     path = tmp_path / "timeline.pdf"
     path.write_bytes(to_bytes(build(pages)))
     page.set_input_files("#file-input", str(path))
-    segs, names = page.locator(".tl-seg"), page.locator(".part-list .pl-name")
-    expect(segs).to_have_count(2, timeout=30000)
-
-    def x_of(border):  # the border before this page, on the track
-        t = page.locator(".tl-track").bounding_box()
-        return t["x"] + t["width"] * (border - 1) / 8, t["y"] + 20
-
-    # hover: the page and its part, with its image
-    x, y = x_of(2.5)
-    page.mouse.move(x, y)
-    expect(page.locator(".tl-tip")).to_contain_text("Page 2")
-    expect(page.locator(".tl-tip")).to_contain_text("1. Chapitre · p. 1–4")
-    expect(page.locator(".tl-tip img")).to_have_js_property("complete", True)
+    groups, names = page.locator(".tl-group"), page.locator(".part-list .pl-name")
+    lines = page.locator(".part-list .part-line")
+    expect(groups).to_have_count(2, timeout=30000)
+    expect(page.locator(".tl-seg")).to_have_count(2)
+    expect(page.locator(".tl-page")).to_have_count(8)  # every page, small, under the overview
+    expect(page.locator(".tl-page img").first).to_have_js_property("complete", True)
+    assert page.locator(".tl-page img").first.evaluate("i => i.naturalWidth") == 160
+    expect(page.locator(".tl-frame")).to_be_visible()
 
     # cut at page 3
     page.click("#tl-cut")
     page.once("dialog", lambda d: d.accept("Trois"))
-    page.mouse.click(*x_of(3))
-    expect(segs).to_have_count(3, timeout=20000)
+    page.click(".tl-page[data-page='3']")
+    expect(groups).to_have_count(3, timeout=20000)
     expect(names).to_have_text(["1. Chapitre", "Trois", "5. Chapitre"])
-    expect(page.locator(".part-list .part-line").nth(1)).to_contain_text("p. 3–4")
+    expect(lines.nth(1)).to_contain_text("p. 3–4")
 
-    # a heading's part, dragged from page 5 to page 6: it keeps its name
-    handle = page.locator(".tl-handle").nth(1)
-    expect(handle).to_have_attribute("aria-valuenow", "5")
-    b = handle.bounding_box()
-    page.mouse.move(b["x"] + b["width"] / 2, b["y"] + 20)
+    # a heading's part, its border dragged from page 5 to page 6: it keeps its name
+    border = page.locator(".tl-border").nth(1)
+    expect(border).to_have_attribute("aria-valuenow", "5")
+    b, to = border.bounding_box(), page.locator(".tl-page[data-page='6']").bounding_box()
+    page.mouse.move(b["x"] + b["width"] / 2, b["y"] + 40)
     page.mouse.down()
-    page.mouse.move(*x_of(6), steps=6)
-    expect(page.locator(".tl-tip")).to_contain_text("« 5. Chapitre » commencera à la page 6")
+    page.mouse.move(to["x"] + 3, to["y"] + 40, steps=6)
+    expect(page.locator(".tl-note")).to_contain_text("« 5. Chapitre » commencera à la page 6")
+    expect(page.locator(".tl-page.moving")).to_have_count(1)  # page 5 changes part
     page.mouse.up()
-    expect(page.locator(".part-list .part-line").nth(2)).to_contain_text("p. 6–8", timeout=20000)
+    expect(lines.nth(2)).to_contain_text("p. 6–8", timeout=20000)
     expect(names).to_have_text(["1. Chapitre", "Trois", "5. Chapitre"])
-    expect(page.locator(".part-list .part-line").nth(1)).to_contain_text("p. 3–5")
+    expect(lines.nth(1)).to_contain_text("p. 3–5")
 
     # the user's cut, moved with the keyboard
-    handle = page.locator(".tl-handle").nth(0)
-    handle.focus()
+    border = page.locator(".tl-border").nth(0)
+    border.focus()
     page.keyboard.press("ArrowLeft")
-    expect(handle).to_have_attribute("aria-valuenow", "2")
+    expect(border).to_have_attribute("aria-valuenow", "2")
     page.keyboard.press("Enter")
-    expect(page.locator(".part-list .part-line").nth(1)).to_contain_text("p. 2–5", timeout=20000)
-    expect(page.locator(".part-list .part-line").nth(0)).to_contain_text("p. 1")
+    expect(lines.nth(1)).to_contain_text("p. 2–5", timeout=20000)
 
-    # Shift + click: a part chosen, for the bar
-    segs.nth(2).click(modifiers=["Shift"])
+    # a part unfolded: its pages, larger; a new part from one of them
+    page.locator(".part-fold").nth(1).click()
+    shown = page.locator(".part-pages:visible .pp-page")
+    expect(shown).to_have_count(4)
+    expect(shown.first.locator("img")).to_have_js_property("complete", True)
+    assert shown.first.locator("img").evaluate("i => i.naturalWidth") == 320
+    expect(shown.first.locator(".pp-cut")).to_have_count(0)  # the part starts there already
+    page.once("dialog", lambda d: d.accept("Quatre"))
+    shown.nth(2).locator(".pp-cut").click()
+    expect(names).to_have_text(["1. Chapitre", "Trois", "Quatre", "5. Chapitre"], timeout=20000)
+    expect(page.locator(".part-pages:visible .pp-page")).to_have_count(2)  # still unfolded: "Trois", now p. 2-3
+
+    # Shift + click on a part's name: chosen; a page opens the reader there
+    groups.nth(3).locator(".tl-name").click(modifiers=["Shift"])
     expect(page.locator(".parts-bar")).to_contain_text("1 partie choisie")
     if shots := os.environ.get("UI_SHOTS"):
         page.screenshot(path=f"{shots}/timeline.png")
         page.set_viewport_size({"width": 390, "height": 844})
         page.screenshot(path=f"{shots}/timeline-phone.png")
         assert page.evaluate("document.documentElement.scrollWidth") <= 390
+        page.set_viewport_size({"width": 1280, "height": 800})
+    page.click(".tl-page[data-page='7']")
+    page.wait_for_url(re.compile(r"/read/7$"))
+    expect(page.locator("#reader-page")).to_have_value("7")
     assert page.errors == []
