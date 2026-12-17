@@ -10,6 +10,9 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
   gives none of its own) or **learn the image** (its description gives cards of its own too). Its description is a
   caption you type, instantly, or the vision model's, which you check. The image goes under the answer. The same
   choice in the preparation, for every figure. Database schema v27 (`page_zones.purpose`).
+- **A scanned document is read and checked in the reader**: "Les lire" has the model read every page of the part
+  without text, and the text read is shown beside the page, to correct and validate ("Valider et page suivante à
+  vérifier"). The next step and the parts to prepare lead there; the preparation is now only to fine-tune.
 
 ### Changed
 - **Cutting a document in parts is your choice**: a new document is one part, its headings no longer cut it on their

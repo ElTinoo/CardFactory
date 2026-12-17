@@ -696,3 +696,13 @@ body.prep-wide .doc-head, body.prep-wide .doc-tabs, body.prep-wide .sub-tabs { d
 .figure-new input[type="text"] { width: 100%; }
 .read-text.figure-text { min-height: 0; }
 .figure .chips, .figure-new .chips { gap: 6px; }
+/* the reader: the text read by the model beside the page, to check it */
+.reader-duo { display: flex; flex-direction: column; gap: 14px; }
+.reader-read { display: flex; flex-direction: column; }
+.reader-read .reader-text { min-height: 40vh; font-size: 15px; line-height: 1.5; }
+.reader-todo { gap: 8px; color: var(--text); }
+@media (min-width: 1000px) {
+  .reader-duo.with-text { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: stretch; }
+  .reader-duo.with-text .reader-read { min-height: 0; }
+  .reader-duo.with-text .reader-text { flex: 1; min-height: 50vh; }
+}

@@ -685,13 +685,16 @@ function nextStep(c) {
   } else if (c.counts.to_review) { text = `Relecture : ${c.total - c.counts.to_review} / ${plural(c.total, "carte", "cartes")}`; action = go(`Relire ${plural(c.counts.to_review, "carte", "cartes")}`, `#/review/${c.id}`); }
   else if (c.doc.texts_to_validate) {
     text = plural(c.doc.texts_to_validate, "texte lu par le modèle à vérifier", "textes lus par le modèle à vérifier");
-    action = el("button", { type: "button", class: "primary", onclick: () => toPreparation(c.id) }, "Vérifier");
+    const at = toCheck(c.reading);
+    action = at ? go("Vérifier", `#/doc/${c.id}/read/${at}`) : el("button", { type: "button", class: "primary", onclick: () => toPreparation(c.id) }, "Vérifier");
   } else if (c.status === "chunked" && !c.doc.chunk_count && c.kept) {  // only figures with hidden labels
     text = plural(c.kept, "carte sur schéma", "cartes sur schéma");
     action = ankiSync() && c.toSend ? sendButton(c, true) : exportButton(c, true);
   } else if (c.status === "chunked" && !c.doc.chunk_count) {
     text = c.doc.ocr_pages ? "Pages scannées : à faire lire par le modèle" : "Aucun texte à générer";
-    action = el("button", { type: "button", class: "primary", onclick: () => toPreparation(c.id) }, "Préparer le texte");
+    const unread = c.doc.ocr_pages ? (c.doc.page_info || []).find((x) => x.needs_ocr && !x.excluded && c.reading?.pages?.[x.page_no]?.text == null) : null;
+    action = unread ? go("Lire les pages", `#/doc/${c.id}/read/${unread.page_no}`)
+      : el("button", { type: "button", class: "primary", onclick: () => toPreparation(c.id) }, "Préparer le texte");
   } else if (several && counts.ready) {
     text = plural(counts.ready, "partie prête à générer", "parties prêtes à générer");
     action = go("Choisir les parties", `#/doc/${c.id}/parts`);
@@ -1002,6 +1005,13 @@ async function refreshParts(c, panel, again = true) {
 // and a strip of page thumbnails grouped by part. A border between two parts is dragged to another page; "Couper" and a
 // click on a page start a new part there; a part's name goes to its line in the list (Shift: chooses it).
 const pageImage = (c, page, w) => `/api/documents/${c.id}/pages/${page}/image?w=${w}&f=jpg`;
+
+// The first page (from `from`, in [from, to]) whose text read by the model, or a zone's, waits to be checked.
+function toCheck(reading, from = 1, to = Infinity) {
+  const pages = [...Object.entries(reading?.pages || {}).filter(([, e]) => e.text != null && !e.validated).map(([k]) => Number(k)),
+    ...(reading?.zones || []).filter((z) => z.text != null && !z.validated).map((z) => z.page)].filter((k) => k >= from && k <= to);
+  return pages.length ? Math.min(...pages) : null;
+}
 
 function timeline(c, pick) {
   const n = c.doc.pages;
@@ -1335,7 +1345,8 @@ function partLine(c, p, profiles, index, pick) {
     case "prepare":
       info = p.to_validate ? plural(p.to_validate, "texte lu à vérifier", "textes lus à vérifier")
         : p.reading ? plural(p.reading, "page en lecture", "pages en lecture") : plural(p.to_read, "page à lire", "pages à lire");
-      action = go(p.to_validate ? "Vérifier" : "Préparer", prepHash);
+      action = go(p.to_validate ? "Vérifier" : "Lire", p.to_validate ? `#/doc/${c.id}/read/${toCheck(c.reading, p.pages[0], p.pages[1]) || p.pages[0]}`
+        : `#/doc/${c.id}/read/${p.pages[0]}`);
       break;
     case "ready": case "aside":
       action = el("button", { type: "button", class: "small", onclick: () => generateForm(c, p, profiles, form, false) }, "Générer");
@@ -2120,6 +2131,7 @@ async function readerSection(c) {
   let n = Math.min(total, Math.max(1, c.page || c.doc.reader_page || 1));
   let saveTimer = null, saving = false, pending = false, placeTimer = null;
   let newFigure = null;  // a figure just circled, waiting for its purpose and its caption: {page, z, purpose}
+  const typed = new Map();  // page → its text as corrected, not saved yet (kept when the view is drawn again)
   const root = el("div", { class: "reader" });
   const status = el("span", { class: "small muted reader-saved", role: "status" });
 
@@ -2174,8 +2186,11 @@ async function readerSection(c) {
   async function refreshReading() {
     const next = await get(`/documents/${c.id}/reading`).catch(() => null);
     if (!next || !root.isConnected) return;
+    const was = `${reading.active}/${reading.to_validate}`;
     reading = next;
-    draw();
+    c.reading = next;
+    if (was !== `${next.active}/${next.to_validate}`) c.refreshFiche?.();  // the next step follows the readings
+    if (!document.activeElement?.matches?.(".reader-text")) draw();  // not while the user types
     if (reading.active) poll(refreshReading, 3000);
     else setTimeout(refreshLayout, 2500);  // a passage kept or found: the document is cut again
   }
@@ -2357,6 +2372,68 @@ async function readerSection(c) {
     return out;
   }
 
+  // The text of the page read by the model: checked here, beside the image, then validated.
+  function pageTextPanel(read, locked) {
+    const k = n;
+    const url = `/documents/${c.id}/pages/${k}/text`;
+    const area = el("textarea", { class: "read-text reader-text", "aria-label": `Texte lu de la page ${k}`, spellcheck: "true", disabled: !!locked,
+      oninput: () => typed.set(k, area.value) });
+    area.value = typed.get(k) ?? read.text;
+    const save = async (next) => {
+      try {
+        await put(url, { text: area.value, validated: true });
+        typed.delete(k);
+        toast(read.validated ? "Correction enregistrée." : `Page ${k} validée : son texte rejoint le document.`);
+        await refreshReading();
+        if (next) go(toCheck(reading, k + 1, partOf(k)?.pages[1] ?? total) || k + 1);
+      } catch (e) { toast(e.message, "error"); }
+    };
+    const nextToCheck = toCheck(reading, k + 1, partOf(k)?.pages[1] ?? total);
+    return el("section", { class: "panel stack-tight reader-read", "aria-label": `Texte lu de la page ${k}` },
+      el("div", { class: "row" }, el("strong", {}, "Texte lu par le modèle"),
+        el("span", { class: `tag${read.validated ? "" : " warn-tag"}` }, read.validated ? "validé" : "à vérifier"),
+        read.edited ? el("span", { class: "tag" }, "corrigé") : null),
+      read.validated ? null : el("p", { class: "tiny muted" }, "Comparez avec l'image, surtout les chiffres, les unités et les noms propres : seul un texte validé sert aux cartes."),
+      area,
+      locked ? null : el("div", { class: "row" },
+        read.validated ? el("button", { type: "button", class: "small", onclick: () => save(false) }, "Enregistrer la correction")
+          : el("button", { type: "button", class: "primary small", id: "reader-validate", onclick: () => save(true) },
+            nextToCheck ? "Valider et page suivante à vérifier →" : "Valider ce texte"),
+        read.validated || !nextToCheck ? null : el("button", { type: "button", class: "small", onclick: () => save(false) }, "Valider"),
+        el("span", { class: "spacer" }),
+        el("button", { type: "button", class: "small quiet", onclick: async () => {
+          if (!confirm("Faire relire la page par le modèle ? Le texte actuel et vos corrections seront remplacés.")) return;
+          typed.delete(k);
+          try { await post(`/documents/${c.id}/reading`, { pages: [k] }); await refreshReading(); } catch (e) { toast(e.message, "error"); }
+        } }, "Relire avec le modèle")));
+  }
+
+  // The pages of the part still without text, read at once; the texts left to check, one click away.
+  function partReading(part, only) {
+    if (!part || only) return null;
+    const unread = [], running = [];
+    for (let k = part.pages[0]; k <= part.pages[1]; k++) {
+      const q = data.pages[k - 1], r = reading.pages[k];
+      if (!q?.needs_ocr || rules.pages[k] === "exclude" || r?.text != null) continue;
+      (["waiting", "running"].includes(r?.job) ? running : unread).push(k);
+    }
+    const check = toCheck(reading, part.pages[0], part.pages[1]);
+    const toValidate = Object.entries(reading.pages).filter(([k, e]) => Number(k) >= part.pages[0] && Number(k) <= part.pages[1] && e.text != null && !e.validated).length;
+    if (!unread.length && !running.length && !toValidate) return null;
+    const locked = lockedAt(n);
+    return el("div", { class: "row small reader-todo" },
+      unread.length ? el("span", {}, plural(unread.length, "page sans texte", "pages sans texte"), " dans cette partie") : null,
+      unread.length && !locked ? el("button", { type: "button", class: "small", id: "reader-read-part", onclick: async (e) => {
+        if (unread.length > 10 && !confirm(`Le modèle lit environ une page toutes les 25 s : ${unread.length} pages prendront environ ${Math.ceil(unread.length * 25 / 60)} min. Les lancer ?`)) return;
+        e.target.disabled = true;
+        try { await post(`/documents/${c.id}/reading`, { pages: unread }); toast(`${plural(unread.length, "page", "pages")} en lecture.`); await refreshReading(); }
+        catch (err) { toast(err.message, "error"); e.target.disabled = false; }
+      } }, unread.length === 1 ? "La lire" : `Les lire (${unread.length})`) : null,
+      running.length ? el("span", { class: "muted" }, plural(running.length, "page en lecture", "pages en lecture")) : null,
+      toValidate ? el("span", {}, plural(toValidate, "texte à vérifier", "textes à vérifier")) : null,
+      check && check !== n ? el("button", { type: "button", class: "small", onclick: () => go(check) }, `Aller à la page ${check}`) : null);
+  }
+
   async function endOfPart(part, slot) {
     const fresh = (await get(`/documents/${c.id}/parts`).catch(() => [])).find((x) => x.no === part.no);
     if (!fresh) return toast("Le document est en cours de découpage : réessayez dans un instant.", "error");
@@ -2443,8 +2520,7 @@ async function readerSection(c) {
             try { await post(`/documents/${c.id}/reading`, { pages: [n] }); await refreshReading(); } catch (e) { toast(e.message, "error"); }
           } }, "Lire avec le modèle")) : null,
       ["waiting", "running"].includes(read?.job) ? el("p", { class: "small muted" }, read.job === "waiting" ? "Lecture de la page en attente…" : "Lecture de la page en cours…") : null,
-      read?.text != null && !read.validated ? el("p", { class: "small" }, "Texte lu par le modèle à valider : ",
-        el("a", { href: `#/doc/${c.id}/prepare${part ? `/part/${part.no}` : ""}` }, "le vérifier dans la préparation")) : null,
+      read?.job === "failed" ? failureNote({ ...read, page: n }, "La lecture") : null,
     ];
     const last = part && n === part.pages[1];
     const slot = el("div", { class: "part-add" });
@@ -2454,10 +2530,12 @@ async function readerSection(c) {
       el("button", { type: "button", class: "primary small", onclick: () => endOfPart(part, slot) }, "Générer cette partie")) : null;
 
     clear(root,
-      el("div", { class: "reader-bar panel stack-tight" }, nav, partLine, tools),
+      el("div", { class: "reader-bar panel stack-tight" }, nav, partLine, partReading(part, only), tools),
       ...notes,
-      el("div", { class: `prep-sheet reader-sheet${excluded ? " out" : ""}` },
-        el("img", { src: src(n), alt: `Page ${n}`, class: "prep-img", width: 1440, height: Math.round(1440 * p.height / p.width) }), overlay),
+      el("div", { class: `reader-duo${read?.text != null && !excluded ? " with-text" : ""}` },
+        el("div", { class: `prep-sheet reader-sheet${excluded ? " out" : ""}` },
+          el("img", { src: src(n), alt: `Page ${n}`, class: "prep-img", width: 1440, height: Math.round(1440 * p.height / p.width) }), overlay),
+        read?.text != null && !excluded && !["waiting", "running"].includes(read.job) ? pageTextPanel(read, locked) : null),
       newFigure ? newFigurePanel() : null,
       ...figures.map(figureCard),
       ...modelZones.map(interestPanel),
@@ -3077,8 +3155,10 @@ async function prepareSection(c) {
         again.length === 1 ? "Relire la page en échec" : `Relire les ${again.length} pages en échec`) : null) : null;
     const scanned = unread.length && unread.length === data.pages.length && !span;
     // A big document is read a few pages at a time: the first ones still without text, in order.
-    const count = el("input", { type: "number", id: "read-count", class: "page-input", min: 1, max: unread.length, value: Math.min(10, unread.length),
-      "aria-label": "Nombre de pages à lire" });
+    // the number typed survives the panel drawn again (a poll, the layout read again)
+    const count = el("input", { type: "number", id: "read-count", class: "page-input", min: 1, max: unread.length,
+      value: Math.min(Number(readingPanel.dataset.count) || 10, unread.length), "aria-label": "Nombre de pages à lire",
+      oninput: (e) => { readingPanel.dataset.count = e.target.value; } });
     const range = canRead && unread.length > 10 ? el("span", { class: "row small" }, "Lire", count, `${unread.length > 1 ? "pages" : "page"} des ${unread.length} restantes`,
       el("button", { type: "button", class: "small", onclick: () => {
         const n = Math.floor(Number(count.value));

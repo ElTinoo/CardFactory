@@ -82,6 +82,14 @@ def page(ui_browser, live):
     context.close()
 
 
+def until(page, script, timeout=20000):
+    """Wait until the async `script` (run in the page) is true. (wait_for_function would take its promise for a value.)"""
+    deadline = time.monotonic() + timeout / 1000
+    while not page.evaluate(script):
+        assert time.monotonic() < deadline, f"still false after {timeout} ms: {script}"
+        page.wait_for_timeout(200)
+
+
 def worker_answers(base, answer):
     """Fake worker: lease every pending job and answer it."""
     def call(path, body):
@@ -640,14 +648,12 @@ def test_a_scanned_pdf(page, live, tmp_path):
     expect(page.locator(".doc-head .doc-stage")).to_have_text("Texte à lire")  # not "ready": there is no text yet
     expect(page.locator("#reading-panel")).to_contain_text("Ce document est scanné")
     expect(page.locator(".prep-sheet.out")).to_have_count(0)  # to read, not excluded
-    # already on the preparation: "Préparer le texte" goes back to its top
-    if not page.url.endswith("/prepare"):
-        page.goto(page.url.split("#")[0] + "#/doc/" + re.search(r"#/doc/(\d+)", page.url).group(1) + "/prepare")
+    # the next step: read the pages, in the reader, from the first one without text
+    page.locator(".next-step button:has-text('Lire les pages')").click()
+    page.wait_for_url(re.compile(r"/read/1$"))
+    expect(page.locator(".reader-todo")).to_contain_text("12 pages sans texte")  # drawn: the preparation is gone
+    page.goto(page.url.split("#")[0] + "#/doc/" + re.search(r"#/doc/(\d+)", page.url).group(1) + "/prepare")
     page.wait_for_selector("#read-count")
-    page.mouse.wheel(0, 4000)
-    expect(page.locator("#prep-title")).not_to_be_in_viewport()
-    page.locator("button:has-text('Préparer le texte')").first.click()
-    expect(page.locator("#prep-title")).to_be_in_viewport()
 
     expect(page.locator(".tag", has_text="à lire par le modèle")).to_have_count(12)
     if shots := os.environ.get("UI_SHOTS"):
@@ -1544,7 +1550,7 @@ def test_move_a_document_with_the_mouse(page, live, tmp_path):
     page.mouse.up()
     expect(titles).to_have_text(["Charlie", "Alpha", "Bravo"])
     expect(page.locator(".doc-placeholder")).to_have_count(0)
-    page.wait_for_function("async () => (await (await fetch('/api/documents')).json())[1].title === 'Alpha'")
+    until(page, "async () => (await (await fetch('/api/documents')).json())[1].title === 'Alpha'")
     assert page.url.endswith("#/")  # the click that ends the move opened nothing
     page.reload()
     expect(titles).to_have_text(["Charlie", "Alpha", "Bravo"])
@@ -1563,7 +1569,7 @@ def test_move_a_document_with_the_mouse(page, live, tmp_path):
     titles.nth(2).focus()
     page.keyboard.press("Alt+ArrowLeft")
     expect(titles).to_have_text(["Charlie", "Bravo", "Alpha"])
-    page.wait_for_function("async () => (await (await fetch('/api/documents')).json())[1].title === 'Bravo'")
+    until(page, "async () => (await (await fetch('/api/documents')).json())[1].title === 'Bravo'")
 
     # a click is still a click
     titles.nth(0).click()
@@ -1594,7 +1600,7 @@ def test_move_a_document_on_a_touch_screen(ui_browser, live, tmp_path):
         page.wait_for_timeout(20)
     touch("touchEnd", 0, 0)
     expect(titles).to_have_text(["Bravo", "Alpha", "Charlie"])
-    page.wait_for_function("async () => (await (await fetch('/api/documents')).json())[2].title === 'Charlie'")
+    until(page, "async () => (await (await fetch('/api/documents')).json())[2].title === 'Charlie'")
     assert errors == []
     context.close()
 
@@ -2000,8 +2006,8 @@ def test_an_image_for_the_cards_from_the_reader(page, live, tmp_path):
     expect(form).to_have_count(0)
     expect(sheet.locator(".prep-zone.describe")).to_have_count(1)
     chunks = lambda: page.evaluate(f"async () => (await (await fetch('/api/documents/{doc_id}/chunks')).json()).map((c) => c.text).join(' ')")  # noqa: E731
-    expect_eventually = lambda want: page.wait_for_function(  # noqa: E731
-        f"async () => (await (await fetch('/api/documents/{doc_id}/chunks')).json()).some((c) => c.text.includes({want!r}))", timeout=20000)
+    expect_eventually = lambda want: until(  # noqa: E731
+        page, f"async () => (await (await fetch('/api/documents/{doc_id}/chunks')).json()).some((c) => c.text.includes({want!r}))")
     expect_eventually("[Illustration] Circuit de piste main gauche")
 
     # learnt from, after all: its description gives cards of its own
@@ -2014,5 +2020,62 @@ def test_an_image_for_the_cards_from_the_reader(page, live, tmp_path):
     card.locator("textarea").fill("Circuit de piste main droite")
     card.locator("button:has-text('Enregistrer la correction')").click()
     expect_eventually("[Figure] Circuit de piste main droite")
+    assert page.errors == []
+
+
+def test_a_scanned_part_read_and_checked_in_the_reader(page, live, tmp_path):
+    import pymupdf
+
+    from tests.test_reading import image
+
+    login(page)
+    doc = pymupdf.open()
+    for i in range(4):
+        p = doc.new_page(width=595, height=842)
+        p.insert_image(p.rect, stream=image(f"scan {i}"))
+    doc.save(tmp_path / "scan.pdf")
+    page.set_input_files("#file-input", str(tmp_path / "scan.pdf"))
+    page.wait_for_url(re.compile(r"#/doc/\d+"))
+    doc_id = int(re.search(r"#/doc/(\d+)", page.url).group(1))
+    page.goto(page.url.split("#")[0] + f"#/doc/{doc_id}/read/1")
+    todo = page.locator(".reader-todo")
+    expect(todo).to_contain_text("4 pages sans texte dans cette partie", timeout=30000)
+    step = page.locator(".doc-head .next-step")
+    expect(step.locator("button.primary")).to_have_text("Lire les pages")  # to the reader, at the first page without text
+
+    # the whole part read at once, from the reader
+    todo.locator("#reader-read-part").click()
+    expect(todo).to_contain_text("4 pages en lecture")
+    worker_answers(live, raw({"blocks": [{"type": "heading", "level": 1, "text": "Titre lu"},
+                                         {"type": "paragraph", "level": 0, "text": f"Le texte lu {XSS}"}]}))
+    expect(todo).to_contain_text("4 textes à vérifier", timeout=15000)
+    expect(step).to_contain_text("4 textes lus par le modèle à vérifier")  # the head follows
+    expect(step.locator("button.primary")).to_have_text("Vérifier")
+
+    # checked beside the image: corrected, validated, and on to the next page to check
+    text = page.locator(".reader-read textarea")
+    expect(text).to_have_value(f"# Titre lu\n\nLe texte lu {XSS}")
+    expect(page.locator(".reader-read .tag").first).to_have_text("à vérifier")
+    if shots := os.environ.get("UI_SHOTS"):
+        page.screenshot(path=f"{shots}/reader-check.png")
+    text.fill("# Titre lu\n\nLe texte corrigé")
+    page.keyboard.press("ArrowRight")  # typing: the page does not turn
+    expect(page.locator("#reader-page")).to_have_value("1")
+    page.click("#reader-validate")
+    expect(page.locator("#reader-page")).to_have_value("2")
+    expect(todo).to_contain_text("3 textes à vérifier")
+    page.click("#reader-validate")
+    page.click("#reader-validate")
+    expect(page.locator("#reader-page")).to_have_value("4")
+    expect(page.locator("#reader-validate")).to_have_text("Valider ce texte")  # the last one
+    page.click("#reader-validate")
+    expect(todo).to_have_count(0)
+    expect(page.locator(".reader-read .tag").first).to_have_text("validé")
+
+    # going back: the correction is there; the document's text has it
+    page.fill("#reader-page", "1")
+    page.keyboard.press("Enter")
+    expect(page.locator(".reader-read textarea")).to_have_value("# Titre lu\n\nLe texte corrigé")
+    until(page, f"async () => (await (await fetch('/api/documents/{doc_id}/chunks')).json()).some((c) => c.text.includes('Le texte corrigé'))")
     assert page.errors == []
 

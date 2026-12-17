@@ -102,7 +102,15 @@ is found in the page's text (Important). **Image** (any page): a form under the 
 for (`purposeChips`: "Illustrer le texte" by default, "Apprendre l'image") and a caption ("Enregistrer avec cette
 légende", Enter) or the model's description ("Faire décrire par le modèle"); each figure of the page then has its panel
 (`figureCard`): its purpose (changed at once), its description to validate or correct, "Retirer". The preparation's
-figure panels have the same choice. "Nouvelle partie ici" (a cut at the top of the page, named), "Exclure la page".
+figure panels have the same choice. "Nouvelle partie ici" (a cut at the top of the page, named), "Exclure la page". **A scanned document is read and
+checked here** (0.10.0): the bar says how many pages of the part have no text, "Les lire (N)" reads them all (`POST
+/reading {pages}`; past 10 pages, the time it takes is asked first), then how many texts are left to check, with "Aller à la
+page N" (`toCheck`). The text read by the model is beside the image on a wide screen, under it otherwise
+(`pageTextPanel`): corrected, then "Valider et page suivante à vérifier →" (`PUT /pages/{n}/text`), "Enregistrer la
+correction" once validated, "Relire avec le modèle"; what is typed survives the redraws, and a redraw waits while the
+text has the focus; the arrow keys do not turn the page while typing. The head's next step follows the readings
+(`refreshFiche` when their counts change): "Lire les pages" and "Vérifier" open the reader at the first page without
+text, or to check; so does the action of a part to prepare in the Parties view.
 The rules are saved by themselves 1.5 s after the last change, when the page is turned and when the view is left; the
 layout is read again a moment later (the parts as cut again). A page of a part being generated is read only. On the
 last page of a part, "Générer cette partie" (`generateForm`, with the part's fresh state). The preparation shows these
