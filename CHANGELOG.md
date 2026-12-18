@@ -4,6 +4,14 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+## [0.10.0] — 2026-12-18
+
+A simpler document page, a timeline of the parts, images on the cards, and a scanned document read and checked in the
+reader. **Upgrading from 0.9.0**: back up, set `CARDFACTORY_IMAGE_TAG=0.10.0` in `.env` and rebuild
+(`docs/deployment.md`, "Updates"). The database is migrated at the first start (schema v27: the figures already
+described stay "learn the image"); going back needs the backup. The worker of 0.9.0 keeps working. A document uploaded
+from now on is one part until you cut it; the documents already there keep their parts.
+
 ### Added
 - **An image on the cards, circled while reading**: the reader's tool "Image" circles a figure, a photo or a diagram,
   and asks what it is for: **illustrate the text** (the image goes with the cards made from the text around it, and
