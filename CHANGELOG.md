@@ -4,6 +4,12 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+## [0.10.1] — 2026-12-19
+
+Pages the model could not read. **Upgrading from 0.10.0**: set `CARDFACTORY_IMAGE_TAG=0.10.1` in `.env` and rebuild
+(`docs/deployment.md`, "Updates"). The database does not change (schema v27). The workers of 0.9.0 and 0.10.0 keep
+working.
+
 ### Fixed
 - **Pages with a table that the model could not read**: on a table with merged cells, it could write empty cells without
   end, at each of the three attempts. An attempt after a failure no longer asks exactly the same thing: it
