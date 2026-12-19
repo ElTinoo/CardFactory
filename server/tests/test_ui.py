@@ -10,6 +10,7 @@ import threading
 import time
 import urllib.request
 
+import pymupdf
 import pytest
 
 from app.anki_bridge.bridge import Deck, Snapshot
@@ -1889,6 +1890,73 @@ def test_the_reader(page, live, tmp_path):
     expect(area).to_have_value(f"Passage gardé {XSS}", timeout=10000)
     page.click(".interest button:has-text('Valider ce texte')")
     expect(page.locator(".interest .tag", has_text="validée")).to_be_visible()
+    assert page.errors == []
+
+
+def hatched(page, x0, y0, x1, y1):
+    """Whether the hatching shows in this area of the reader's page (shares of its size), on what is really painted."""
+    sheet = page.locator(".reader-sheet")
+    pix = pymupdf.Pixmap(sheet.screenshot())
+    reds = 0
+    for x in range(int(x0 * pix.width), int(x1 * pix.width)):
+        for y in range(int(y0 * pix.height), int(y1 * pix.height)):
+            r, g, _ = pix.pixel(x, y)[:3]
+            reds += r - g > 20
+    return reds > 20
+
+
+def test_the_rest_of_a_page_is_hatched_once_a_zone_is_kept(page, live, tmp_path):
+    from tests.test_reading import image
+
+    def circle(x0, y0, x1, y1):
+        b = page.locator(".reader-overlay").bounding_box()
+        page.mouse.move(b["x"] + x0 * b["width"], b["y"] + y0 * b["height"])
+        page.mouse.down()
+        page.mouse.move(b["x"] + x1 * b["width"], b["y"] + y1 * b["height"], steps=5)
+        page.mouse.up()
+
+    page.set_viewport_size({"width": 1000, "height": 1800})
+    login(page)
+    path = tmp_path / "keep.pdf"
+    path.write_bytes(to_bytes(build([PageSpec().heading("1. Météo", 18).paragraph(5, tag="UN")])))
+    page.set_input_files("#file-input", str(path))
+    page.wait_for_url(re.compile(r"#/doc/\d+$"))
+    section(page, "Lire")
+    veil, below = page.locator(".prep-veil"), (.3, .8, .6, .9)
+    page.click(".reader-tools button.chip:has-text('Important')")
+    circle(.1, .6, .4, .7)
+    expect(page.locator(".prep-zone.important")).to_have_count(1)
+    expect(veil).to_have_count(0)  # an important zone leaves the rest in
+    page.click(".reader-tools button.chip:has-text('Garder')")
+    circle(.1, .1, .6, .3)
+    expect(page.locator(".prep-zone.keep")).to_have_count(1)
+    expect(veil).to_have_count(1)
+    assert hatched(page, *below) and hatched(page, .7, .15, .9, .25) and not hatched(page, .25, .15, .55, .28)
+    circle(.65, .2, .9, .4)  # a second one, drawn over the hatching
+    expect(page.locator(".prep-zone.keep")).to_have_count(2)
+    assert hatched(page, *below) and not hatched(page, .7, .25, .85, .38) and not hatched(page, .25, .15, .55, .28)
+    if shots := os.environ.get("UI_SHOTS"):
+        page.locator(".reader-sheet").screenshot(path=f"{shots}/keep.png")
+    while page.locator(".prep-zone.keep").count():
+        page.locator(".prep-zone.keep .zone-remove").first.click()
+    expect(veil).to_have_count(0)
+    assert not hatched(page, *below)
+
+    # a scan: the zones are the model's; an image circled stays clear, as it is used too
+    img = tmp_path / "scan.jpg"
+    img.write_bytes(image("scan"))
+    page.goto(f"{live}/#/")
+    page.set_input_files("#file-input", str(img))
+    page.wait_for_selector(".prep-page", timeout=30000)
+    section(page, "Lire")
+    page.click(".reader-tools button.chip:has-text('Garder')")
+    circle(.1, .1, .5, .3)
+    expect(veil).to_have_count(1)
+    assert hatched(page, .6, .6, .9, .8)
+    page.click(".reader-tools button.chip:has-text('Image')")
+    circle(.55, .5, .95, .9)
+    expect(page.locator(".prep-zone.describe")).to_have_count(1)
+    assert not hatched(page, .7, .6, .9, .8) and hatched(page, .1, .6, .4, .8)
     assert page.errors == []
 
 

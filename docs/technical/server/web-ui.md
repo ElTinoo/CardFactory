@@ -2,7 +2,7 @@
 title: Web UI (PWA)
 tags: [server, web, ui]
 sources: [server/web/]
-updated: 2026-12-17
+updated: 2026-12-19
 ---
 
 # Web UI (PWA)
@@ -98,7 +98,8 @@ the rule where the part starts, made if none). One tool: "Entourer" Garder / Imp
 part where only the circled counts, Important elsewhere; Aucun on a touch screen). A zone drawn on a page with its own
 text is a rule (`keep` / `important`); on a page read by the model, or without text, it is a zone of its own
 (`POST /zones {kind}`), read by the model, shown under the page with its state, the text to validate (Garder) or whether it
-is found in the page's text (Important). **Image** (any page): a form under the page (`newFigurePanel`) asks what it is
+is found in the page's text (Important). Once a zone is kept on the page, the rest is hatched (`veil`, a CSS mask with a
+hole per zone kept and per image circled, which is still used; lighter than a page excluded, to go on reading). **Image** (any page): a form under the page (`newFigurePanel`) asks what it is
 for (`purposeChips`: "Illustrer le texte" by default, "Apprendre l'image") and a caption ("Enregistrer avec cette
 légende", Enter) or the model's description ("Faire décrire par le modèle"); each figure of the page then has its panel
 (`figureCard`): its purpose (changed at once), its description to validate or correct, "Retirer". The preparation's

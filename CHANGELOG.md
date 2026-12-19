@@ -4,6 +4,10 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+### Changed
+- **Reader**: once a zone is circled with "Garder", the rest of the page is hatched, like a page excluded, to show that it
+  gives no card. The images circled stay clear: they are still used.
+
 ## [0.10.1] — 2026-12-19
 
 Pages the model could not read. **Upgrading from 0.10.0**: set `CARDFACTORY_IMAGE_TAG=0.10.1` in `.env` and rebuild

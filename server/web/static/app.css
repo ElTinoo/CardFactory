@@ -269,6 +269,8 @@ main.login form { width: min(380px, 100%); }
 .prep-sheet.out img { opacity: .35; filter: grayscale(1); }
 .prep-sheet.out::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(135deg, transparent 0 14px, rgba(185, 28, 28, .08) 14px 16px); pointer-events: none; }
 .prep-overlay { position: absolute; inset: 0; }
+/* the rest of a page where only some zones are kept: lighter than a page excluded, as it is still read to circle more */
+.prep-veil { position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(135deg, transparent 0 14px, rgba(185, 28, 28, .22) 14px 16px), rgba(255, 255, 255, .5); }
 body.prep-drawing .prep-overlay { cursor: crosshair; touch-action: none; }
 .prep-line { position: absolute; border-radius: 2px; }
 .prep-line.removed { background: rgba(185, 28, 28, .16); outline: 1px solid rgba(185, 28, 28, .55); }

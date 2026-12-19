@@ -2095,6 +2095,21 @@ function box(node, b, p) {  // position in % of the page, through the CSSOM (no 
   return node;
 }
 
+/** The rest of a page where only some zones are kept, hatched like a page excluded. `holes`: the zones left clear. */
+function veil(holes, p) {
+  const node = el("div", { class: "prep-veil", "aria-hidden": "true" });
+  const at = (from, to, size) => (size - (to - from) < 0.01 ? "0%" : `${(from / (size - (to - from))) * 100}%`);  // of the room left, as CSS counts it
+  const n = holes.length;
+  Object.assign(node.style, {  // the whole page, less the holes together (they may overlap)
+    maskImage: Array(n + 1).fill("linear-gradient(#000, #000)").join(", "),
+    maskRepeat: "no-repeat",
+    maskComposite: ["exclude", ...Array(n).fill("add")].join(", "),
+    maskSize: ["100% 100%", ...holes.map((z) => `${((z.x1 - z.x0) / p.width) * 100}% ${((z.y1 - z.y0) / p.height) * 100}%`)].join(", "),
+    maskPosition: ["0% 0%", ...holes.map((z) => `${at(z.x0, z.x1, p.width)} ${at(z.y0, z.y1, p.height)}`)].join(", "),
+  });
+  return node;
+}
+
 // The reader: the document a page at a time, large, to read it and circle what matters as you go (docs/design.md §7).
 // "Garder": only what is circled counts on the page; "Important": everything stays, the circled passage is covered first.
 // A page with its own text gets a rule zone (applied at once); a page read by the model, or to be read, gets a zone of
@@ -2454,6 +2469,9 @@ async function readerSection(c) {
     const excluded = rules.pages[n] === "exclude";
 
     const overlay = el("div", { class: "prep-overlay reader-overlay" });
+    // "Garder": the rest of the page gives nothing, but the images circled. A page read by the model has its own zones.
+    const keeps = byModel(p) ? modelZones.filter((z) => z.kind === "keep") : ruleZones.filter((z) => z.mode === "keep");
+    if (keeps.length && !excluded) overlay.append(veil([...keeps, ...figures, ...(newFigure?.page === n ? [newFigure.z] : [])], p));
     ruleZones.forEach((z) => {
       if (!["keep", "important", "exclude"].includes(z.mode)) return;
       overlay.append(box(el("div", { class: `prep-zone ${z.mode}` },
