@@ -4,6 +4,13 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+### Changed
+- **Preparation**: with "Ne garder que", the rest of the page is hatched, as in the reader.
+
+### Fixed
+- **"Ne garder que" on a scanned page**: the zone drawn in the preparation had no effect. The model now reads the passage,
+  which you check, as with "Garder" in the reader. A zone drawn there before has to be removed and drawn again.
+
 ## [0.10.2] — 2026-12-19
 
 The reader shows what "Garder" leaves out. **Upgrading from 0.10.1**: set `CARDFACTORY_IMAGE_TAG=0.10.2` in `.env` and

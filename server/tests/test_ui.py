@@ -1894,8 +1894,8 @@ def test_the_reader(page, live, tmp_path):
 
 
 def hatched(page, x0, y0, x1, y1):
-    """Whether the hatching shows in this area of the reader's page (shares of its size), on what is really painted."""
-    sheet = page.locator(".reader-sheet")
+    """Whether the hatching shows in this area of the only page shown (shares of its size), on what is really painted."""
+    sheet = page.locator(".prep-sheet")
     pix = pymupdf.Pixmap(sheet.screenshot())
     reds = 0
     for x in range(int(x0 * pix.width), int(x1 * pix.width)):
@@ -1957,6 +1957,62 @@ def test_the_rest_of_a_page_is_hatched_once_a_zone_is_kept(page, live, tmp_path)
     circle(.55, .5, .95, .9)
     expect(page.locator(".prep-zone.describe")).to_have_count(1)
     assert not hatched(page, .7, .6, .9, .8) and hatched(page, .1, .6, .4, .8)
+    assert page.errors == []
+
+
+def test_the_preparation_hatches_the_rest_too(page, live, tmp_path):
+    from tests.test_reading import image
+
+    def circle(x0, y0, x1, y1):
+        page.locator(".prep-overlay").evaluate("e => e.scrollIntoView({block: 'center'})")
+        b = page.locator(".prep-overlay").bounding_box()
+        page.mouse.move(b["x"] + x0 * b["width"], b["y"] + y0 * b["height"])
+        page.mouse.down()
+        page.mouse.move(b["x"] + x1 * b["width"], b["y"] + y1 * b["height"], steps=5)
+        page.mouse.up()
+
+    page.set_viewport_size({"width": 1000, "height": 1800})
+    login(page)
+    path = tmp_path / "keep.pdf"
+    path.write_bytes(to_bytes(build([PageSpec().heading("1. Météo", 18).paragraph(5, tag="UN")])))
+    page.set_input_files("#file-input", str(path))
+    page.wait_for_selector(".prep-page", timeout=30000)
+    veil = page.locator(".prep-veil")
+    page.click("button.chip:has-text('Ne garder que')")
+    circle(.05, .05, .9, .2)
+    expect(veil).to_have_count(1)  # at once, before saving
+    assert hatched(page, .3, .6, .6, .7) and not hatched(page, .3, .12, .6, .18)
+    page.click("button:has-text('Enregistrer et redécouper')")
+    expect(page.locator(".prep-line.removed").first).to_be_attached(timeout=30000)  # cut again: the lines left out
+    expect(veil).to_have_count(1)
+    if shots := os.environ.get("UI_SHOTS"):
+        page.locator(".prep-sheet").screenshot(path=f"{shots}/keep-prep.png")
+    page.click("button:has-text('Exclure la page')")
+    expect(veil).to_have_count(0)  # the page excluded has its own hatching
+    page.click("button:has-text('Annuler la règle')")
+    page.locator(".prep-zone.keep .zone-remove").click()
+    expect(page.locator(".prep-zone.keep")).to_have_count(0)
+    expect(veil).to_have_count(0)
+
+    # a scan: a rule would do nothing, the passage is read by the model, as from the reader
+    img = tmp_path / "scan.jpg"
+    img.write_bytes(image("scan"))
+    page.evaluate("onbeforeunload = null")
+    page.once("dialog", lambda d: d.accept())
+    page.goto(f"{live}/#/")
+    page.set_input_files("#file-input", str(img))
+    expect(page.locator(".prep-page .tag", has_text="sans texte")).to_be_visible(timeout=30000)
+    page.click("button.chip:has-text('Ne garder que')")
+    circle(.1, .1, .6, .3)
+    expect(page.locator(".interest")).to_contain_text("lecture en attente")
+    expect(page.locator(".prep-bar")).to_be_hidden()  # not a rule to save
+    expect(veil).to_have_count(1)
+    assert hatched(page, .6, .6, .9, .8)
+    worker_answers(live, raw({"blocks": [{"type": "paragraph", "level": 0, "text": "Passage seul gardé"}]}))
+    expect(page.locator(".interest textarea")).to_have_value("Passage seul gardé", timeout=10000)
+    page.click(".interest button:has-text('Valider ce texte')")
+    section(page, "Texte découpé")
+    expect(page.locator(".chunk-text", has_text="Passage seul gardé")).to_have_count(1, timeout=15000)
     assert page.errors == []
 
 

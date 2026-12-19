@@ -75,7 +75,9 @@ red, headings in blue, the user's zones dashed (red exclude, green keep only, vi
 pages out are greyed and hatched, with their reason. Tools: Consulter, Exclure une zone, Ne garder que, Réintégrer une
 zone, Parties (a click puts a cut at the next line; each part shows a bar with Renommer and ×, to merge it with the
 previous one; `partMarkers`) (draw with mouse or finger: `touch-action: none` only while a drawing tool is on), page toggle (exclude, force
-in, undo the rule), "Ne garder que les pages a à b". Changes stay local until "Enregistrer et redécouper"
+in, undo the rule), "Ne garder que les pages a à b". With "Ne garder que", the rest of the page is hatched
+as in the reader (`keepVeil`); on a page read by the model, or without text, a rule would do nothing: the zone is sent at once
+(`POST /zones {kind: keep}`) and read by the model. The other changes stay local until "Enregistrer et redécouper"
 (`PUT /preparation`), then the view follows the re-chunking. Read-only while cards are generated (with strict parts, only the pages of the parts being generated) and once the PDF is purged. Once cards exist, `changesPanel` (Génération) says what an update will do, then does it
 ([Changing the text after the generation](changes.md)). Overlay positions are set in %
 through the CSSOM.

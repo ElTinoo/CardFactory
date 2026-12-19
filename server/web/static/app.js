@@ -2110,6 +2110,17 @@ function veil(holes, p) {
   return node;
 }
 
+/** A page whose text comes from the model (read, or to be read): its zones are read by the model too. */
+const readByModel = (p, reading) => !!(p.needs_ocr || p.read || reading.pages[p.page]?.text != null);
+
+/** The veil of a page where zones are kept, null without any: the rest gives nothing, but the images circled (`others`:
+ * more zones left clear). The rules count on the page's own text only. */
+function keepVeil(p, rules, reading, others = []) {
+  const mine = reading.zones.filter((z) => z.page === p.page);
+  const keeps = readByModel(p, reading) ? mine.filter((z) => z.kind === "keep") : rules.zones.filter((z) => z.page === p.page && z.mode === "keep");
+  return keeps.length ? veil([...keeps, ...mine.filter((z) => (z.kind || "figure") === "figure"), ...others], p) : null;
+}
+
 // The reader: the document a page at a time, large, to read it and circle what matters as you go (docs/design.md §7).
 // "Garder": only what is circled counts on the page; "Important": everything stays, the circled passage is covered first.
 // A page with its own text gets a rule zone (applied at once); a page read by the model, or to be read, gets a zone of
@@ -2167,8 +2178,6 @@ async function readerSection(c) {
   }
   const markedOnly = (part) => !!(part && (partRule(part)?.marked_only ?? part.marked_only));
   const tool = () => readerTool || (markedOnly(partOf(n)) ? "keep" : "important");
-  // a page whose text comes from the model (read, or to be read): its zones are read by the model too
-  const byModel = (p) => p.needs_ocr || p.read || reading.pages[p.page]?.text != null;
 
   async function saveNow() {
     clearTimeout(saveTimer);
@@ -2232,7 +2241,7 @@ async function readerSection(c) {
       setTimeout(() => document.getElementById("figure-caption")?.focus());
       return;
     }
-    if (!byModel(p)) {  // the page's own text: a rule, applied at the next cut
+    if (!readByModel(p, reading)) {  // the page's own text: a rule, applied at the next cut
       rules.zones.push({ page: p.page, mode: kind, x0: z.x0, y0: z.y0, x1: z.x1, y1: z.y1 });
       changed();
       return;
@@ -2469,9 +2478,7 @@ async function readerSection(c) {
     const excluded = rules.pages[n] === "exclude";
 
     const overlay = el("div", { class: "prep-overlay reader-overlay" });
-    // "Garder": the rest of the page gives nothing, but the images circled. A page read by the model has its own zones.
-    const keeps = byModel(p) ? modelZones.filter((z) => z.kind === "keep") : ruleZones.filter((z) => z.mode === "keep");
-    if (keeps.length && !excluded) overlay.append(veil([...keeps, ...figures, ...(newFigure?.page === n ? [newFigure.z] : [])], p));
+    if (!excluded) overlay.append(keepVeil(p, rules, reading, newFigure?.page === n ? [newFigure.z] : []) || "");
     ruleZones.forEach((z) => {
       if (!["keep", "important", "exclude"].includes(z.mode)) return;
       overlay.append(box(el("div", { class: `prep-zone ${z.mode}` },
@@ -2815,7 +2822,9 @@ async function prepareSection(c) {
       else if (state.out && !hasText && !p.needs_ocr) toggle = el("button", { type: "button", class: "small", onclick: () => { rules.pages[n] = "include"; drawPage(n); refreshBar(); } }, "Réintégrer la page");
       else toggle = el("button", { type: "button", class: "small", onclick: () => { rules.pages[n] = "exclude"; drawPage(n); refreshBar(); } }, "Exclure la page");
     }
+    const out = state.out && !hasText && !state.unread;
     const overlay = el("div", { class: "prep-overlay" });
+    if (!out && rule !== "exclude") overlay.append(keepVeil(p, rules, reading, occlusionsOn(reading, n)) || "");
     for (const line of p.lines) {
       let cls = null, title = null;
       if (DECISION_LABEL[line.decision]) { cls = `removed ${line.decision}`; title = DECISION_LABEL[line.decision]; }
@@ -2851,7 +2860,7 @@ async function prepareSection(c) {
           onclick: () => setWide(true, n) }, "Agrandir"), readButton(n, read, rule), toggle),
       read?.job === "failed" ? failureNote(read, "La lecture") : null,
       el("div", { class: hasText ? "prep-read" : "" },
-        el("div", { class: "prep-view" }, el("div", { class: `prep-sheet${state.out && !hasText && !state.unread ? " out" : ""}` }, img, overlay)),
+        el("div", { class: "prep-view" }, el("div", { class: `prep-sheet${out ? " out" : ""}` }, img, overlay)),
         hasText ? pageEditor(n, read) : null),
       ...figures.map(figurePanel), ...interest.map(interestPanel), ...hidden.map(occlusionPanel));
   }
@@ -3048,6 +3057,13 @@ async function prepareSection(c) {
   // Figures whose labels are hidden (Image Occlusion): the model proposes the masks, the user corrects and validates them.
   const occlusionsOn = (r, n) => r.occlusions.filter((o) => o.page === n);
 
+  async function addKept({ page, x0, y0, x1, y1 }) {  // as in the reader
+    try {
+      await post(`/documents/${c.id}/zones`, { page, kind: "keep", x0, y0, x1, y1 });
+      toast("Lecture du passage demandée au modèle.");
+      await refreshReading();
+    } catch (e) { toast(e.message, "error"); }
+  }
   async function addOcclusion(z) {
     try {
       await post(`/documents/${c.id}/occlusions`, z);
@@ -3253,6 +3269,7 @@ async function prepareSection(c) {
       for (const k of ["x0", "y0", "x1", "y1"]) z[k] = Math.round(z[k] * 10) / 10;
       if (mode === "describe") { addFigure(z); return; }  // not a rule: sent at once
       if (mode === "occlude") { addOcclusion(z); return; }
+      if (mode === "keep" && readByModel(p, reading)) { addKept(z); return; }  // a rule would do nothing there
       rules.zones.push(z);
       drawPage(n);
       refreshBar();
