@@ -50,6 +50,28 @@ SCHEMA = {
     },
     "required": ["blocks"],
 }
+# For an attempt after a failure (`retried`): a table as rows of cells, in a limited number. Written as Markdown in one
+# text, a table with merged cells can make the model add empty cells without end. Not at the first attempt: the rows of a
+# table with nested headers may be shifted by a column, where the Markdown is right.
+MAX_ROWS, MAX_COLUMNS = 80, 20
+_BLOCK = SCHEMA["properties"]["blocks"]["items"]
+ROWS_SCHEMA = {
+    "type": "object",
+    "properties": {"blocks": {"type": "array", "items": {"anyOf": [
+        {**_BLOCK, "properties": {**_BLOCK["properties"],
+                                  "type": {"type": "string", "enum": [t for t in BLOCK_TYPES if t != "table"]}}},
+        {
+            "type": "object",
+            "properties": {
+                "type": {"type": "string", "enum": ["table"]},
+                "rows": {"type": "array", "maxItems": MAX_ROWS,
+                         "items": {"type": "array", "maxItems": MAX_COLUMNS, "items": {"type": "string"}}},
+            },
+            "required": ["type", "rows"],
+        },
+    ]}}},
+    "required": ["blocks"],
+}
 
 
 ZONE_SCHEMA = {"type": "object", "properties": {"description": {"type": "string"}}, "required": ["description"]}
@@ -64,7 +86,7 @@ class ReadingError(ValueError):
 
 
 def prompt(folder: str = "ocr") -> tuple[str, str]:
-    """(version, text) of the latest prompts/<ocr|zone|occlusion>/<version>.md (by name)."""
+    """(version, text) of the latest prompts/<ocr|ocr-rows|zone|occlusion>/<version>.md (by name)."""
     files = sorted((PROMPTS_DIR / folder).glob("*.md"), key=lambda p: p.stem)
     if not files:
         raise ReadingError(f"prompt de lecture introuvable (prompts/{folder})")
@@ -190,6 +212,25 @@ def cancel(conn: sqlite3.Connection, doc_id: int) -> int:
                         (doc_id,)).rowcount
 
 
+RETRY_TEMPERATURE = 0.3
+
+
+def retried(request: LLMRequest, attempt: int) -> LLMRequest:
+    """The request of an `ocr` job at this attempt. At temperature 0 the model would give the same unusable answer again.
+    A page or a passage: its tables asked as rows of cells (ROWS_SCHEMA), then warmer too; the others: warmer."""
+    if attempt < 2:
+        return request
+    update: dict[str, Any] = {"temperature": RETRY_TEMPERATURE}
+    if request.output_schema == SCHEMA:
+        try:
+            system = prompt("ocr-rows")[1]
+        except ReadingError:  # a prompts folder of the user's, without it
+            return request.model_copy(update=update)
+        update = {"output_schema": ROWS_SCHEMA, "temperature": 0 if attempt == 2 else RETRY_TEMPERATURE,
+                  "messages": [m.model_copy(update={"content": system}) if m.role == "system" else m for m in request.messages]}
+    return request.model_copy(update=update)
+
+
 def attach_images(conn: sqlite3.Connection, settings: Settings, request: LLMRequest) -> LLMRequest:
     """Replace the page references by the rendered pages (base64 JPEG). RenderError when impossible."""
     if not any(i.startswith(("page:", "zone:", "occlusion:")) for m in request.messages for i in m.images):
@@ -221,6 +262,19 @@ def attach_images(conn: sqlite3.Connection, settings: Settings, request: LLMRequ
 # --- result ------------------------------------------------------------------------------------
 
 
+def table_markdown(rows: Any) -> str:
+    """The rows of a table as Markdown, the first one its header: as many cells in each, without the empty rows nor the
+    empty columns at the end."""
+    table = [[" ".join(c.split()).replace("|", "\\|") if isinstance(c, str) else "" for c in row]
+             for row in (rows if isinstance(rows, list) else []) if isinstance(row, list)]
+    table = [row for row in table if any(row)]
+    width = max((i + 1 for row in table for i, c in enumerate(row) if c), default=0)
+    if not width:
+        return ""
+    lines = ["| " + " | ".join((row + [""] * width)[:width]) + " |" for row in table]
+    return "\n".join([lines[0], "|" + "---|" * width, *lines[1:]])
+
+
 def to_markdown(data: dict) -> str:
     """The blocks as Markdown: what the user corrects, and what the chunking parses back."""
     blocks = data.get("blocks")
@@ -228,6 +282,9 @@ def to_markdown(data: dict) -> str:
         raise InvalidResult('clé "blocks" absente ou invalide')
     out = []
     for b in blocks:
+        if isinstance(b, dict) and b.get("type") == "table" and "rows" in b:  # ROWS_SCHEMA
+            out += filter(None, [table_markdown(b["rows"])])
+            continue
         if not isinstance(b, dict) or b.get("type") not in BLOCK_TYPES or not isinstance(b.get("text"), str):
             continue
         lines = [line.rstrip() for line in b["text"].strip().splitlines() if line.strip()]
@@ -263,6 +320,8 @@ def handle_result(conn: sqlite3.Connection, job: sqlite3.Row, raw: Any, now: int
     if len(text) > MAX_TEXT_CHARS:
         raise InvalidResult("texte lu anormalement long")
     version = conn.execute("SELECT json_extract(?, '$.prompt_version')", (job["context_json"],)).fetchone()[0]
+    if any(isinstance(b, dict) and "rows" in b for b in data.get("blocks") or []):
+        version = prompt("ocr-rows")[0]  # read by a later attempt (`retried`)
     if job["zone_id"] is not None:
         if zone is None:
             return  # removed meanwhile

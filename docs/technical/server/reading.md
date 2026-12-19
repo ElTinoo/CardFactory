@@ -1,8 +1,8 @@
 ---
 title: Reading pages
 tags: [server, extraction, llm, ui]
-sources: [server/app/reading.py, server/app/pipeline/render.py, server/app/pipeline/render_child.py, server/app/pipeline/images_child.py, server/app/db/migrations/0013_reading.sql, server/app/db/migrations/0014_zones.sql, prompts/ocr/, prompts/zone/, server/app/db/migrations/0027_figure_purpose.sql]
-updated: 2026-12-17
+sources: [server/app/reading.py, server/app/pipeline/render.py, server/app/pipeline/render_child.py, server/app/pipeline/images_child.py, server/app/db/migrations/0013_reading.sql, server/app/db/migrations/0014_zones.sql, prompts/ocr/, prompts/ocr-rows/, prompts/zone/, server/app/db/migrations/0027_figure_purpose.sql]
+updated: 2026-12-19
 ---
 
 # Reading pages
@@ -19,10 +19,23 @@ that of the images, since the PDF differs at each run. The rest of the app only 
 `start` queues an `ocr` job per page (`jobs.document_id`, `page_no`), skipping pages already queued. The payload's
 image is a **reference**, `page:<document>:<number>`: `attach_images` renders the page (JPEG, `IMAGE_WIDTH` 1600) when
 the worker leases the job, so the database holds no picture. If the render fails, the job fails with its reason.
-Prompt: the last file by name in `prompts/ocr/`; its name is recorded as `prompt_version`. No thinking, temperature 0.
+Prompt: the last file by name in `prompts/ocr/`; its name is recorded as `prompt_version`. No thinking, temperature 0
+at the first attempt; the next ones differ ([A retry](#a-retry)), as the same request would fail the same way.
 
 `handle_result` turns the typed blocks into Markdown (`to_markdown`; figures become `[Figure] …`) and stores it in
 `page_texts`, not validated. A truncated or invalid answer is retried by the queue.
+
+### A retry
+`retried` changes the request when the job is leased again (the payload stays the first one's). A page or a passage: the
+prompt of `prompts/ocr-rows/` and `ROWS_SCHEMA`, where a table is `rows` of cells whose number the schema limits
+(`MAX_ROWS`, `MAX_COLUMNS`), written as Markdown by the server (`table_markdown`); temperature 0, then 0.3. A figure or
+labels: temperature 0.3. `prompt_version` says when a table was read that way.
+
+Why: a table with merged cells, as one Markdown text, could make the model write empty cells without end (Ollama then
+cuts the answer, or it reaches `MAX_TOKENS`). Two pages of a 356-page manual (of 161 read) failed so, the same way at every
+attempt. A better wording of the prompt was not enough: one of them still failed with one wording out of two. Not at the
+first attempt: of 10 pages already read well, one got two rows shifted by a column (a header column split in two lower
+down), where the Markdown was right. So a table read by a retry deserves a closer check.
 
 A reading that failed (its last job `failed`: page, figure or labels) carries `failure` in `state`: the attempts and
 the last answer the model gave (`result_json` of the job, kept by the queue even when the hook refused it; at most

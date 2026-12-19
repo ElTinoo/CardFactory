@@ -7,6 +7,7 @@ import pymupdf
 import pytest
 
 from app import reading
+from app.llm.request import LLMRequest, Message
 from app.pipeline import pdf
 from app.queue import InvalidResult
 from tests.gen_helpers import raw
@@ -199,6 +200,32 @@ def test_failures_cancel_and_refusals(app_client, db, settings):
     assert db.execute("SELECT (SELECT COUNT(*) FROM jobs) + (SELECT COUNT(*) FROM page_texts)").fetchone()[0] == 0
 
 
+def test_a_retry_does_not_ask_the_same_thing_again(app_client):
+    """At temperature 0, the same page gives the same unusable answer: the next attempts ask the tables as rows of cells."""
+    doc = scanned(app_client, 1)
+    assert app_client.post(f"/api/documents/{doc}/reading", json={"pages": [1]}).json() == {"jobs": 1}
+    asked = []
+    for attempt in (1, 2, 3):
+        job = lease(app_client)[0]
+        body = job["request"]["body"]
+        asked.append((body["options"]["temperature"], body["format"] == reading.ROWS_SCHEMA, "`rows`" in body["messages"][0]["content"]))
+        assert body["messages"][1]["images"][0].startswith("/9j/")  # the page, at every attempt
+        if attempt < 3:
+            answer(app_client, job, '{"blocks": [{"type": "table", "level": 0, "text": "| a | | | |')  # cut by the engine
+    assert asked == [(0, False, False), (0, True, True), (0.3, True, True)]
+    assert answer(app_client, job, {"blocks": [{"type": "heading", "level": 1, "text": "Titre"},
+                                               {"type": "table", "rows": [["a", "b"], ["1", "2"]]}]}).json()["status"] == "done"
+    page = app_client.get(f"/api/documents/{doc}/reading").json()["pages"]["1"]
+    assert page["text"] == "# Titre\n\n| a | b |\n|---|---|\n| 1 | 2 |"
+    assert page["prompt_version"] == reading.prompt("ocr-rows")[0]
+
+
+def test_the_retry_of_a_figure_is_only_warmer():
+    request = LLMRequest(messages=[Message(role="system", content="s")], output_schema=reading.ZONE_SCHEMA, num_ctx=8192, temperature=0)
+    assert reading.retried(request, 1) is request
+    assert reading.retried(request, 2) == request.model_copy(update={"temperature": 0.3})
+
+
 def test_a_text_changed_during_the_extraction_is_not_lost(app_client, db):
     doc = scanned(app_client, 1)
     app_client.post(f"/api/documents/{doc}/reading", json={})
@@ -245,6 +272,16 @@ def test_to_markdown_ignores_bad_blocks_and_refuses_bad_answers():
 
 
 # --- figures -------------------------------------------------------------------------------------
+
+
+def test_a_table_comes_as_rows_of_cells():
+    table = lambda *rows: reading.to_markdown({"blocks": [{"type": "table", "rows": list(rows)}]})  # noqa: E731
+    assert table(["Classe", "Durée\nde validité", "", ""], ["", "Début", "Fin"], ["", ""], ["SEP", "a|b", "31/08/03", " "]) == (
+        "| Classe | Durée de validité |  |\n|---|---|---|\n|  | Début | Fin |\n| SEP | a\\|b | 31/08/03 |")
+    assert table(["", ""], []) == "" and table() == "" and table("x", [1, None]) == ""
+    # never cells without end: the schema limits them, and the answer fits in the tokens allowed
+    rows = reading.ROWS_SCHEMA["properties"]["blocks"]["items"]["anyOf"][1]["properties"]["rows"]
+    assert rows["maxItems"] * rows["items"]["maxItems"] * 4 < reading.MAX_TOKENS
 
 
 def described(client, job, text="The zone is 10 NM wide.\n\n- height: 2500 FT"):

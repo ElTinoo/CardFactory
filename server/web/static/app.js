@@ -2594,6 +2594,7 @@ function failureNote(e, what) {
   const why = error.startsWith("réservation expirée") ? "Le worker n'a pas rendu de résultat à temps : il s'est peut-être arrêté, ou le modèle est trop lent pour cette page."
     : error.startsWith("moteur") ? "Le moteur du modèle a renvoyé une erreur (modèle absent, mémoire insuffisante…). Le journal du worker en dit plus."
       : f.done_reason === "length" ? "Le modèle a atteint la longueur maximale de réponse sans finir : la page est peut-être très dense, ou il s'est mis à répéter le même passage."
+        : error.includes("n'est pas du JSON") && f.answer ? "La réponse s'arrête au milieu : le modèle s'est sans doute mis à répéter la même chose, et le moteur l'a interrompu. Relancez la lecture, ou entourez les passages utiles avec « Garder »."
         : error.startsWith("résultat invalide") ? "Le modèle a répondu, mais pas dans la forme attendue."
           : null;
   return el("div", { class: "failure stack-tight" },

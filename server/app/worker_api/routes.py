@@ -171,6 +171,8 @@ def lease(
             queue.fail(conn, j.id, f"image de la page : {exc}", retryable=False, now=now(), max_attempts=settings.max_attempts)
             log.warning("job %d: page image unavailable: %s", j.id, exc)
             continue
+        if j.kind == "ocr":
+            request = reading.retried(request, j.attempt)
         out.append(LeasedJobOut(
             id=j.id, kind=j.kind, model=j.model, attempt=j.attempt, lease_until=j.lease_until,
             request=llm.translate(settings.worker_engine, j.model, request),

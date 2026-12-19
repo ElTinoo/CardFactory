@@ -4,6 +4,11 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+### Fixed
+- **Pages with a table that the model could not read**: on a table with merged cells, it could write empty cells without
+  end, at each of the three attempts. An attempt after a failure no longer asks exactly the same thing: it
+  reads a table as rows of cells, in a limited number. Read the failed pages again to benefit from it.
+
 ## [0.10.0] — 2026-12-18
 
 A simpler document page, a timeline of the parts, images on the cards, and a scanned document read and checked in the
