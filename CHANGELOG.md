@@ -4,6 +4,12 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+## [0.10.2] — 2026-12-19
+
+The reader shows what "Garder" leaves out. **Upgrading from 0.10.1**: set `CARDFACTORY_IMAGE_TAG=0.10.2` in `.env` and
+rebuild (`docs/deployment.md`, "Updates"). The database does not change (schema v27). The workers of 0.9.0 to 0.10.1
+keep working.
+
 ### Changed
 - **Reader**: once a zone is circled with "Garder", the rest of the page is hatched, like a page excluded, to show that it
   gives no card. The images circled stay clear: they are still used.
