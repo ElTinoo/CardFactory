@@ -4,7 +4,12 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
-The database is migrated at the first start (schema v28: a new table, nothing else changes); going back needs the backup.
+## [0.11.0] — 2026-12-20
+
+A journal of the tasks, to see what the model does and where a problem is. **Upgrading from 0.10.2**: back up, set
+`CARDFACTORY_IMAGE_TAG=0.11.0` in `.env` and rebuild (`docs/deployment.md`, "Updates"). The database is migrated at the
+first start (schema v28: a new table, nothing else changes); going back needs the backup. The workers of 0.9.0 to 0.10.2
+keep working.
 
 ### Added
 - **A journal of the tasks**: "Voir le journal des tâches" in a document, or from the worker's panel for every document.
