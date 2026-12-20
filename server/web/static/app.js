@@ -28,6 +28,7 @@ const routes = [
   [/^#\/lab\/sets\/new$/, () => testSetEditor()],
   [/^#\/lab\/sets\/(\d+)$/, (id) => testSetView(Number(id))],
   [/^#\/lab\/drafts\/(\d+)$/, (id) => profileEditor(null, Number(id))],
+  [/^#\/journal$/, () => journalView()],
   [/^#\/status$/, () => { location.hash = "#/"; openStatus(); return Promise.resolve(); }],  // the old status page
 ];
 
@@ -184,7 +185,8 @@ function statusPanel(o, w, a) {
   return el("div", { class: "status-panel", role: "dialog", "aria-label": "État" },
     el("section", {}, el("h3", {}, "Worker"), el("p", { class: "small" }, w.text),
       vendor ? el("p", { class: "tiny muted" }, vendor) : null,
-      el("p", { class: "tiny muted" }, `Jobs en attente : ${o.jobs.pending} · en cours : ${o.jobs.leased} · échoués : ${o.jobs.failed}`)),
+      el("p", { class: "tiny muted" }, `Jobs en attente : ${o.jobs.pending} · en cours : ${o.jobs.leased} · échoués : ${o.jobs.failed}`),
+      el("p", { class: "small" }, el("a", { href: "#/journal" }, "Voir le journal"))),
     queueSection(o.queue),
     el("section", {}, el("h3", {}, "Anki"), el("p", { class: "small" }, a.text), el("div", { class: "row" }, sync)),
     el("section", {}, el("div", { class: "row" }, el("span", { class: "spacer" }),
@@ -234,6 +236,182 @@ offline.listeners.push((isOffline) => {
   if (isOffline) banner.textContent = "Hors ligne : le serveur ne répond pas.";
   else refreshStatus();
 });
+
+// --- the journal of the tasks: what happened to each one, attempt by attempt ----------------------
+
+const JOURNAL_WHAT = { facts: "Faits", cards: "Cartes", single: "Cartes", trial: "Essai du laboratoire", match: "Schéma et cartes déjà faites",
+  page: "Lecture", zone: "Zone entourée", occlusion: "Étiquettes d'une image", embed: "Comparaison de cartes" };
+const JOURNAL_END = ["done", "retry", "failed", "stopped"];
+const stored = (key) => { try { return localStorage.getItem(key) === "1"; } catch { return false; /* private mode */ } };
+const store = (key, on) => { try { localStorage.setItem(key, on ? "1" : ""); } catch { /* private mode */ } };
+let journalOpen = false;  // in a document: kept from one tab to the next
+
+const seconds = (s) => (s < 60 ? `${Math.round(s)} s` : duration(Math.round(s)));
+function clockTime(at, now) {
+  const d = new Date(at * 1000), today = new Date(now * 1000).toDateString() === d.toDateString();
+  return `${today ? "" : `${d.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" })} `}${d.toLocaleTimeString("fr-FR")}`;
+}
+const journalPages = (j) => (!j.pages ? "" : j.pages[0] === j.pages[1] ? `p. ${j.pages[0]}` : `p. ${j.pages[0]}–${j.pages[1]}`);
+const answerText = (e) => `Réponse${e.seconds == null ? "" : ` en ${seconds(e.seconds)}`}${e.tokens_out == null ? "" : ` (${e.tokens_out} tokens)`}`;
+
+function eventText(e, j) {
+  if (e.event === "leased") return `Essai ${e.attempt} : envoyé au modèle ${j.model}`;
+  if (e.event === "loading") return "Chargement du modèle en mémoire…";
+  if (e.event === "running") return "Modèle chargé, réponse en cours";
+  if (e.event === "answer") return answerText(e);
+  if (e.event === "done") return `✓ Terminé${e.detail ? ` : ${e.detail}` : ""}`;
+  if (e.event === "retry") return `⚠ Essai ${e.attempt} refusé : ${reason(e.detail)}. La tâche sera réessayée.`;
+  if (e.event === "failed") return `✗ Échec : ${reason(e.detail)}`;
+  return `Arrêtée : ${e.detail}`;
+}
+const reason = (detail) => (detail || "raison inconnue").replace(/^résultat invalide : /, "");
+const eventClass = (e) => (e === "retry" ? "warned" : e === "failed" ? "bad" : e === "done" ? "good" : "");
+
+// One line per event, in the order of the clock. A task from before the journal has its end only.
+function simpleLines(data, all) {
+  const lines = [];
+  for (const j of data.jobs) {
+    const label = [`Tâche ${j.id}`, JOURNAL_WHAT[j.what], all && j.title ? `« ${j.title} »` : null, j.chunk ? `morceau ${j.chunk}` : null, journalPages(j) || null].filter(Boolean).join(" · ");
+    const events = j.events.length ? j.events : j.finished_at ? [{ event: j.status, at: j.finished_at, attempt: j.attempts, detail: j.note }] : [];
+    for (const e of events) lines.push({ at: e.at, cls: eventClass(e.event), label, text: eventText(e, j) });
+  }
+  return lines.sort((a, b) => a.at - b.at);  // stable: the events of a same second stay in order
+}
+
+// One line per request (an attempt of a task).
+function requestLines(data, all) {
+  const lines = [];
+  for (const j of data.jobs) {
+    const attempts = [...new Set(j.events.map((e) => e.attempt))];
+    for (const n of attempts.length ? attempts : [j.attempts]) {
+      const events = j.events.filter((e) => e.attempt === n);
+      const answer = events.find((e) => e.event === "answer"), end = events.findLast((e) => JOURNAL_END.includes(e.event));
+      const last = n === j.attempts;
+      const state = end?.event || (!last ? "retry" : j.status);
+      const note = end ? end.detail : last ? j.note : null;
+      const took = answer?.seconds != null ? ` ${seconds(answer.seconds)}` : "";
+      const result = state === "done" ? `✓${took}${note ? ` · ${note}` : ""}`
+        : state === "retry" ? `⚠ essai ${n} refusé${took ? ` (${took.trim()})` : ""} : ${reason(note)}`
+          : state === "failed" ? `✗ échec${n > 1 ? ` à l'essai ${n}` : ""} : ${reason(note)}`
+            : state === "stopped" ? `arrêtée : ${note}`
+              : state === "leased" ? `… en cours${j.started_at ? `, ${seconds(Math.max(0, data.now - j.started_at))}` : ""}${n > 1 ? ` (essai ${n})` : ""}` : "… en attente";
+      lines.push({ key: `${j.id}/${n}`, job: j, at: events[0]?.at ?? j.started_at ?? j.finished_at ?? 0, events, answer, result, cls: eventClass(state),
+        place: `[${j.n}/${j.total}]`, what: [JOURNAL_WHAT[j.what], all && j.title ? `« ${j.title} »` : null, journalPages(j) || null].filter(Boolean).join(" · "),
+        excerpt: j.excerpt, asksAnswer: last && ["failed", "retry"].includes(state) && (!!answer || !events.length) });
+    }
+  }
+  return lines.sort((a, b) => a.at - b.at);
+}
+
+/** The journal of a document (or of every one: `docId` null), following the tasks while it is on the page. */
+function journalPanel(docId = null) {
+  const all = docId == null;
+  let problems = false, detailed = stored("journal-detailed"), withExcerpts = false, data = null, drawn = "", timer = null, asked = 0;
+  const opened = new Set(), answers = new Map();  // the lines unfolded, the answers asked for: kept when the list is redrawn
+  const list = el("ol", { class: "journal-list", "aria-label": "Journal des tâches" });
+  const status = el("p", { class: "small journal-status", role: "status" });
+  const check = (id, label, on, change) => el("label", { class: "row small check", for: id }, el("input", { type: "checkbox", id, checked: on,
+    onchange: (e) => change(e.target.checked) }), label);
+  const excerptsBox = check("journal-excerpts", "Inclure les extraits dans la copie", false, (on) => { withExcerpts = on; });
+  excerptsBox.hidden = !detailed;
+  const node = el("div", { class: "journal-panel" },
+    el("div", { class: "row journal-tools" },
+      check("journal-problems", "Problèmes seulement", false, (on) => { problems = on; refresh(); }),
+      check("journal-detailed", "Détaillé", detailed, (on) => { detailed = on; store("journal-detailed", on); excerptsBox.hidden = !on; if (data) draw(); refresh(); }),
+      excerptsBox, el("span", { class: "spacer" }),
+      el("button", { type: "button", class: "small", id: "journal-copy", onclick: copy }, "Copier")),
+    status, list);
+
+  async function copy() {
+    if (!data) return;
+    const lines = detailed
+      ? requestLines(data, all).flatMap((l) => [[clockTime(l.at, data.now), l.place, l.what, withExcerpts && l.excerpt ? `« ${l.excerpt} »` : null, l.result].filter(Boolean).join("  "),
+        ...l.events.map((e) => `    ${clockTime(e.at, data.now)}  ${eventText(e, l.job)}`)])
+      : simpleLines(data, all).map((l) => `${clockTime(l.at, data.now)}  ${l.label}  ${l.text}`);
+    try { await navigator.clipboard.writeText([status.textContent, ...lines].filter(Boolean).join("\n")); toast("Journal copié."); }
+    catch { toast("Copie refusée par le navigateur : sélectionnez le texte du journal.", "error"); }
+  }
+
+  // Why nothing moves, or what the worker is on.
+  function statusLine(o) {
+    const running = data.jobs.filter((j) => j.status === "leased").length;
+    const again = data.jobs.filter((j) => j.status === "pending").length;
+    const waiting = data.waiting + again;
+    if (!running && !waiting) return "Aucune tâche en cours.";
+    const parts = [running ? `${plural(running, "tâche", "tâches")} en cours` : null, waiting ? `${plural(waiting, "tâche", "tâches")} en attente` : null];
+    const counts = `${parts.filter(Boolean).join(", ")}.`;
+    if (!o) return counts;
+    const models = [...data.waiting_models, ...data.jobs.filter((j) => j.status === "pending").map((j) => j.model)];
+    const missing = o.worker && o.worker.seconds_ago <= 120 && o.worker.models.length ? [...new Set(models)].filter((m) => !o.worker.models.includes(m)) : [];
+    return `${counts} ${workerState(o).text}${missing.length ? ` Modèle absent du worker : ${missing.join(", ")}.` : ""}`;
+  }
+
+  function requestRow(l) {
+    const a = l.answer || {};
+    const facts = [["Tâche", `${l.job.id}, modèle ${l.job.model}`], ["Tokens envoyés", a.tokens_in], ["Tokens reçus", a.tokens_out],
+      ["Chargement du modèle", a.load_seconds == null ? null : `${String(a.load_seconds).replace(".", ",")} s`],
+      ["Arrêt du modèle", a.done_reason === "length" ? "limite de tokens atteinte" : a.done_reason === "stop" ? "réponse finie" : a.done_reason]].filter(([, v]) => v != null);
+    const slot = el("div", {});
+    const showAnswer = () => clear(slot, answers.get(l.job.id) ? el("pre", {}, answers.get(l.job.id)) : el("p", { class: "muted small" }, "Le modèle n'a rien répondu."));
+    if (answers.has(l.job.id)) showAnswer();
+    const row = el("details", { class: "journal-row model-answer", open: opened.has(l.key), ontoggle: () => { if (row.open) opened.add(l.key); else opened.delete(l.key); } },
+      el("summary", {}, el("span", { class: "journal-time" }, l.at ? clockTime(l.at, data.now) : ""), el("span", { class: "journal-place" }, l.place),
+        el("span", { class: "journal-what" }, l.what), l.excerpt ? el("span", { class: "journal-excerpt" }, `« ${l.excerpt} »`) : null,
+        el("span", { class: `journal-result ${l.cls}` }, l.result)),
+      el("dl", { class: "journal-facts small" }, facts.map(([k, v]) => el("div", {}, el("dt", {}, k), el("dd", {}, String(v))))),
+      el("ul", { class: "small" }, l.events.map((e) => el("li", { class: eventClass(e.event) }, `${clockTime(e.at, data.now)}  ${eventText(e, l.job)}`))),
+      l.asksAnswer ? el("button", { type: "button", class: "small", onclick: async () => {
+        try { answers.set(l.job.id, (await get(`/journal/${l.job.id}/answer`)).answer); showAnswer(); } catch (e) { toast(e.message, "error"); }
+      } }, "Voir la dernière réponse du modèle") : null, slot);
+    return el("li", {}, row);
+  }
+
+  function draw() {
+    const signature = JSON.stringify([data.jobs, data.more, problems, detailed, data.jobs.some((j) => j.status === "leased") && detailed ? data.now : 0]);
+    if (signature === drawn) return;  // nothing new: a selection in the list stays
+    drawn = signature;
+    const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 40, top = list.scrollTop;
+    const rows = detailed ? requestLines(data, all).map(requestRow)
+      : simpleLines(data, all).map((l) => el("li", { class: "journal-line" }, el("span", { class: "journal-time" }, clockTime(l.at, data.now)),
+        el("span", { class: "journal-what" }, l.label), el("span", { class: `journal-result ${l.cls}` }, l.text)));
+    clear(list, data.more ? el("li", { class: "tiny muted" }, "Les tâches plus anciennes ne sont pas montrées.") : null,
+      rows.length ? rows : el("li", { class: "small muted" }, problems ? "Aucun problème." : "Aucune tâche lancée pour l'instant."));
+    list.scrollTop = atEnd ? list.scrollHeight : top;  // follows the end, unless the user went up
+  }
+
+  async function refresh() {
+    clearTimeout(timer);
+    const mine = ++asked;
+    const query = new URLSearchParams({ problems, excerpts: detailed, ...(all ? {} : { document_id: docId }) });
+    try {
+      const [next, o] = await Promise.all([get(`/journal?${query}`), refreshStatus()]);
+      if (mine !== asked || !node.isConnected) return;  // another filter asked since, or the panel is closed
+      data = next;
+      draw();
+      status.textContent = statusLine(o);
+    } catch (e) { if (mine !== asked || !node.isConnected) return; status.textContent = e.message; }
+    const busy = data && (data.waiting || data.jobs.some((j) => ["leased", "pending"].includes(j.status)));
+    timer = setTimeout(() => { if (node.isConnected) refresh(); }, busy ? 2500 : 6000);
+  }
+  setTimeout(refresh);
+  return node;
+}
+
+// In a document, under its head: folded, opened when wanted.
+function journalBox(id) {
+  const slot = el("div", {});
+  const box = el("details", { class: "journal", open: journalOpen, ontoggle: () => {
+    journalOpen = box.open;
+    if (!box.open) clear(slot); else if (!slot.firstChild) slot.append(journalPanel(id));
+  } }, el("summary", { class: "small" }, "Voir le journal des tâches"), slot);
+  return box;
+}
+
+async function journalView() {
+  clear(main, el("a", { href: "#/", class: "small" }, "← Vos documents"), el("h1", {}, "Journal des tâches"),
+    el("p", { class: "small muted" }, "Ce que le modèle a fait, essai par essai, tous documents confondus. Gardé 30 jours."),
+    el("section", { class: "panel" }, journalPanel()));
+}
 
 // --- stages of a document ----------------------------------------------------------------------
 
@@ -642,7 +820,7 @@ async function documentView(id, section, part = null, page = null) {
     el("a", { class: `chip${key === section ? " active-chip" : ""}`, href: `#/doc/${id}/${key}`, "aria-current": key === section ? "page" : null }, label))) : null;
   clear(main,
     el("a", { href: "#/", class: "small" }, "← Vos documents"),
-    docHead(ctx), nav, sub,
+    docHead(ctx), journalBox(id), nav, sub,
     el("div", { class: "doc-layout" }, el("aside", { class: "doc-side" }), panel));
   await renderSection(section, ctx, panel);
   if (!stillHere()) return;

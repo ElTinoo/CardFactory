@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from fastapi import Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from app import documents, figures, lessons, progress, review, similar
+from app import documents, figures, journal, lessons, progress, review, similar
 from app.api import protected
 from app.config import Settings
 from app.deps import Clock, db_conn, get_app_settings, get_clock
@@ -197,6 +197,21 @@ def stop_batch(batch: int, conn: Conn, clock: Now) -> dict:
     if not stopped:
         raise HTTPException(404, "rien à arrêter : ce travail est déjà fini")
     return {"stopped": stopped}
+
+
+@protected.get("/journal", tags=["review"])
+def read_journal(conn: Conn, clock: Now, document_id: int | None = None, problems: bool = False, excerpts: bool = False) -> dict:
+    """What happened to the last tasks, attempt by attempt (`journal.read`)."""
+    return {"now": clock(), **journal.read(conn, doc_id=document_id, problems=problems, excerpts=excerpts)}
+
+
+@protected.get("/journal/{job_id}/answer", tags=["review"])
+def journal_answer(job_id: int, conn: Conn) -> dict:
+    """The last answer of the model for a task, as text (it comes from the model)."""
+    try:
+        return {"answer": journal.answer(conn, job_id)}
+    except LookupError:
+        raise HTTPException(404, "tâche introuvable") from None
 
 
 @protected.get("/overview", tags=["review"])

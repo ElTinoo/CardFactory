@@ -7,6 +7,7 @@ import json
 import sqlite3
 import statistics
 
+from app import journal
 from app import queue as jobs_queue
 from app.pipeline import generation
 
@@ -111,6 +112,8 @@ def stop(conn: sqlite3.Connection, batch: int, now: int) -> int:
             " WHERE j.batch = ? AND j.status IN ('pending', 'leased')", (batch,))}
         dropped = conn.execute(
             "DELETE FROM jobs WHERE batch = ? AND kind = 'ocr' AND status IN ('pending', 'leased')", (batch,)).rowcount
+        for j in conn.execute("SELECT id, attempts FROM jobs WHERE batch = ? AND status IN ('pending', 'leased')", (batch,)).fetchall():
+            journal.record(conn, j["id"], j["attempts"], "stopped", now, STOPPED)
         failed = conn.execute(
             "UPDATE jobs SET status = 'failed', lease_until = NULL, error = ?, finished_at = ?"
             " WHERE batch = ? AND kind != 'ocr' AND status IN ('pending', 'leased')", (STOPPED, now, batch)).rowcount

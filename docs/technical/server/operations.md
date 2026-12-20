@@ -2,7 +2,7 @@
 title: Operations
 tags: [server, ops, backup]
 sources: [server/app/ops.py, server/app/maintenance.py, server/app/logging_setup.py, deploy/backup.sh]
-updated: 2026-12-02
+updated: 2026-12-20
 ---
 
 # Operations
@@ -44,6 +44,8 @@ and ends with `selfcheck : OK` or a failure (exit code 1 if a blocking check fai
 | versions of `anki` and `pymupdf` | both | no |
 
 ## Purge of original PDFs — `maintenance.py`
+The same hourly run drops the [journal](journal.md) events older than 30 days.
+
 `Maintenance` runs `purge_due` at start and then hourly (`INTERVAL_SECONDS`): documents `in_anki` with
 `purge_after <= now` and `purged_at IS NULL` → the PDF file is deleted and `purged_at` set. Chunks, drafts and
 excerpts stay. A purged document can no longer be re-extracted (409). Disabled with `MAINTENANCE_ENABLED=false`.

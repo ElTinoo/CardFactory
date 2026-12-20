@@ -4,6 +4,15 @@ All notable changes are documented here. Versions follow [Semantic Versioning](h
 
 ## [Unreleased]
 
+The database is migrated at the first start (schema v28: a new table, nothing else changes); going back needs the backup.
+
+### Added
+- **A journal of the tasks**: "Voir le journal des tâches" in a document, or from the worker's panel for every document.
+  It shows live what each task does: attempts, time, tokens, why an answer was refused, and why nothing starts (worker
+  away, GPU busy, model missing). "Détaillé" has a line per request, with its place in the launch and the start of the
+  passage, and the model's last answer when it failed. "Problèmes seulement", and "Copier" to share it, without the text
+  of your documents unless you ask. Kept 30 days.
+
 ### Changed
 - **Preparation**: with "Ne garder que", the rest of the page is hatched, as in the reader.
 

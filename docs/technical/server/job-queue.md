@@ -2,7 +2,7 @@
 title: Job queue
 tags: [server, queue]
 sources: [server/app/queue.py, server/app/worker_api/routes.py, server/app/progress.py]
-updated: 2026-12-06
+updated: 2026-12-20
 ---
 
 # Job queue
@@ -21,7 +21,7 @@ State diagram: [Life cycles](../overview/lifecycles.md#job-jobsstatus).
 | `fail(conn, job_id, error, *, retryable, now, max_attempts)` | only for a `leased` job: back to `pending` if retryable and attempts left, else `failed`. |
 | `immediate(conn)` | context manager for `BEGIN IMMEDIATE … COMMIT` (rollback on exception). |
 
-Errors are cut to `MAX_ERROR_LENGTH` (4096). Job contents (prompts, answers) are never logged.
+Errors are cut to `MAX_ERROR_LENGTH` (4096). Job contents (prompts, answers) are never logged. Each change of state is written in the [journal](journal.md).
 
 ## Accepting a result
 `complete()` accepts a result when the job is `leased`, **or** `pending` with `attempts > 0` (its lease expired,

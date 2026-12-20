@@ -708,3 +708,20 @@ body.prep-wide .doc-head, body.prep-wide .doc-tabs, body.prep-wide .sub-tabs { d
   .reader-duo.with-text .reader-read { min-height: 0; }
   .reader-duo.with-text .reader-text { flex: 1; min-height: 50vh; }
 }
+
+/* the journal of the tasks */
+.journal { margin: 10px 0 4px; }
+.journal > summary { color: var(--muted); }
+.journal[open] { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; }
+h1 + p + .panel:has(.journal-panel) { margin-top: 14px; }
+.journal-panel { display: flex; flex-direction: column; gap: 8px; }
+.journal-tools { flex-wrap: wrap; gap: 6px 18px; }
+.journal-tools .check { align-items: center; } .journal-tools .check input { margin: 0; accent-color: var(--ink); }
+.journal-list { list-style: none; margin: 0; padding: 8px 10px; max-height: min(420px, 55vh); overflow: auto; background: var(--surface-2); border-radius: 10px; font-size: 13px; line-height: 1.5; }
+.journal-list ul { margin: 6px 0; padding-left: 18px; }
+.journal-line, .journal-row > summary { display: flex; flex-wrap: wrap; gap: 0 10px; padding: 3px 0; min-height: 0; overflow-wrap: anywhere; }
+.journal-time, .journal-place { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.journal-what { font-weight: 600; }
+.journal-excerpt { color: var(--muted); font-style: italic; }
+.journal-list .good { color: var(--stage-anki); } .journal-list .warned { color: var(--stage-review); } .journal-list .bad { color: var(--stage-error); }
+.journal-facts { display: flex; flex-wrap: wrap; gap: 2px 18px; margin: 4px 0; } .journal-facts div { display: flex; gap: 6px; } .journal-facts dt { color: var(--muted); } .journal-facts dd { margin: 0; }

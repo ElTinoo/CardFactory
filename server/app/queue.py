@@ -9,7 +9,7 @@ Rules:
 - a result for a job that is already done or failed is ignored; a result that
   arrives after its lease expired, while the job waits again, is accepted.
 
-Job contents (prompts, LLM answers) are never logged.
+Job contents (prompts, LLM answers) are never logged. What happens to a job is kept in its journal (app/journal.py).
 """
 
 import json
@@ -19,6 +19,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
+from app import journal
 from app.llm.request import EmbedRequest, LLMRequest
 
 KINDS = ("generate", "ocr", "embed")
@@ -117,6 +118,8 @@ def requeue_expired(conn: sqlite3.Connection, now: int, max_attempts: int) -> No
 
     Must be called inside a transaction.
     """
+    for r in conn.execute("SELECT id, attempts FROM jobs WHERE status = 'leased' AND lease_until <= ?", (now,)).fetchall():
+        journal.record(conn, r["id"], r["attempts"], "failed" if r["attempts"] >= max_attempts else "retry", now, LEASE_EXPIRED)
     conn.execute(
         "UPDATE jobs SET status = 'failed', lease_until = NULL, error = ?, finished_at = ?"
         " WHERE status = 'leased' AND lease_until <= ? AND attempts >= ?",
@@ -165,6 +168,8 @@ def lease(
             " RETURNING id, kind, model, attempts, lease_until, payload_json",
             [now + lease_seconds, now, *params, first["model"], max_jobs],
         ).fetchall()
+        for r in rows:
+            journal.record(conn, r["id"], r["attempts"], "leased", now)
 
     jobs = [
         LeasedJob(
@@ -208,8 +213,12 @@ def complete(
             " error = NULL, finished_at = ? WHERE id = ?",
             (raw, now, job_id),
         )
+        started = row["started_at"]
+        journal.record(conn, job_id, row["attempts"], "answer", now, seconds=None if started is None else max(0, now - started),
+                       **journal.measures(result))
         hook = (hooks or {}).get(row["kind"])
         if hook is None:
+            journal.record(conn, job_id, row["attempts"], "done", now)
             return Outcome(True, "done")
         conn.execute("SAVEPOINT result_hook")
         try:
@@ -218,7 +227,9 @@ def complete(
             conn.execute("ROLLBACK TO result_hook")
             conn.execute("RELEASE result_hook")
             error = f"résultat invalide : {exc}"[:MAX_ERROR_LENGTH]
-            if row["attempts"] < max_attempts:
+            retry = row["attempts"] < max_attempts
+            journal.record(conn, job_id, row["attempts"], "retry" if retry else "failed", now, error)
+            if retry:
                 conn.execute(
                     "UPDATE jobs SET status = 'pending', finished_at = NULL, error = ? WHERE id = ?", (error, job_id)
                 )
@@ -226,6 +237,8 @@ def complete(
             conn.execute("UPDATE jobs SET status = 'failed', error = ? WHERE id = ?", (error, job_id))
             return Outcome(True, "failed")
         conn.execute("RELEASE result_hook")
+        note = conn.execute("SELECT error FROM jobs WHERE id = ?", (job_id,)).fetchone()  # what the hook says of the answer
+        journal.record(conn, job_id, row["attempts"], "done", now, note and note["error"])
         return Outcome(True, "done")
 
 
@@ -237,7 +250,9 @@ def fail(
         row = _get(conn, job_id)
         if row["status"] != "leased":
             return Outcome(False, row["status"])
-        if retryable and row["attempts"] < max_attempts:
+        retry = retryable and row["attempts"] < max_attempts
+        journal.record(conn, job_id, row["attempts"], "retry" if retry else "failed", now, error)
+        if retry:
             conn.execute(
                 "UPDATE jobs SET status = 'pending', lease_until = NULL, error = ? WHERE id = ?",
                 (error, job_id),

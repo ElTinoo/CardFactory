@@ -2,7 +2,7 @@
 title: Database
 tags: [server, database]
 sources: [server/app/db/connection.py, server/app/db/migrate.py, server/app/db/migrations/]
-updated: 2026-12-17
+updated: 2026-12-20
 ---
 
 # Database
@@ -53,12 +53,13 @@ generation start.
 | 23 | `0023_figure_suggestions.sql` | `card_drafts.suggested_zone_id` (→ `page_zones`, `ON DELETE SET NULL`; index `card_drafts_suggested_zone`): a figure described after the card, proposed by the model ([Generation](generation.md#a-figure-described-after-the-cards)) |
 | 24 | `0024_strict_parts.sql` | no schema change: `strict_parts` in `prep_rules_json` of the documents without card nor generation job, `chunked` ones back to `uploaded` ([Parts](parts.md#strict-parts)) |
 | 25 | `0025_document_order.sql` | `documents.position`: the home page's order (ascending; `-id` for the existing documents, a new one gets the smallest minus 1) |
+| 28 | `0028_job_events.sql` | `job_events`: [Journal of the tasks](journal.md) |
 | 27 | `0027_figure_purpose.sql` | `page_zones.purpose` (`learn` for the existing zones, `illustrate`: [Reading pages](reading.md#figures)) |
 | 26 | `0026_reader.sql` | `page_zones.kind` (`figure` for the existing zones, `keep`, `important`: [Reading pages](reading.md#zones-of-interest-the-reader)), `documents.reader_page` (where the reader stopped) |
 | 11 | `0011_profile_origin.sql` | `profiles.origin` (`file` or `ui`), `profiles.updated_at` |
 | 10 | `0010_preparation.sql` | `documents.prep_rules_json`; `document_pages` rebuilt to accept `excluded = 'user'` |
 
-## Schema (current, v22)
+## Schema (current, v28)
 All tables are `STRICT`. Timestamps are integer Unix seconds (UTC). JSON columns are `TEXT` with `json_valid()` checks.
 
 ```mermaid
@@ -69,6 +70,7 @@ erDiagram
   chunks ||--o{ jobs : "chunk_id"
   chunks ||--o{ card_drafts : "chunk_id"
   jobs ||--o{ card_drafts : "job_id"
+  jobs ||--o{ job_events : "ON DELETE CASCADE"
 ```
 
 | Table | Key columns | Notes |
@@ -80,6 +82,7 @@ erDiagram
 | `occlusions` | `document_id`, `page_no`, `x0`…`y1` (points), `title`, `masks_json`, `hide_all`, `validated`, `anki_guid`, `anki_state`, `media_synced`, `exported_at` | [Figures with hidden labels](occlusion.md) |
 | `chunks` | UNIQUE (`document_id`, `idx`), `page_start`, `page_end`, `heading_path`, `text`, `state`, `part_no`, `part` | brought to the new text at each extraction ([Changing the text](changes.md)) |
 | `jobs` | `kind` (`generate`/`ocr`/`embed`), `model`, `payload_json` (an `LLMRequest`), `status`, `lease_until`, `attempts`, `result_json`, `error`, `chunk_id`, `context_json`, `document_id`, `page_no`, `zone_id` and `occlusion_id` (`ocr`), `batch` (the launch), `started_at` | `CHECK ((status='leased') = (lease_until IS NOT NULL))` |
+| `job_events` | `job_id`, `attempt`, `at`, `event`, `detail`, `data_json` | kept 30 days ([Journal](journal.md)) |
 | `card_drafts` | `note_type`, `fields_json`, `original_fields_json`, `tags`, `source_excerpt`, `importance`, `excerpt_found`, `status`, `anki_guid` UNIQUE, `anki_state`, `anki_note_id`, `reviewed_at`, `exported_at`, `text_hash`, `zone_id`, `figure_media_synced` | `fields_json` is plain text; HTML only at export; `zone_id`: the figure under the answer ([Generation](generation.md#figures-on-cards-appfigurespy)) |
 | `lessons` | `profile_id`, `draft_id`, `kind`, `note_type`, `before_json`, `after_json`, `reason`, `active`, `created_at` | an edited or rejected card shown to the model by its profile; a copy, it outlives the card ([Lessons](lessons.md)) |
 | `embeddings` | (`text_hash`, `model`) PK, `vector` | 512 `float16`, normalized |

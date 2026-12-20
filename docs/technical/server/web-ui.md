@@ -2,7 +2,7 @@
 title: Web UI (PWA)
 tags: [server, web, ui]
 sources: [server/web/]
-updated: 2026-12-19
+updated: 2026-12-20
 ---
 
 # Web UI (PWA)
@@ -230,6 +230,17 @@ when there are some (`maybeDuplicate`: not for a rejected card, nor for a review
   dragging). "Annuler la dernière décision" stays available.
 - A `busy` flag ignores further input while a decision is saved. A refused edit keeps its form open.
 - Keyboard hints are hidden on touch screens (`pointer: coarse`).
+
+### The journal
+`journalPanel(docId)`: under the head of a document, folded ("Voir le journal des tâches", kept open from one tab to the
+next), and for every document at `#/journal`, from the worker's panel. It asks `GET /journal` every 2.5 s while tasks wait
+or run, else every 6 s, until it leaves the page; it is not redrawn when nothing changed (a selection stays), and follows
+the end of the list unless the user went up. Above the list, what the worker is on, or why nothing starts (`workerState`,
+and the models the worker does not have).
+- **Simple**: one line per event (`simpleLines`). **"Détaillé"** (kept in `localStorage`): one line per request, with its
+  place `[12/40]`, the start of the passage and the result; unfolded, its measures, events and the model's last answer
+  (as text).
+- "Problèmes seulement"; "Copier" (as text, without the documents' text unless "Inclure les extraits").
 
 ## Safety rules
 - **Card text is never parsed as HTML**: `el()` and the helpers set `textContent` only. No `innerHTML` with data.

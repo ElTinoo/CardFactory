@@ -9,7 +9,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from app import llm, occlusion, queue, reading, runtime_settings, similar
+from app import journal, llm, occlusion, queue, reading, runtime_settings, similar
 from app.pipeline import generation
 from app.pipeline.render import RenderError
 from app.config import Settings
@@ -136,6 +136,9 @@ def activity(body: Activity, request: Request, conn: Conn, now: Now) -> dict[str
     started = known["started"] if known and known["job_id"] == body.job_id else t
     if started == t:  # the worker starts on this job now (it may have leased several at once)
         conn.execute("UPDATE jobs SET started_at = ? WHERE id = ? AND status = 'leased'", (t, body.job_id))
+    before = known["phase"] if started != t else None
+    if body.phase != before and (body.phase == "loading" or before == "loading"):
+        journal.phase(conn, body.job_id, body.phase, t)
     request.app.state.worker_activity[body.worker_id] = {"job_id": body.job_id, "phase": body.phase, "started": started, "at": t}
     return {"ok": True}
 

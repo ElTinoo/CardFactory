@@ -1,7 +1,7 @@
 ---
 title: CardFactory technical documentation
 tags: [index]
-updated: 2026-12-11
+updated: 2026-12-20
 ---
 
 # CardFactory technical documentation
@@ -26,6 +26,7 @@ and points to the source files. Keep it up to date with the code: see [Maintaini
 | [HTTP API](server/http-api.md) | every route, guards, error codes |
 | [Authentication](server/auth.md) | password hash, sessions, throttling, CSRF, CSP |
 | [Job queue](server/job-queue.md) | enqueue, lease, complete, fail, result hooks |
+| [Journal of the tasks](server/journal.md) | what happened to each job, attempt by attempt |
 | [LLM requests](server/llm-requests.md) | neutral `LLMRequest`, Ollama adapter |
 | [Extraction and chunking](server/extraction.md) | upload, child process, PDF rules |
 | [Highlighted passages](server/highlights.md) | what the learner highlighted is never dropped by the selection |

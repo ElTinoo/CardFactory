@@ -2,7 +2,7 @@
 title: HTTP API
 tags: [server, api]
 sources: [server/app/main.py, server/app/api/, server/app/worker_api/routes.py]
-updated: 2026-12-17
+updated: 2026-12-20
 ---
 
 # HTTP API
@@ -96,6 +96,8 @@ chunk_count, ocr_pages, drafts_total, drafts_to_review, purge_after, purged_at`.
 | POST | `/api/drafts/bulk` | `{"ids": [...≤1000], "action": accept|reject|reset}` → `{"updated"}` |
 | GET | `/api/documents/{id}/review` | `{document, part, counts, drafts}`; `?status=` and `?part=` (number of a part) filters; each draft has `part_no` (null once its passage is gone) and `part` |
 | POST | `/api/queue/{batch}/stop` | `{stopped}`: the jobs stopped ([Job queue](job-queue.md#batches-and-the-visible-queue)); 404 if nothing is left to stop |
+| GET | `/api/journal?document_id=&problems=&excerpts=` | `{now, jobs, more, waiting, waiting_models}`: the last tasks, attempt by attempt ([Journal](journal.md)); the start of each passage only with `excerpts=true` |
+| GET | `/api/journal/{job}/answer` | `{answer}`: the model's last answer for a task (4000 characters at most, null without one); 404 |
 | GET | `/api/overview` | `{now, version, revision, worker, jobs, queue, documents, cards_to_review, anki}` (status banner; `queue`: the launches still running, their progress and time left, `progress.queue`; `revision`: `CARDFACTORY_REVISION`, the commit of the image, or null) |
 
 ## Anki — `api/anki.py`

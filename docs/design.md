@@ -126,6 +126,8 @@ Implementation details (`server/app/queue.py`):
 - the request is **translated at lease time** for the worker's engine (`WORKER_ENGINE`, `ollama` in v0.1); the worker receives `{method, path, body}` and relays it as is;
 - without a configured `WORKER_TOKEN`, the worker API answers 503.
 
+**Journal** (`server/app/journal.py`): what happened to each job, attempt by attempt, shown to the user to find where a problem is. It is made by the server, which already sees everything: the worker stays minimal, and its own log cannot say why an answer was refused. It holds measures and reasons, never a document's text, and is kept 30 days. Showing the answer word by word as it is written was left out: it would need streaming through the worker, and says no more about a failure.
+
 ### The worker
 - A Python script run as a **systemd user service**, started at login.
 - Loop: heartbeat → GPU check → lease → engine call → result → 30 s pause if there was nothing to do.

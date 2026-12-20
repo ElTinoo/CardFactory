@@ -2016,6 +2016,74 @@ def test_the_preparation_hatches_the_rest_too(page, live, tmp_path):
     assert page.errors == []
 
 
+def test_the_journal_of_the_tasks(page, live, tmp_path):
+    from tests.test_reading import image
+
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=live)
+    login(page)
+    img = tmp_path / "scan.jpg"
+    img.write_bytes(image("scan"))
+    page.set_input_files("#file-input", str(img))
+    page.wait_for_selector(".prep-page", timeout=30000)
+    section(page, "Lire")
+    expect(page.locator(".journal-panel")).to_have_count(0)  # folded
+    page.click("summary:has-text('Voir le journal des tâches')")
+    status, lines = page.locator(".journal-status"), page.locator(".journal-list > li")
+    expect(status).to_have_text("Aucune tâche en cours.")
+    page.click("#reader-read-part")
+    expect(status).to_contain_text("1 tâche en attente", timeout=15000)
+    expect(status).to_contain_text("Aucun worker ne s'est encore présenté")  # why nothing starts
+
+    # three answers cut short: each attempt shows, live
+    worker_answers(live, raw(f'{{"blocks": [{{"text": "{XSS}', done_reason="length"))
+    expect(lines.filter(has_text="✗ Échec")).to_have_count(1, timeout=15000)
+    expect(lines.filter(has_text="refusé")).to_have_count(2)
+    expect(lines.filter(has_text="Essai 1 : envoyé au modèle")).to_have_count(1)
+    expect(lines.filter(has_text="limite de tokens atteinte")).to_have_count(3)
+
+    # detailed: a line per request, its measures, the model's last answer as text; kept unfolded when redrawn
+    page.check("#journal-detailed")
+    expect(page.locator(".journal-row")).to_have_count(3)
+    last = page.locator(".journal-row").last
+    expect(last).to_contain_text("[1/1]")
+    last.locator("summary").click()
+    expect(last).to_contain_text("Tokens reçus")
+    last.locator("button:has-text('Voir la dernière réponse')").click()
+    expect(last.locator("pre")).to_contain_text(XSS)
+    page.click("#reader-read-part, button:has-text('Relire la page'), button:has-text('Réessayer'), button:has-text('Faire lire')")
+    worker_answers(live, raw({"blocks": [{"type": "paragraph", "level": 0, "text": f"Les États contractants {XSS}"}]}))
+    expect(page.locator(".journal-row", has_text="« Les États contractants")).not_to_have_count(0, timeout=15000)
+    expect(page.locator(".journal-row").nth(2).locator("pre")).to_contain_text(XSS)
+    if shots := os.environ.get("UI_SHOTS"):
+        page.locator(".journal").screenshot(path=f"{shots}/journal-detailed.png")
+
+    # the copy leaves the document's text out, unless asked
+    page.click("#journal-copy")
+    until(page, "async () => (await navigator.clipboard.readText()).includes('[1/1]')")
+    assert "contractants" not in page.evaluate("navigator.clipboard.readText()")
+    page.check("#journal-excerpts")
+    page.click("#journal-copy")
+    until(page, "async () => (await navigator.clipboard.readText()).includes('contractants')")
+    page.check("#journal-problems")
+    expect(page.locator(".journal-row")).to_have_count(3)
+
+    # every document, from the worker's panel; the choice "Détaillé" is kept
+    page.click(".pill >> nth=0")
+    page.click(".status-panel a:has-text('Voir le journal')")
+    expect(page.locator("h1")).to_have_text("Journal des tâches")
+    expect(page.locator(".journal-row")).to_have_count(4)
+    page.uncheck("#journal-detailed")
+    expect(page.locator(".journal-row")).to_have_count(0)
+    expect(lines.filter(has_text="✓ Terminé")).to_have_count(1)
+    if shots := os.environ.get("UI_SHOTS"):
+        page.screenshot(path=f"{shots}/journal.png")
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.screenshot(path=f"{shots}/journal-phone.png")
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390
+    assert page.errors == []
+
+
 def test_the_timeline_of_the_parts(page, live, tmp_path):
     login(page)
     pages = [(PageSpec().heading(f"{n}. Chapitre", 18) if n in (1, 5) else PageSpec()).paragraph(6, tag=f"P{n}") for n in range(1, 9)]
